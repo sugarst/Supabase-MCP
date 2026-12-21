@@ -42,6 +42,41 @@ internal sealed class SupabaseTableGateway(SupabaseClientProvider provider) : IP
         return await table.GetCsvAsync(ct);
     }
 
+    public async Task<T?> InsertAsync<T>(
+        T row,
+        string userJwt,
+        CancellationToken ct = default)
+        where T : BaseModel, new()
+    {
+        // 默认序列化会写出 null（IgnoreCondition=Never）；StripNulls 让未赋值列不参与 INSERT，走数据库默认值。
+        var table = await CreateTableAsync<T>(t => t.StripNulls(), userJwt);
+        var response = await table.Insert(row, cancellationToken: ct);
+        return response.Models.Count > 0 ? response.Models[0] : null;
+    }
+
+    public async Task<T?> UpdateAsync<T>(
+        T row,
+        Func<IPostgrestTable<T>, IPostgrestTable<T>> configure,
+        string userJwt,
+        CancellationToken ct = default)
+        where T : BaseModel, new()
+    {
+        var table = await CreateTableAsync<T>(t => configure(t.StripNulls()), userJwt);
+        var response = await table.Update(row, cancellationToken: ct);
+        return response.Models.Count > 0 ? response.Models[0] : null;
+    }
+
+    public async Task<IReadOnlyList<T>> DeleteAsync<T>(
+        Func<IPostgrestTable<T>, IPostgrestTable<T>> configure,
+        string userJwt,
+        CancellationToken ct = default)
+        where T : BaseModel, new()
+    {
+        var table = await CreateTableAsync(configure, userJwt);
+        var response = await table.Delete(cancellationToken: ct);
+        return response.Models;
+    }
+
     private async Task<IPostgrestTable<T>> CreateTableAsync<T>(
         Func<IPostgrestTable<T>, IPostgrestTable<T>> configure,
         string userJwt)

@@ -23,6 +23,9 @@ internal sealed class TablePlan
 
     public string? Comment { get; init; }
 
+    /// <summary>白名单 <c>allow_write</c>：为 true 时生成需用户确认（MRTR）的写工具。</summary>
+    public bool AllowWrite { get; init; }
+
     public required IReadOnlyList<ColumnPlan> Columns { get; init; }
 
     /// <summary>单一主键列；无主键或联合主键时为 null（不生成按主键查询工具）。</summary>
@@ -33,7 +36,10 @@ internal sealed class TablePlan
         ArgumentNullException.ThrowIfNull(table);
 
         var usedProperties = new HashSet<string>(StringComparer.Ordinal);
-        var usedParams = new HashSet<string>(StringComparer.Ordinal) { "limit", "offset", "ct" };
+        var usedParams = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "limit", "offset", "ct", "server", "context", "writer", "principal", "arguments", "row",
+        };
         var columns = new List<ColumnPlan>(table.Columns.Count);
 
         foreach (var column in table.Columns)
@@ -60,6 +66,7 @@ internal sealed class TablePlan
             PascalName = Naming.ToPascal(table.Name),
             TableName = table.Name,
             Comment = table.Comment,
+            AllowWrite = table.AllowWrite,
             Columns = columns,
             SinglePrimaryKey = pks.Count == 1 ? pks[0] : null
         };

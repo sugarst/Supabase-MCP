@@ -59,16 +59,10 @@ internal static class TableModelEmitter
             sb.Append("    [Column(\"").Append(columnLiteral).Append("\")]\n");
             sb.Append("    [JsonPropertyName(\"").Append(columnLiteral).Append("\")]\n");
 
-            var propertyType = column.IsNullable ? column.ClrType + "?" : column.ClrType;
-            sb.Append("    public ").Append(propertyType).Append(' ').Append(column.PropertyName)
-              .Append(" { get; set; }");
-
-            if (!column.IsValueType && !column.IsNullable)
-            {
-                sb.Append(" = default!;");
-            }
-
-            sb.Append('\n');
+            // 模型属性统一可空：写工具走 Insert/Update + StripNulls，必须能区分"未提供"与默认值
+            // （值类型默认 0/false 会被写入，无法用 StripNulls 剔除）。
+            sb.Append("    public ").Append(column.ClrType).Append("? ").Append(column.PropertyName)
+              .Append(" { get; set; }\n");
         }
 
         sb.Append("}\n");

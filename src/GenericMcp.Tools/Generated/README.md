@@ -3,11 +3,12 @@
 本目录存放**自研生成器 `tools/GenericMcp.Generator` 产出**的按表只读工具与对应 `Supabase.Postgrest` 模型，
 纳入版本管理，`dotnet build` 即生效。
 
-## 当前产物（示例表 `public.orders`）
+## 当前产物（示例表 `public.orders`，`allow_write = true`）
 
 ```
 Models/OrdersRow.cs   # BaseModel + [Table("orders")] / [Column] / [JsonPropertyName] / [PrimaryKey]
 OrdersTools.cs        # list_orders / get_orders / count_orders / export_orders_csv
+                      # + insert_orders / update_orders / delete_orders（MRTR 用户确认）
 ```
 
 | 工具 | 说明 |
@@ -16,8 +17,15 @@ OrdersTools.cs        # list_orders / get_orders / count_orders / export_orders_
 | `get_{table}` | 按单列主键取单条；无单列主键的表不生成 |
 | `count_{table}` | 精确计数（`Constants.CountType.Exact`） |
 | `export_{table}_csv` | 导出 CSV（`limit` 默认 1000 上限 10000，走 PostgREST 原生 `text/csv`，`rateLimited: true`） |
+| `insert_{table}` | 插入记录（每列一个可空参数，仅发送已提供字段；至少一个字段；**需 MRTR 确认**） |
+| `update_{table}` | 按单列主键更新（至少一个非主键字段；**需 MRTR 确认**）；无单列主键表不生成 |
+| `delete_{table}` | 按单列主键删除（**需 MRTR 确认**，删除后不可恢复）；无单列主键表不生成 |
 
-**不生成** `insert_` / `update_` / `delete_`：写场景待 MRTR 确认流设计，`Features:Crud:Write` 开启也不暴露写工具。
+**写工具生成条件**：`mcp_exposed_tables.allow_write = true`。运行期还要满足 `Features:Crud:Write=true`
+（默认 `false`），且**每次写调用**都必须经 MRTR 用户确认：
+首轮返回 `input_required` 确认表单，客户端让用户确认后重试同一调用并回传 `requestState` 与
+`inputResponses`；服务端校验签名/有效期/绑定（用户+工具+参数+租户）/一次性消费后才执行。
+详见 `docs/MRTR-写操作确认流程.md`。
 
 ## 重新生成
 
@@ -35,12 +43,16 @@ dotnet run --project tools/GenericMcp.Generator -- \
 
 1. **数据通道走 `IPostgrestTableGateway`**：`Supabase.Postgrest` 的 `client.From<T>()` + 用户 JWT，
    RLS 在 PostgREST 侧原生生效；禁止自行开 Npgsql 连接或使用 `service_role`。
+   写操作经 `InsertAsync` / `UpdateAsync` / `DeleteAsync`，Host 实现用 `StripNulls()` 避免把未提供列写成 NULL。
 2. **表名只能来自白名单**：生成器只读 `mcp_exposed_tables`；`export_*` 工具还会在运行时再次校验表是否存在。
 3. **过滤参数类型化**：每列过滤参数用强类型可空参数（非字符串拼接），不存在 SQL 注入面。
-4. **默认只读**：读取类工具检查 `Features:Crud:Read`，导出检查 `Features:ExportCsv`。
+4. **默认只读**：读取类工具检查 `Features:Crud:Read`，导出检查 `Features:ExportCsv`；写工具只经
+   `WriteToolExecutor`（MRTR 确认 + `Features:Crud:Write` + `allow_write` 运行期复核），不直接调网关。
 5. **统一经 `ToolGuard`**：限流 + 审计；导出工具 `rateLimited: true`。
 6. **命名统一 `generic__xxx`**（由 Envoy AI Gateway 按 backend 前缀路由时再加前缀）。
 7. **分页上限校验**：`limit` 必须在 `1..MaxLimit`，`offset >= 0`，越界抛 `ArgumentOutOfRangeException`。
+8. **模型属性统一可空**：写工具 `Insert`/`Update` 依赖 `StripNulls()` 区分"未提供"与默认值
+   （值类型默认 0/false 会被写出，不能表示未提供）。
 
 ## 生成器实现要点（已踩坑并加回归测试）
 

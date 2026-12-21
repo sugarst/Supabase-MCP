@@ -3,6 +3,7 @@ using System.Text.Json;
 using GenericMcp.Core;
 using GenericMcp.Core.Auditing;
 using GenericMcp.Core.Auth;
+using GenericMcp.Core.Confirmation;
 using GenericMcp.Core.RateLimiting;
 using GenericMcp.Tools;
 using GenericMcp.Tools.Generated;
@@ -41,6 +42,23 @@ public class GeneratedToolsTests
         }
     }
 
+    private sealed class FakeIntrospector : ISchemaIntrospector
+    {
+        public Task<IReadOnlyList<TableInfo>> ListTablesAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<TableInfo>>([]);
+
+        public Task<TableInfo?> DescribeTableAsync(string tableName, CancellationToken ct = default) =>
+            Task.FromResult<TableInfo?>(new TableInfo(
+                "public",
+                tableName,
+                null,
+                [new ColumnInfo("id", "uuid", false, true, null)],
+                AllowWrite: true));
+
+        public Task<IReadOnlyList<string>> ListViewsAsync(CancellationToken ct = default) =>
+            Task.FromResult<IReadOnlyList<string>>([]);
+    }
+
     private sealed class FakeTables : IPostgrestTableGateway
     {
         public OrdersRow? Row { get; init; }
@@ -72,6 +90,28 @@ public class GeneratedToolsTests
             CancellationToken ct = default)
             where T : BaseModel, new() =>
             Task.FromResult(Csv);
+
+        public Task<T?> InsertAsync<T>(T row, string userJwt, CancellationToken ct = default)
+            where T : BaseModel, new() =>
+            Task.FromResult<T?>(row);
+
+        public Task<T?> UpdateAsync<T>(
+            T row,
+            Func<IPostgrestTable<T>, IPostgrestTable<T>> configure,
+            string userJwt,
+            CancellationToken ct = default)
+            where T : BaseModel, new() =>
+            Task.FromResult<T?>(row);
+
+        public Task<IReadOnlyList<T>> DeleteAsync<T>(
+            Func<IPostgrestTable<T>, IPostgrestTable<T>> configure,
+            string userJwt,
+            CancellationToken ct = default)
+            where T : BaseModel, new()
+        {
+            IReadOnlyList<T> rows = Row is T typed ? [typed] : [];
+            return Task.FromResult(rows);
+        }
     }
 
     private static OrdersRow SampleRow() => new()
@@ -93,7 +133,14 @@ public class GeneratedToolsTests
         var features = new FeatureOptions();
         features.Crud.Read = readEnabled;
 
-        var tools = new OrdersTools(tables, new FakePrincipalAccessor(), guard, Options.Create(features));
+        var confirmation = new ConfirmationService(new ConfirmationOptions
+        {
+            Secret = "unit-test-secret-0123456789abcdef0123456789abcdef",
+            TtlSeconds = 180,
+        });
+        var writer = new WriteToolExecutor(confirmation, guard, new FakeIntrospector(), Options.Create(features));
+
+        var tools = new OrdersTools(tables, new FakePrincipalAccessor(), guard, Options.Create(features), writer);
         return (tools, audit);
     }
 
@@ -149,7 +196,7 @@ public class GeneratedToolsTests
         var row = SampleRow();
         var (tools, audit) = CreateTools(new FakeTables { Row = row });
 
-        var json = await tools.GetOrders(row.Id);
+        var json = await tools.GetOrders(row.Id!.Value);
 
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(row.Id.ToString(), doc.RootElement.GetProperty("id").GetString());

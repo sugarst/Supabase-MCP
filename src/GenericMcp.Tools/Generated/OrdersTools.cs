@@ -8,6 +8,7 @@ using GenericMcp.Core;
 using GenericMcp.Core.Auth;
 using GenericMcp.Tools.Generated.Models;
 using Microsoft.Extensions.Options;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Supabase.Postgrest;
 using Supabase.Postgrest.Interfaces;
@@ -20,7 +21,8 @@ public sealed class OrdersTools(
     IPostgrestTableGateway tables,
     ICurrentPrincipalAccessor principalAccessor,
     ToolGuard guard,
-    IOptions<FeatureOptions> features)
+    IOptions<FeatureOptions> features,
+    WriteToolExecutor writer)
 {
     private const int MaxLimit = 1000;
 
@@ -151,6 +153,176 @@ public sealed class OrdersTools(
             parameters: $"limit={limit}",
             rateLimited: true,
             action: innerCt => tables.GetCsvAsync<OrdersRow>(t => t.Limit(limit), principal.RawToken, innerCt),
+            ct);
+    }
+
+    [McpServerTool(Name = "insert_orders")]
+    [Description("向 orders 表插入一条记录（需用户确认；仅发送已提供的字段）。订单表：记录客户下单信息")]
+    public async Task<string> InsertOrders(
+        McpServer server,
+        RequestContext<CallToolRequestParams> context,
+        Guid? id = null,
+        Guid? userId = null,
+        string? tenantId = null,
+        string? status = null,
+        decimal? amount = null,
+        DateTime? createdAt = null,
+        CancellationToken ct = default)
+    {
+        if (id is null && userId is null && tenantId is null && status is null && amount is null && createdAt is null)
+        {
+            throw new ArgumentException("至少提供一个字段。");
+        }
+
+        var principal = await principalAccessor.GetRequiredAsync(ct);
+        var arguments = new Dictionary<string, object?>
+        {
+            ["id"] = id,
+            ["user_id"] = userId,
+            ["tenant_id"] = tenantId,
+            ["status"] = status,
+            ["amount"] = amount,
+            ["created_at"] = createdAt,
+        };
+
+        return await writer.ExecuteAsync(
+            server,
+            context,
+            principal,
+            "orders",
+            "insert_orders",
+            arguments,
+            async innerCt =>
+            {
+                var row = new OrdersRow();
+                if (id is not null)
+                {
+                    row.Id = id.Value;
+                }
+                if (userId is not null)
+                {
+                    row.UserId = userId.Value;
+                }
+                if (tenantId is not null)
+                {
+                    row.TenantId = tenantId;
+                }
+                if (status is not null)
+                {
+                    row.Status = status;
+                }
+                if (amount is not null)
+                {
+                    row.Amount = amount.Value;
+                }
+                if (createdAt is not null)
+                {
+                    row.CreatedAt = createdAt.Value;
+                }
+                var inserted = await tables.InsertAsync(row, principal.RawToken, innerCt);
+                return JsonSerializer.Serialize(new { inserted });
+            },
+            ct);
+    }
+
+    [McpServerTool(Name = "update_orders")]
+    [Description("按主键 id 更新 orders 表记录（需用户确认；仅更新已提供的字段）。订单表：记录客户下单信息")]
+    public async Task<string> UpdateOrders(
+        Guid id,
+        McpServer server,
+        RequestContext<CallToolRequestParams> context,
+        Guid? userId = null,
+        string? tenantId = null,
+        string? status = null,
+        decimal? amount = null,
+        DateTime? createdAt = null,
+        CancellationToken ct = default)
+    {
+        if (userId is null && tenantId is null && status is null && amount is null && createdAt is null)
+        {
+            throw new ArgumentException("至少提供一个要更新的字段。");
+        }
+
+        var principal = await principalAccessor.GetRequiredAsync(ct);
+        var arguments = new Dictionary<string, object?>
+        {
+            ["id"] = id,
+            ["user_id"] = userId,
+            ["tenant_id"] = tenantId,
+            ["status"] = status,
+            ["amount"] = amount,
+            ["created_at"] = createdAt,
+        };
+
+        return await writer.ExecuteAsync(
+            server,
+            context,
+            principal,
+            "orders",
+            "update_orders",
+            arguments,
+            async innerCt =>
+            {
+                var row = new OrdersRow { Id = id };
+                if (userId is not null)
+                {
+                    row.UserId = userId.Value;
+                }
+                if (tenantId is not null)
+                {
+                    row.TenantId = tenantId;
+                }
+                if (status is not null)
+                {
+                    row.Status = status;
+                }
+                if (amount is not null)
+                {
+                    row.Amount = amount.Value;
+                }
+                if (createdAt is not null)
+                {
+                    row.CreatedAt = createdAt.Value;
+                }
+                var updated = await tables.UpdateAsync<OrdersRow>(
+                    row,
+                    t => t.Filter("id", Constants.Operator.Equals, id),
+                    principal.RawToken,
+                    innerCt);
+                return JsonSerializer.Serialize(new { updated });
+            },
+            ct);
+    }
+
+    [McpServerTool(Name = "delete_orders")]
+    [Description("按主键 id 删除 orders 表记录（需用户确认；删除后不可恢复）。订单表：记录客户下单信息")]
+    public async Task<string> DeleteOrders(
+        Guid id,
+        McpServer server,
+        RequestContext<CallToolRequestParams> context,
+        CancellationToken ct = default)
+    {
+        var principal = await principalAccessor.GetRequiredAsync(ct);
+        var arguments = new Dictionary<string, object?>
+        {
+            ["id"] = id,
+        };
+
+        return await writer.ExecuteAsync(
+            server,
+            context,
+            principal,
+            "orders",
+            "delete_orders",
+            arguments,
+            async innerCt =>
+            {
+                var deleted = await tables.DeleteAsync<OrdersRow>(
+                    t => t.Filter("id", Constants.Operator.Equals, id),
+                    principal.RawToken,
+                    innerCt);
+                return JsonSerializer.Serialize(new { deletedCount = deleted.Count, deleted });
+            },
             ct);
     }
 

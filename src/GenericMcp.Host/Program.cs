@@ -1,6 +1,7 @@
 using GenericMcp.Core;
 using GenericMcp.Core.Auditing;
 using GenericMcp.Core.Auth;
+using GenericMcp.Core.Confirmation;
 using GenericMcp.Core.RateLimiting;
 using GenericMcp.Host;
 using GenericMcp.Tools;
@@ -16,6 +17,7 @@ builder.Services.Configure<SupabaseOptions>(builder.Configuration.GetSection(Sup
 builder.Services.Configure<DatabaseOptions>(builder.Configuration.GetSection(DatabaseOptions.SectionName));
 builder.Services.Configure<FeatureOptions>(builder.Configuration.GetSection(FeatureOptions.SectionName));
 builder.Services.Configure<RateLimitOptions>(builder.Configuration.GetSection(RateLimitOptions.SectionName));
+builder.Services.Configure<ConfirmationOptions>(builder.Configuration.GetSection(ConfirmationOptions.SectionName));
 
 // ---------------------------------------------------------------------------
 // 2. 启动强校验（fail-fast，不做降级）
@@ -26,6 +28,11 @@ authOptions.Validate();
 
 builder.Configuration.GetSection(SupabaseOptions.SectionName).Get<SupabaseOptions>()?.Validate();
 builder.Configuration.GetSection(DatabaseOptions.SectionName).Get<DatabaseOptions>()?.Validate();
+
+var confirmationOptions = builder.Configuration
+    .GetSection(ConfirmationOptions.SectionName)
+    .Get<ConfirmationOptions>() ?? new ConfirmationOptions();
+confirmationOptions.Validate();
 
 // ---------------------------------------------------------------------------
 // 3. 鉴权：按 Auth:Mode 条件注册唯一实现，另一身份源不注册
@@ -63,6 +70,10 @@ builder.Services.AddSingleton<IUserDirectory, UserDirectory>();
 builder.Services.AddSingleton<IAuditSink, LoggingAuditSink>();
 builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
 builder.Services.AddSingleton<ToolGuard>();
+
+// MRTR 写操作确认：HMAC 签名令牌 + 一次性消费；按表写工具统一经 WriteToolExecutor
+builder.Services.AddSingleton<IConfirmationService>(_ => new ConfirmationService(confirmationOptions));
+builder.Services.AddSingleton<WriteToolExecutor>();
 
 builder.Services.AddSingleton<ISchemaIntrospector, SchemaIntrospector>();
 builder.Services.AddSingleton<ISqlExecutor, PostgrestRpcSqlExecutor>();

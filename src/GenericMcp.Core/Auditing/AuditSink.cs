@@ -14,6 +14,7 @@ namespace GenericMcp.Core.Auditing;
 /// <param name="DurationMs">耗时（毫秒）。</param>
 /// <param name="Error">失败原因摘要。</param>
 /// <param name="Timestamp">发生时间（UTC）。</param>
+/// <param name="ConfirmationId">写操作确认流水号（nonce）；读操作或未确认时为 null。</param>
 public sealed record AuditRecord(
     string ToolName,
     string? UserId,
@@ -22,7 +23,8 @@ public sealed record AuditRecord(
     bool Success,
     long DurationMs,
     string? Error,
-    DateTimeOffset Timestamp)
+    DateTimeOffset Timestamp,
+    string? ConfirmationId = null)
 {
     /// <summary>参数摘要最大长度，超出部分截断。</summary>
     public const int MaxParameterLength = 200;
@@ -60,23 +62,25 @@ public sealed class LoggingAuditSink(ILogger<LoggingAuditSink> logger) : IAuditS
         if (record.Success)
         {
             logger.LogInformation(
-                "mcp.tool tool={Tool} user={UserId} tenant={TenantId} ok={Success} durationMs={DurationMs} params={Parameters}",
+                "mcp.tool tool={Tool} user={UserId} tenant={TenantId} ok={Success} durationMs={DurationMs} confirmationId={ConfirmationId} params={Parameters}",
                 record.ToolName,
                 record.UserId ?? "-",
                 record.TenantId ?? "-",
                 record.Success,
                 record.DurationMs,
+                record.ConfirmationId ?? "-",
                 record.Parameters ?? "-");
         }
         else
         {
             logger.LogWarning(
-                "mcp.tool tool={Tool} user={UserId} tenant={TenantId} ok={Success} durationMs={DurationMs} params={Parameters} error={Error}",
+                "mcp.tool tool={Tool} user={UserId} tenant={TenantId} ok={Success} durationMs={DurationMs} confirmationId={ConfirmationId} params={Parameters} error={Error}",
                 record.ToolName,
                 record.UserId ?? "-",
                 record.TenantId ?? "-",
                 record.Success,
                 record.DurationMs,
+                record.ConfirmationId ?? "-",
                 record.Parameters ?? "-",
                 record.Error ?? "-");
         }

@@ -25,6 +25,7 @@ internal static class TableToolsEmitter
         sb.Append("using GenericMcp.Core.Auth;\n");
         sb.Append("using ").Append(modelNamespace).Append(";\n");
         sb.Append("using Microsoft.Extensions.Options;\n");
+        sb.Append("using ModelContextProtocol.Protocol;\n");
         sb.Append("using ModelContextProtocol.Server;\n");
         sb.Append("using Supabase.Postgrest;\n");
         sb.Append("using Supabase.Postgrest.Interfaces;\n\n");
@@ -35,12 +36,22 @@ internal static class TableToolsEmitter
             sb.Append("/// <summary>").Append(Naming.EscapeXmlDoc(plan.Comment)).Append("</summary>\n");
         }
 
+        var dependencies = new List<string>
+        {
+            "IPostgrestTableGateway tables",
+            "ICurrentPrincipalAccessor principalAccessor",
+            "ToolGuard guard",
+            "IOptions<FeatureOptions> features",
+        };
+
+        if (plan.AllowWrite)
+        {
+            dependencies.Add("WriteToolExecutor writer");
+        }
+
         sb.Append("[McpServerToolType]\n");
         sb.Append("public sealed class ").Append(ClassName(plan)).Append("(\n");
-        sb.Append("    IPostgrestTableGateway tables,\n");
-        sb.Append("    ICurrentPrincipalAccessor principalAccessor,\n");
-        sb.Append("    ToolGuard guard,\n");
-        sb.Append("    IOptions<FeatureOptions> features)\n");
+        sb.Append("    ").Append(string.Join(",\n    ", dependencies)).Append(")\n");
         sb.Append("{\n");
         sb.Append("    private const int MaxLimit = 1000;\n\n");
 
@@ -53,6 +64,11 @@ internal static class TableToolsEmitter
         }
 
         EmitExportTool(sb, plan, modelClass);
+
+        if (plan.AllowWrite)
+        {
+            TableWriteToolsEmitter.Emit(sb, plan, modelClass);
+        }
 
         sb.Append("    private void EnsureReadEnabled()\n");
         sb.Append("    {\n");

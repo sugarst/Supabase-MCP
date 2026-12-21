@@ -84,6 +84,15 @@ foreach (var table in tables)
         ? "list/count/export(无单列主键，跳过 get)"
         : "list/get/count/export";
 
+    if (plan.AllowWrite)
+    {
+        tools += plan.SinglePrimaryKey is null
+            ? " + insert(确认)"
+            : plan.Columns.Count > 1
+                ? " + insert/update/delete(确认)"
+                : " + insert/delete(确认)";
+    }
+
     Console.WriteLine($"  [OK] {table.Name,-20} -> {modelFile}, {toolsFile} ({tools})");
 }
 

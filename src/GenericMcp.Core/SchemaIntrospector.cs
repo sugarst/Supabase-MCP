@@ -16,7 +16,8 @@ public sealed record TableInfo(
     string Schema,
     string Name,
     string? Comment,
-    IReadOnlyList<ColumnInfo> Columns);
+    IReadOnlyList<ColumnInfo> Columns,
+    bool AllowWrite = false);
 
 /// <summary>
 /// Schema 发现能力：读 <c>information_schema</c> + <c>pg_description</c>，
@@ -44,16 +45,15 @@ public sealed class SchemaIntrospector : ISchemaIntrospector
 
     private const string TableListSql = """
         select t.table_name,
-               obj_description((quote_ident(t.table_schema) || '.' || quote_ident(t.table_name))::regclass) as comment
+               obj_description((quote_ident(t.table_schema) || '.' || quote_ident(t.table_name))::regclass) as comment,
+               e.allow_write
         from information_schema.tables t
+        join public.mcp_exposed_tables e
+          on e.schema_name = t.table_schema
+         and e.table_name = t.table_name
+         and e.exposed
         where t.table_schema = @schema
           and t.table_type = 'BASE TABLE'
-          and exists (
-              select 1 from public.mcp_exposed_tables e
-              where e.schema_name = t.table_schema
-                and e.table_name = t.table_name
-                and e.exposed
-          )
         order by t.table_name;
         """;
 
@@ -110,22 +110,25 @@ public sealed class SchemaIntrospector : ISchemaIntrospector
     {
         await using var conn = await OpenAsync(ct);
 
-        var names = new List<(string Name, string? Comment)>();
+        var names = new List<(string Name, string? Comment, bool AllowWrite)>();
         await using (var cmd = new NpgsqlCommand(TableListSql, conn))
         {
             cmd.Parameters.AddWithValue("schema", Schema);
             await using var reader = await cmd.ExecuteReaderAsync(ct);
             while (await reader.ReadAsync(ct))
             {
-                names.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
+                names.Add((
+                    reader.GetString(0),
+                    reader.IsDBNull(1) ? null : reader.GetString(1),
+                    reader.GetBoolean(2)));
             }
         }
 
         var result = new List<TableInfo>(names.Count);
-        foreach (var (name, comment) in names)
+        foreach (var (name, comment, allowWrite) in names)
         {
             var columns = await LoadColumnsAsync(conn, name, ct);
-            result.Add(new TableInfo(Schema, name, comment, columns));
+            result.Add(new TableInfo(Schema, name, comment, columns, allowWrite));
         }
 
         return result;
@@ -135,7 +138,7 @@ public sealed class SchemaIntrospector : ISchemaIntrospector
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
 
-        var exposed = await IsExposedAsync(tableName, ct);
+        var (exposed, allowWrite) = await GetWhitelistEntryAsync(tableName, ct);
         if (!exposed)
         {
             return null;
@@ -154,7 +157,7 @@ public sealed class SchemaIntrospector : ISchemaIntrospector
         }
 
         var columns = await LoadColumnsAsync(conn, tableName, ct);
-        return new TableInfo(Schema, tableName, comment, columns);
+        return new TableInfo(Schema, tableName, comment, columns, allowWrite);
     }
 
     public async Task<IReadOnlyList<string>> ListViewsAsync(CancellationToken ct = default)
@@ -173,20 +176,23 @@ public sealed class SchemaIntrospector : ISchemaIntrospector
         return views;
     }
 
-    private async Task<bool> IsExposedAsync(string tableName, CancellationToken ct)
+    private async Task<(bool Exposed, bool AllowWrite)> GetWhitelistEntryAsync(
+        string tableName, CancellationToken ct)
     {
         await using var conn = await OpenAsync(ct);
         await using var cmd = new NpgsqlCommand(
             """
-            select exists (
-                select 1 from public.mcp_exposed_tables e
-                where e.schema_name = @schema and e.table_name = @table and e.exposed
-            );
+            select e.exposed, e.allow_write
+            from public.mcp_exposed_tables e
+            where e.schema_name = @schema and e.table_name = @table;
             """, conn);
         cmd.Parameters.AddWithValue("schema", Schema);
         cmd.Parameters.AddWithValue("table", tableName);
 
-        return (bool)(await cmd.ExecuteScalarAsync(ct))!;
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? (reader.GetBoolean(0), reader.GetBoolean(1))
+            : (false, false);
     }
 
     private static async Task<IReadOnlyList<ColumnInfo>> LoadColumnsAsync(

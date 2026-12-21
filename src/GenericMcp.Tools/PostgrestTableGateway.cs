@@ -32,4 +32,26 @@ public interface IPostgrestTableGateway
         string userJwt,
         CancellationToken ct = default)
         where T : BaseModel, new();
+
+    /// <summary>插入一行并返回写入后的记录（未赋值的属性不发送，走数据库默认值）。</summary>
+    Task<T?> InsertAsync<T>(
+        T row,
+        string userJwt,
+        CancellationToken ct = default)
+        where T : BaseModel, new();
+
+    /// <summary>按条件更新一行并返回更新后的记录（仅发送已赋值的属性）。</summary>
+    Task<T?> UpdateAsync<T>(
+        T row,
+        Func<IPostgrestTable<T>, IPostgrestTable<T>> configure,
+        string userJwt,
+        CancellationToken ct = default)
+        where T : BaseModel, new();
+
+    /// <summary>按条件删除记录并返回被删除的记录（PostgREST <c>return=representation</c>）。</summary>
+    Task<IReadOnlyList<T>> DeleteAsync<T>(
+        Func<IPostgrestTable<T>, IPostgrestTable<T>> configure,
+        string userJwt,
+        CancellationToken ct = default)
+        where T : BaseModel, new();
 }

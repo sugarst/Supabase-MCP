@@ -1,7 +1,8 @@
 # SOP：新增暴露表
 
 > 目标读者：负责把业务表接入通用 MCP 的开发 / DBA。
-> 前置：`docs/migrations/001`–`004` 已执行完毕；按表工具需 `tools/GenericMcp.Generator` 重新生成（步骤 5）。
+> 前置：`docs/migrations/001`–`004` 已执行完毕；按表工具需 `tools/GenericMcp.Generator` 重新生成（步骤 5）；
+> 写工具另需写权限与 MRTR 客户端（见步骤 2、步骤 3 与 `docs/MRTR-写操作确认流程.md`）。
 
 通用 MCP **不会**自动暴露数据库里的所有表。一张表要被 Agent 看见，必须同时满足三件事：
 
@@ -72,8 +73,24 @@ grant select on public.orders to authenticated;
 revoke all on public.orders from anon;
 ```
 
-若将来要开放写工具（`Features:Crud:Write=true`），还需额外授予写权限并补 `for all` 策略。
-**第一阶段不要做**，写操作默认全关。
+若需要开放写工具（`insert_` / `update_` / `delete_`），还要额外满足：
+
+```sql
+grant insert, update, delete on public.orders to authenticated;
+
+-- 写策略需按业务自行设计（例如只允许改自己的订单）；以下仅为示例
+create policy orders_owner_update on public.orders
+    for update to authenticated
+    using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+create policy orders_owner_delete on public.orders
+    for delete to authenticated
+    using (auth.uid() = user_id);
+```
+
+并且：① `mcp_exposed_tables.allow_write = true`；② 重新运行生成器产出写工具；
+③ `Features:Crud:Write = true`；④ 客户端支持 MCP `2026-07-28` 的 MRTR 确认（每次写操作仍需用户确认）。
+读工具不需要这些额外步骤。
 
 ---
 
@@ -92,7 +109,7 @@ set exposed = excluded.exposed,
 | 列 | 说明 |
 | --- | --- |
 | `exposed` | `false` = 紧急下线这张表，工具侧立即不可见（无需重启、无需改代码） |
-| `allow_write` | 是否允许生成写工具；仅在 `Features:Crud:Write=true` 时才有意义 |
+| `allow_write` | 是否允许生成写工具（`insert_` / `update_` / `delete_`）。为 `false` 时生成器不产出写工具，运行期写工具也会拒绝；为 `true` 时仍需 `Features:Crud:Write=true` + 每次 MRTR 用户确认 |
 
 **下线一张表**：
 
@@ -125,8 +142,10 @@ comment on column public.orders.amount is '订单金额（元）';
 
 ## 步骤 5：重新生成按表工具
 
-白名单里的表会被 `tools/GenericMcp.Generator` 生成对应的强类型模型与只读工具
-（`list_{table}` / `get_{table}` / `count_{table}` / `export_{table}_csv`）。新增或改表后必须重新生成并提交产物：
+白名单里的表会被 `tools/GenericMcp.Generator` 生成对应的强类型模型与工具：
+`list_{table}` / `get_{table}` / `count_{table}` / `export_{table}_csv`；
+`allow_write = true` 时额外生成 `insert_{table}` / `update_{table}` / `delete_{table}`（需用户确认，`update`/`delete` 仅单列主键表）。
+新增或改表后必须重新生成并提交产物：
 
 ```bash
 dotnet run --project tools/GenericMcp.Generator -- \
@@ -167,7 +186,8 @@ curl -s -X POST http://localhost:5180/mcp \
 | `list_tables` | 出现新表，且 `comment` 非空 |
 | `describe_table` | 列顺序、类型、注释与数据库一致 |
 | `export_table_csv` | 有 CSV 表头；行数与该用户 RLS 可见行数一致 |
-| `list_{table}` 等按表工具 | `tools/list` 出现 4 个按表工具，且查询结果同样受 RLS 约束（需 `Authorization: Bearer`） |
+| `list_{table}` 等按表工具 | `tools/list` 出现 4 个按表工具（`allow_write=true` 时另加 `insert_` / `update_` / `delete_`），查询同样受 RLS 约束（需 `Authorization: Bearer`） |
+| 写工具 | 首轮调用返回 `input_required` 确认表单；用户确认后重试才真正执行，审计带 `ConfirmationId`（见 `docs/MRTR-写操作确认流程.md`） |
 | 换另一个用户 token | 行数不同 / 数据不同 → RLS 生效 |
 
 > 若 `export_table_csv` 只输出表头、没有任何数据行，**先查 RLS 策略**，不要怀疑导出工具。
@@ -188,6 +208,11 @@ curl -s -X POST http://localhost:5180/mcp \
 | 敏感表误暴露 | — | `update mcp_exposed_tables set exposed = false`，即时生效 |
 | 白名单已登记但 `tools/list` 无按表工具 | 未重新运行生成器，或工具未提交 | 执行步骤 5；生成时必须用能读到 `pg_index` 的连接（只读角色可用） |
 | 按表工具报 `缺少有效的 Authorization: Bearer 令牌` | 请求未带用户 JWT | 加 `Authorization: Bearer <用户 JWT>`；按表工具以用户身份走 PostgREST，不支持匿名 |
+| 写工具报 `写工具已关闭（Features:Crud:Write=false）` | 功能组未开启 | 配置 `Features:Crud:Write=true`（仍需逐次确认） |
+| 写工具报 `allow_write=false` 或 `不在白名单内` | 表未开启写权限 / 已下线 | 步骤 3 设 `allow_write = true` 并重新生成（关闭写权限即时生效） |
+| 写工具报 `需要用户确认（MRTR），当前客户端/协议版本不支持` | 客户端/协议低于 2026-07-28 | 升级客户端；该协议下每次请求需带 `_meta`（版本 + elicitation 能力），见 MRTR 文档 |
+| 写工具报 `确认令牌与当前操作参数不匹配` / `已被使用` / `已过期` | 参数被改、令牌重放或用户确认超时 | 重新发起调用并让用户重新确认（令牌 TTL 由 `Confirmation:TtlSeconds` 控制） |
+| 写工具报 `permission denied`（数据库侧） | 缺 `grant insert, update, delete ... to authenticated` 或写 RLS 策略 | 步骤 2 补授权与写策略 |
 
 ---
 

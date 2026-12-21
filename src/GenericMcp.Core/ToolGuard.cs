@@ -23,6 +23,7 @@ public sealed class ToolGuard(IAuditSink audit, IRateLimiter rateLimiter)
     /// <param name="rateLimited">是否对该工具启用限流（run_sql 等重操作应启用）。</param>
     /// <param name="action">实际业务逻辑。</param>
     /// <param name="ct">取消令牌。</param>
+    /// <param name="confirmationId">写操作确认流水号（MRTR 确认通过后的 nonce），写入审计记录；读操作为 null。</param>
     /// <exception cref="InvalidOperationException">触发限流时抛出。</exception>
     public async Task<string> RunAsync(
         string toolName,
@@ -30,7 +31,8 @@ public sealed class ToolGuard(IAuditSink audit, IRateLimiter rateLimiter)
         string? parameters,
         bool rateLimited,
         Func<CancellationToken, Task<string>> action,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? confirmationId = null)
     {
         var started = Stopwatch.GetTimestamp();
         var summary = AuditRecord.Summarize(parameters);
@@ -54,7 +56,8 @@ public sealed class ToolGuard(IAuditSink audit, IRateLimiter rateLimiter)
                         Success: false,
                         ElapsedMs(started),
                         $"rate limited (retry after {retryAfter.TotalSeconds:F0}s)",
-                        DateTimeOffset.UtcNow),
+                        DateTimeOffset.UtcNow,
+                        confirmationId),
                     ct);
 
                 throw new InvalidOperationException(
@@ -75,7 +78,8 @@ public sealed class ToolGuard(IAuditSink audit, IRateLimiter rateLimiter)
                     Success: true,
                     ElapsedMs(started),
                     Error: null,
-                    DateTimeOffset.UtcNow),
+                    DateTimeOffset.UtcNow,
+                    confirmationId),
                 ct);
 
             return result;
@@ -91,7 +95,8 @@ public sealed class ToolGuard(IAuditSink audit, IRateLimiter rateLimiter)
                     Success: false,
                     ElapsedMs(started),
                     ex.Message,
-                    DateTimeOffset.UtcNow),
+                    DateTimeOffset.UtcNow,
+                    confirmationId),
                 ct);
 
             throw;

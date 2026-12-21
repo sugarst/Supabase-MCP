@@ -1,7 +1,7 @@
 # GenericMcp — Supabase 数据面的通用 MCP 底座
 
 依据 [`docs/通用MCP与定开MCP系统化落地方案.md`](docs/通用MCP与定开MCP系统化落地方案.md) 落地的**第一阶段**产物：
-通用 MCP + 双模式鉴权 + 自研按表工具生成器（`Supabase.Postgrest` 强类型）。
+通用 MCP + 双模式鉴权 + 自研按表工具生成器（`Supabase.Postgrest` 强类型）+ MRTR 写操作确认。
 
 目标形态：`1 个通用 MCP + 1 个网关（Envoy AI Gateway，第二阶段）+ N 个定开 MCP`。
 
@@ -19,9 +19,10 @@
 | 迁移 SQL（白名单 / 只读角色 / RLS / `mcp_run_sql`） | ✅ `docs/migrations/` |
 | NuGet 打包（`GenericMcp.Core` 0.1.0 nupkg + snupkg + README） | ✅ `dotnet pack` 通过 |
 | 按表只读工具（自研生成器 `tools/GenericMcp.Generator` → `Supabase.Postgrest` 强类型） | ✅ 已产出 `orders` 4 个工具（`list_` / `get_` / `count_` / `export_..._csv`） |
+| 按表写工具 + MRTR 确认流（`insert_` / `update_` / `delete_`，`allow_write=true` 才生成，每次写需用户确认） | ✅ 已产出 `orders` 3 个写工具，HMAC 令牌绑定用户/工具/参数/租户 |
 | Envoy AI Gateway 接入 | ⏳ 第二阶段 |
 
-编译与测试：**全解 0 警告 0 错误，110 个测试通过**。
+编译与测试：**全解 0 警告 0 错误，147 个测试通过**（含 MRTR HTTP 集成测试）。
 
 ## 目录结构
 
@@ -31,16 +32,19 @@ src/
   GenericMcp.Host/             # ASP.NET Core 宿主，MapMcp("/mcp") 无状态
   GenericMcp.Core/             # 纯能力层，不依赖 MCP，可给定开 MCP 复用
     Auth/                      # 双模式鉴权抽象与两个 Provider
+    Confirmation/              # MRTR 确认令牌服务（HMAC-SHA256，绑定用户/工具/参数/租户，一次性消费）
     SqlGuard.cs                # 只读 SQL 守卫
-    SchemaIntrospector.cs      # information_schema + pg_description + 白名单
+    SchemaIntrospector.cs      # information_schema + pg_description + 白名单/allow_write
     SqlExecutor.cs             # PostgREST RPC / Npgsql 只读两种实现
   GenericMcp.Tools/            # [McpServerToolType] 工具集
-    PostgrestTableGateway.cs   # 强类型数据通道抽象（Supabase.Postgrest，per-user JWT → RLS）
-    Generated/                 # 自研生成器产物（模型 + 按表只读工具，见该目录 README）
+    PostgrestTableGateway.cs   # 强类型数据通道抽象（Supabase.Postgrest，per-user JWT → RLS，含 insert/update/delete）
+    WriteToolExecutor.cs       # MRTR 写操作确认执行器（首轮 input_required → 校验确认与令牌 → 执行 + 审计）
+    Generated/                 # 自研生成器产物（模型 + 按表读写工具，见该目录 README）
 tests/
-  GenericMcp.Tests/
+  GenericMcp.Tests/            # 含 ConfirmationServiceTests / WriteToolExecutorTests / MrtrHttpIntegrationTests
 docs/
   migrations/                  # Supabase 迁移 SQL（按编号顺序执行）
+  MRTR-写操作确认流程.md       # 写操作确认协议、令牌设计与验证方式
   通用MCP与定开MCP系统化落地方案.md
 tools/
   GenericMcp.Generator/        # 自研代码生成器：读 schema 白名单 → 产出 Postgrest 模型与按表工具
@@ -76,6 +80,10 @@ tools/
   },
   "Database": {
     "ReadOnlyConnectionString": "Host=...;Username=mcp_readonly;Ssl Mode=Require"
+  },
+  "Confirmation": {           // MRTR 写操作确认（Secret ≥ 32 字符，生产用环境变量 Confirmation__Secret 覆盖）
+    "Secret": "<至少 32 字符的随机密钥>",
+    "TtlSeconds": 180         // 确认令牌有效期，30–900 秒
   }
 }
 ```
@@ -123,11 +131,13 @@ curl -s -X POST http://localhost:5180/mcp -H "Content-Type: application/json" -H
 - MCP 端点：`POST /mcp`（无状态 HTTP 传输）
 - 列出工具：把上面握手请求的 `method` 换成 `tools/list`
 
-> **占位配置能做什么**：服务正常启动，`/healthz` 与 `tools/list` 均可用（13 个工具已注册，含生成的 `orders` 4 个）。
-> **占位配置不能做什么**：`list_tables` / `run_sql` / `list_orders` 等数据类工具需要填入真实 Supabase 凭据
+> **占位配置能做什么**：服务正常启动，`/healthz` 与 `tools/list` 均可用（16 个工具已注册，含生成的 `orders` 4 个只读 + 3 个写工具）。
+> **占位配置不能做什么**：`list_tables` / `run_sql` / `list_orders` / `insert_orders` 等数据类工具需要填入真实 Supabase 凭据
 > 并执行 `docs/migrations` 后才能访问数据；按表工具还要求请求携带用户 `Authorization: Bearer <JWT>`。
+> **写工具额外要求**：`Features:Crud:Write=true`、表 `mcp_exposed_tables.allow_write=true`、客户端支持
+> MCP `2026-07-28` 的 MRTR（`elicitation` form）；缺任一项都会明确拒绝（详见 `docs/MRTR-写操作确认流程.md`）。
 
-## 已注册工具（13 个）
+## 已注册工具（16 个）
 
 | 工具 | 功能组 | 默认 |
 | --- | --- | --- |
@@ -135,6 +145,7 @@ curl -s -X POST http://localhost:5180/mcp -H "Content-Type: application/json" -H
 | `run_sql` | 只读查询（限流 + 审计 + SELECT-only） | 开 |
 | `export_table_csv` | CSV 导出（限流 + 审计 + 列/条件白名单） | 开（`Features:ExportCsv`） |
 | `list_orders` / `get_orders` / `count_orders` / `export_orders_csv` | 自研生成器产出的按表只读工具（`Supabase.Postgrest` 强类型，走用户 JWT） | 开（`Features:Crud:Read` / `Features:ExportCsv`） |
+| `insert_orders` / `update_orders` / `delete_orders` | 自研生成器产出的按表写工具（**每次需 MRTR 用户确认**，表需 `allow_write=true`） | **关**（`Features:Crud:Write`） |
 | `list_buckets` / `list_files` | Storage | 开 |
 | `invoke_function` | Edge Functions | 开 |
 | `auth_list_users` | 管理员 | **关**（`Features:AdminTools`） |
@@ -163,8 +174,9 @@ mcpify（crates.io）能出 C# 但输入是 OpenAPI、产出 3 个通用工具�
 - 输出：`src/GenericMcp.Tools/Generated/` 下的 `Models/{Table}Row.cs`（`BaseModel` + `[Table]` / `[Column]` / `[PropertyName]` / `[PrimaryKey]`）与 `{Table}Tools.cs`（`list_` / `get_` / `count_` / `export_..._csv`）
 - 数据通道：`IPostgrestTableGateway`（接口在 Core 之外的 `GenericMcp.Tools`，实现 `SupabaseTableGateway` 在 Host），
   用 `Supabase.Postgrest` 的 `client.From<T>()` 走用户 JWT，RLS 在 PostgREST 侧原生生效
-- 默认只读：生成的工具不产出 `insert_` / `update_` / `delete_`；`Features:Crud:Write` 开启也不会暴露写操作
-- 统一治理：全部经 `ToolGuard`（限流 + 审计），`export_..._csv` 默认 `rateLimited: true`
+- 写工具（仅 `allow_write = true` 的表生成）：`insert_`（至少一个字段）、`update_` / `delete_`（仅单列主键表，`update_` 至少一个非主键字段）
+- 默认只读：`Features:Crud:Write` 默认 `false`；开启后写工具每次调用仍必须经 **MRTR 用户确认**（首轮返回确认表单，用户确认后客户端重试执行；令牌绑定用户/工具/参数/租户并一次性消费）
+- 统一治理：全部经 `ToolGuard`（限流 + 审计），`export_..._csv` 与写工具 `rateLimited: true`；写操作审计带 `ConfirmationId`
 
 重新生成（表变更后）：
 
@@ -178,18 +190,21 @@ dotnet run --project tools/GenericMcp.Generator -- \
 连接串也可用环境变量 `MCP_SCHEMA_CONNECTION_STRING` 提供。生成后 `dotnet build GenericMcp.slnx` 即生效，
 产物纳入代码评审；新增表流程见 [`docs/SOP-新增暴露表.md`](docs/SOP-新增暴露表.md)。
 
-> 写场景（`insert_` / `update_` / `delete_`）尚未开放：需要先确定 `Features:Crud:Write` 的审计/确认流（MRTR）设计。
+> 写工具完整流程、令牌设计、配置与客户端要求见 [`docs/MRTR-写操作确认流程.md`](docs/MRTR-写操作确认流程.md)。
+> 本地演示写工具：`update public.mcp_exposed_tables set allow_write = true where table_name = 'orders';`，
+> 重新生成后把 `Features:Crud:Write` 置 `true`，并用支持 MCP `2026-07-28` 的客户端调用。
 
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
-| [`docs/通用MCP与定开MCP系统化落地方案.md`](docs/通用MCP与定开MCP系统化落地方案.md) | 总体方案（v1.3） |
-| [`docs/SOP-新增暴露表.md`](docs/SOP-新增暴露表.md) | 新增暴露表五步 SOP + 常见问题排查 |
+| [`docs/通用MCP与定开MCP系统化落地方案.md`](docs/通用MCP与定开MCP系统化落地方案.md) | 总体方案（v1.4） |
+| [`docs/SOP-新增暴露表.md`](docs/SOP-新增暴露表.md) | 新增暴露表 SOP（含写权限/确认流）+ 常见问题排查 |
 | [`docs/外挂生成器评估.md`](docs/外挂生成器评估.md) | mcpify / mcp-maker 实测结论与自研生成器决策 |
+| [`docs/MRTR-写操作确认流程.md`](docs/MRTR-写操作确认流程.md) | 写操作确认流程、令牌设计、配置与验证方式 |
 
 ## 后续（第二阶段）
 
 - Envoy AI Gateway v1.x：`MCPRoute` 聚合 + `toolSelector` 过滤 + `MCPRouteSecurityPolicy` CEL 工具级授权。
 - 第一个定开 MCP，复用 `GenericMcp.Core` 与 `IAuthProvider`。
-- MRTR 确认流、OTel、审计日志。
+- OTel、审计落库（`IAuditSink` 替换为持久化实现）。

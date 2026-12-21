@@ -16,12 +16,12 @@ public sealed class OrdersRow : BaseModel
     [PrimaryKey("id", false)]
     [Column("id")]
     [JsonPropertyName("id")]
-    public Guid Id { get; set; }
+    public Guid? Id { get; set; }
 
     /// <summary>下单用户 ID，对应 auth.uid()</summary>
     [Column("user_id")]
     [JsonPropertyName("user_id")]
-    public Guid UserId { get; set; }
+    public Guid? UserId { get; set; }
 
     /// <summary>租户 ID，用于多租户隔离</summary>
     [Column("tenant_id")]
@@ -31,15 +31,15 @@ public sealed class OrdersRow : BaseModel
     /// <summary>订单状态：created / paid / cancelled</summary>
     [Column("status")]
     [JsonPropertyName("status")]
-    public string Status { get; set; } = default!;
+    public string? Status { get; set; }
 
     /// <summary>订单金额（元）</summary>
     [Column("amount")]
     [JsonPropertyName("amount")]
-    public decimal Amount { get; set; }
+    public decimal? Amount { get; set; }
 
     /// <summary>下单时间</summary>
     [Column("created_at")]
     [JsonPropertyName("created_at")]
-    public DateTime CreatedAt { get; set; }
+    public DateTime? CreatedAt { get; set; }
 }
