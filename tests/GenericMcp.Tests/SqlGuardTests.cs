@@ -53,10 +53,10 @@ public class SqlGuardTests
     [Fact]
     public void EnsureSelectOnly_AllowsKeywordInsideBlockComment()
     {
-        // 注释中的 delete 会被剥离，不应误判
+        // 注释中的 delete 会被剥离，不应误判为写操作
         const string sql = "select /* delete from orders */ 1";
         var result = SqlGuard.EnsureSelectOnly(sql);
-        Assert.DoesNotContain("delete", result, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith("select", result, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -77,5 +77,28 @@ public class SqlGuardTests
     {
         var result = SqlGuard.EnsureSelectOnly("select 1;");
         Assert.False(result.EndsWith(';'));
+    }
+
+    /// <summary>
+    /// 回归：守卫必须返回原始语句而非"剥离字面量后的文本"，
+    /// 否则 'paid' / "col" 会被替换成空格，导致执行时报语法错误。
+    /// </summary>
+    [Theory]
+    [InlineData("select * from orders where status = 'paid'", "status = 'paid'")]
+    [InlineData("select \"id\", \"amount\" from orders", "\"id\", \"amount\"")]
+    [InlineData("select 'it''s' as note", "'it''s'")]
+    [InlineData("select 1 -- 尾部注释", "select 1")]
+    [InlineData("select 1 /* 尾部注释 */", "select 1")]
+    public void EnsureSelectOnly_PreservesLiteralsAndQuotedIdentifiers(string sql, string expected)
+    {
+        var result = SqlGuard.EnsureSelectOnly(sql);
+        Assert.Contains(expected, result, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void EnsureSelectOnly_StripsTrailingSemicolonBeforeComment()
+    {
+        var result = SqlGuard.EnsureSelectOnly("select 1; -- done");
+        Assert.Equal("select 1", result);
     }
 }

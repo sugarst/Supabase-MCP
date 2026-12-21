@@ -17,6 +17,7 @@ public sealed class SupabaseTools(
     IFunctionsGateway functions,
     IUserDirectory userDirectory,
     ICurrentPrincipalAccessor principalAccessor,
+    ToolGuard guard,
     IOptions<FeatureOptions> features)
 {
     [McpServerTool]
@@ -24,8 +25,18 @@ public sealed class SupabaseTools(
     public async Task<string> ListBuckets(CancellationToken ct = default)
     {
         var principal = await principalAccessor.GetRequiredAsync(ct);
-        var buckets = await storage.ListBucketsAsync(principal.RawToken, ct);
-        return JsonSerializer.Serialize(buckets);
+
+        return await guard.RunAsync(
+            toolName: "list_buckets",
+            principal,
+            parameters: null,
+            rateLimited: false,
+            action: async innerCt =>
+            {
+                var buckets = await storage.ListBucketsAsync(principal.RawToken, innerCt);
+                return JsonSerializer.Serialize(buckets);
+            },
+            ct);
     }
 
     [McpServerTool]
@@ -36,8 +47,18 @@ public sealed class SupabaseTools(
         CancellationToken ct = default)
     {
         var principal = await principalAccessor.GetRequiredAsync(ct);
-        var files = await storage.ListFilesAsync(bucket, path, principal.RawToken, ct);
-        return JsonSerializer.Serialize(files);
+
+        return await guard.RunAsync(
+            toolName: "list_files",
+            principal,
+            parameters: path is null ? bucket : $"{bucket}/{path}",
+            rateLimited: false,
+            action: async innerCt =>
+            {
+                var files = await storage.ListFilesAsync(bucket, path, principal.RawToken, innerCt);
+                return JsonSerializer.Serialize(files);
+            },
+            ct);
     }
 
     [McpServerTool]
@@ -48,7 +69,14 @@ public sealed class SupabaseTools(
         CancellationToken ct = default)
     {
         var principal = await principalAccessor.GetRequiredAsync(ct);
-        return await functions.InvokeAsync(functionName, jsonBody, principal.RawToken, ct);
+
+        return await guard.RunAsync(
+            toolName: "invoke_function",
+            principal,
+            parameters: functionName,
+            rateLimited: true,
+            action: innerCt => functions.InvokeAsync(functionName, jsonBody, principal.RawToken, innerCt),
+            ct);
     }
 
     [McpServerTool]
@@ -69,7 +97,17 @@ public sealed class SupabaseTools(
         }
 
         var principal = await principalAccessor.GetRequiredAsync(ct);
-        var users = await userDirectory.ListUsersAsync(max, ct);
-        return JsonSerializer.Serialize(users);
+
+        return await guard.RunAsync(
+            toolName: "auth_list_users",
+            principal,
+            parameters: $"max={max}",
+            rateLimited: true,
+            action: async innerCt =>
+            {
+                var users = await userDirectory.ListUsersAsync(max, innerCt);
+                return JsonSerializer.Serialize(users);
+            },
+            ct);
     }
 }

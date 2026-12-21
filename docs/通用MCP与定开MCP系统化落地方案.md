@@ -233,7 +233,7 @@ sequenceDiagram
 | 数据库访问（内省/运维） | Npgsql（只读角色） | 事务池 6543，关闭 prepared statement |
 | **鉴权** | **JSON 配置双模式**：Supabase Auth（`Supabase.Gotrue`）/ Keycloak OIDC（`Keycloak.Admin.Sdk.Protocols` + JwtBearer + JWKS） | 通过 `Auth:Mode` 互斥切换，统一 `IAuthProvider` 抽象 |
 | **Keycloak SDK** | `Keycloak.Admin.Sdk.Platform` **26.8.1.2** + 配套包（见 4.1.2） | 宿主开关面 + Admin API + OIDC 协议 |
-| 工具生成（第一阶段） | **外包**：mcpify / mcp-maker / MCP Toolbox for Databases | 不自研生成器，.NET 层只做聚合/鉴权/筛选 |
+| 工具生成（第一阶段） | **已实测修正**：外挂生成器（mcpify / mcp-maker / MCP Toolbox for Databases）不产出可用 C#，改由 4 个通用工具覆盖读场景（见 `docs/外挂生成器评估.md`） | 第一阶段不接外挂产物，.NET 层只做聚合/鉴权/筛选 |
 | **网关** | **Envoy AI Gateway v1.x**（`MCPRoute` / `MCPRouteSecurityPolicy` 稳定 v1beta1） | 聚合、工具过滤、CEL 工具级授权、OTel |
 | 可观测性 | OpenTelemetry（`_meta` 传 traceparent/tracestate/baggage） | 网关统一收集 |
 
@@ -331,6 +331,15 @@ docs/
 | `mcpify` | `mcpify -l csharp` 直接生成 C# 工程 | 首选：语言一致，接入成本最低 |
 | `mcp-maker` | Python，支持 `--consolidate-threshold` | 表多时自动切 3 通用工具模式 |
 | MCP Toolbox for Databases | 配置式工具定义 | 作为通用层参考或外挂 |
+
+> **实测勘误（2026-12-21，详见 `docs/外挂生成器评估.md`）**：
+> ① PyPI 上的 `mcpify 0.1.4` 只能分析 Python 项目源码，**没有 `-l csharp`**；带 `-l csharp` 的是 crates.io 上的
+> 同名 Rust CLI，输入是 **OpenAPI 规范**而非数据库 schema，且需 Rust 工具链。
+> ② `mcp-maker 0.2.7` 可直连 Postgres，但产出 **Python FastMCP 服务**，且会把 `mcp_exposed_tables`
+> 白名单表一并暴露成工具、单连接直连不透传 JWT（RLS 失效或恒为 0 行）。
+> 结论：**第一阶段不接外挂生成器产物**，读场景由 4 个通用工具（`list_tables` / `describe_table` /
+> `run_sql` / `export_table_csv`）覆盖；按表工具改为人工/脚本按 `Generated/README.md` 约定产出
+> （必须走 `ISqlExecutor` + 白名单 + `ToolGuard`）。
 
 **接入流程**
 
@@ -612,7 +621,7 @@ spec:
 | W2 | 实现 `IAuthProvider` 抽象 + `Auth:Mode` 配置绑定与启动互斥校验；实现 `SupabaseAuthProvider` | 鉴权抽象 + Supabase 模式 |
 | W2–W3 | 实现 `KeycloakAuthProvider` + Keycloak 配套包注册 + claim 映射；配置 Supabase 信任 KC JWKS（RLS 前置） | Keycloak 模式 + RLS 验证 |
 | W3 | 实现治理层：聚合 + 工具筛选；Schema 发现组 + 只读查询组（`Supabase.Postgrest`，`run_sql` SELECT-only + `statement_timeout` + 限流） | DiscoveryTools / SqlTools |
-| W3–W4 | **外包生成**：用 `mcpify -l csharp`（或 mcp-maker / MCP Toolbox for Databases）生成 CRUD 工具，产物落 `Generated/`，按白名单过滤接入 | 外挂生成配置 + `CrudTools.cs` |
+| W3–W4 | **工具生成（已修正）**：外挂生成器实测不产出可用 C#（见 `docs/外挂生成器评估.md`），改由通用工具 + 按需人工/脚本产出的按表工具，产物落 `Generated/`，按白名单过滤接入 | 通用工具（4 个）+ 按表工具约定 |
 | W4 | 实现 Supabase 专属只读工具（Storage / Auth / Functions；Keycloak 模式管理类工具走 Admin SDK） | SupabaseTools |
 | W4–W5 | JWT 透传 + RLS 生效验证（两种模式分别验证）；功能组开关验证 | 鉴权链路 + 测试 |
 | W5 | 接真实客户端（Claude Desktop / Cursor）跑通"问库 → 出数 → 导出 CSV" | 演示录制 / 截图 |
@@ -659,7 +668,8 @@ spec:
 - Envoy AI Gateway v1.x（含 Envoy Gateway）可部署，用于第二阶段。
 - 至少一个可用于端到端验证的业务表与示例数据。
 - 真实 MCP 客户端（Claude Desktop / Cursor）可用于联调。
-- 外挂生成工具（mcpify / mcp-maker / MCP Toolbox for Databases）择一可用。
+- ~~外挂生成工具（mcpify / mcp-maker / MCP Toolbox for Databases）择一可用。~~
+  → 实测均不可用（见 `docs/外挂生成器评估.md`），第一阶段以通用工具替代。
 
 ---
 
@@ -721,7 +731,7 @@ comment on column orders.id is '订单主键';
 | 通用 MCP Host | 容器镜像 / 部署脚本 | 无状态 HTTP，`/mcp`；Supabase 官方 DI 注册 |
 | 鉴权配置 | `appsettings.json` + `Auth:Mode` | Supabase / Keycloak 双模式互斥切换 |
 | `GenericMcp.Core` | NuGet 包 | 封装 Supabase 官方包 + `IAuthProvider` 抽象，供定开 MCP 复用 |
-| 外包生成配置 | `tools/` 下配置 + `Generated/CrudTools.cs` | mcpify / mcp-maker / MCP Toolbox for Databases |
+| 按表工具（可选） | `Generated/` 约定 + 评估记录 | 外挂生成器实测不可用，改按 `Generated/README.md` 约定产出 |
 | 迁移 SQL | `docs/migrations/*.sql` | 白名单 / 只读角色 / RLS |
 | 新增表 SOP | `docs/SOP-新增暴露表.md` | 如何把一张表纳入暴露范围 |
 | 端到端演示 | 录制 / 截图 | "问库→出数→导出 CSV"，两种鉴权模式各一份 |

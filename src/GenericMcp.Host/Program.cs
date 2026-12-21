@@ -1,5 +1,7 @@
 using GenericMcp.Core;
+using GenericMcp.Core.Auditing;
 using GenericMcp.Core.Auth;
+using GenericMcp.Core.RateLimiting;
 using GenericMcp.Host;
 using GenericMcp.Tools;
 using Microsoft.Extensions.Options;
@@ -13,6 +15,7 @@ builder.Services.Configure<AuthOptions>(builder.Configuration.GetSection(AuthOpt
 builder.Services.Configure<SupabaseOptions>(builder.Configuration.GetSection(SupabaseOptions.SectionName));
 builder.Services.Configure<DatabaseOptions>(builder.Configuration.GetSection(DatabaseOptions.SectionName));
 builder.Services.Configure<FeatureOptions>(builder.Configuration.GetSection(FeatureOptions.SectionName));
+builder.Services.Configure<RateLimitOptions>(builder.Configuration.GetSection(RateLimitOptions.SectionName));
 
 // ---------------------------------------------------------------------------
 // 2. 启动强校验（fail-fast，不做降级）
@@ -55,6 +58,11 @@ builder.Services.AddSingleton<IStorageGateway, SupabaseStorageGateway>();
 builder.Services.AddSingleton<IFunctionsGateway, SupabaseFunctionsGateway>();
 builder.Services.AddSingleton<IUserDirectory, UserDirectory>();
 
+// 审计与限流：所有工具调用统一经 ToolGuard
+builder.Services.AddSingleton<IAuditSink, LoggingAuditSink>();
+builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
+builder.Services.AddSingleton<ToolGuard>();
+
 builder.Services.AddSingleton<ISchemaIntrospector, SchemaIntrospector>();
 builder.Services.AddSingleton<ISqlExecutor, PostgrestRpcSqlExecutor>();
 builder.Services.AddScoped<ICurrentPrincipalAccessor, HttpCurrentPrincipalAccessor>();
@@ -82,6 +90,7 @@ app.MapGet("/healthz", () =>
             crudRead = features.Crud.Read,
             crudWrite = features.Crud.Write,
             runSql = features.RunSql,
+            exportCsv = features.ExportCsv,
             adminTools = features.AdminTools
         }
     });

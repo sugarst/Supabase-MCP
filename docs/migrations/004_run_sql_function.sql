@@ -22,12 +22,13 @@ begin
     end if;
 
     -- 二次守卫：仅允许 SELECT / WITH 开头
-    if p_query !~* '^\s*(select|with)\b' then
+    -- 注意：PostgreSQL 正则中 \b 表示退格符，单词边界必须用 \y
+    if p_query !~* '^\s*(select|with)\y' then
         raise exception 'only SELECT / WITH queries are allowed';
     end if;
 
     -- 禁止多语句（允许结尾单个分号）
-    if p_query ~ ';\s*\S' then
+    if p_query ~ ';\s*[^[:space:]]' then
         raise exception 'multiple statements are not allowed';
     end if;
 

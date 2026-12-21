@@ -34,9 +34,14 @@ public static partial class SqlGuard
         RegexOptions.Compiled);
 
     /// <summary>
-    /// 校验 SQL 是否为单条只读查询，返回规范化后的语句（去除首尾空白与结尾分号）。
+    /// 校验 SQL 是否为单条只读查询，返回规范化后的语句。
+    /// <para>
+    /// 校验基于"剥离字面量与注释"后的文本（避免绕过），但<strong>返回的是原始语句</strong>——
+    /// 剥离后的文本会把 <c>'paid'</c>、<c>"col"</c> 变成空格，直接拿去执行会语法错误。
+    /// 因此剥离函数保持等长替换，使校验文本与原文索引一一对应。
+    /// </para>
     /// </summary>
-    /// <exception cref="ArgumentException">SQL 为空或超长。</exception>
+    /// <exception cref="ArgumentException">SQL 为空。</exception>
     /// <exception cref="InvalidOperationException">SQL 违反只读约束。</exception>
     public static string EnsureSelectOnly(string sql)
     {
@@ -47,14 +52,19 @@ public static partial class SqlGuard
             throw new InvalidOperationException($"SQL 长度超过上限 {MaxLength} 字符。");
         }
 
+        // 剥离文本与原文等长，索引可直接对应到原文
         var stripped = StripLiteralsAndComments(sql);
 
-        // 允许结尾单个分号，其余分号视为多语句
-        var body = stripped.TrimEnd();
-        if (body.EndsWith(';'))
+        // 最后一个"真实代码字符"的位置（注释与字面量在剥离文本中已变成空格）
+        var codeEnd = stripped.AsSpan().TrimEnd().Length;
+        if (codeEnd == 0)
         {
-            body = body[..^1];
+            throw new InvalidOperationException("无法解析 SQL 语句。");
         }
+
+        // 允许结尾单个分号，其余分号视为多语句
+        var hasTrailingSemicolon = stripped[codeEnd - 1] == ';';
+        var body = hasTrailingSemicolon ? stripped[..(codeEnd - 1)] : stripped[..codeEnd];
 
         if (body.Contains(';'))
         {
@@ -79,16 +89,20 @@ public static partial class SqlGuard
             throw new InvalidOperationException($"检测到被禁止的关键字：{forbidden.Value.ToUpperInvariant()}。");
         }
 
-        return body.Trim();
+        // 返回原文而非剥离文本：字面量（'paid'）与带引号标识符（"col"）必须原样保留，
+        // 否则执行时会报语法错误。只在存在结尾分号时截断到分号之前。
+        return hasTrailingSemicolon
+            ? sql[..(codeEnd - 1)].Trim()
+            : sql.Trim();
     }
 
     /// <summary>
-    /// 剥离字符串字面量、带引号标识符、行注释与块注释，替换为空格，
-    /// 使后续关键字检查无法被注释或字面量绕过。
+    /// 剥离字符串字面量、带引号标识符、行注释与块注释，替换为等长空格，
+    /// 使后续关键字检查无法被注释或字面量绕过，同时保持与原文的索引对应关系。
     /// </summary>
     internal static string StripLiteralsAndComments(string sql)
     {
-        var sb = new StringBuilder(sql.Length);
+        var buffer = new char[sql.Length];
 
         for (var i = 0; i < sql.Length; i++)
         {
@@ -97,49 +111,61 @@ public static partial class SqlGuard
             // 单引号字符串字面量（支持 '' 转义）
             if (c == '\'')
             {
-                i = SkipQuoted(sql, i, '\'');
-                sb.Append(' ');
+                i = Blank(buffer, sql, i, SkipQuoted(sql, i, '\''));
                 continue;
             }
 
             // 双引号标识符（支持 "" 转义）
             if (c == '"')
             {
-                i = SkipQuoted(sql, i, '"');
-                sb.Append(' ');
+                i = Blank(buffer, sql, i, SkipQuoted(sql, i, '"'));
                 continue;
             }
 
             // -- 行注释
             if (c == '-' && i + 1 < sql.Length && sql[i + 1] == '-')
             {
+                var start = i;
                 while (i < sql.Length && sql[i] != '\n')
                 {
                     i++;
                 }
 
-                sb.Append(' ');
+                i = Blank(buffer, sql, start, i - 1);
                 continue;
             }
 
             // /* */ 块注释
             if (c == '/' && i + 1 < sql.Length && sql[i + 1] == '*')
             {
+                var start = i;
                 i += 2;
                 while (i + 1 < sql.Length && !(sql[i] == '*' && sql[i + 1] == '/'))
                 {
                     i++;
                 }
 
-                i++; // 跳过 '/'
-                sb.Append(' ');
+                i = Math.Min(i + 1, sql.Length - 1);
+                i = Blank(buffer, sql, start, i);
                 continue;
             }
 
-            sb.Append(c);
+            buffer[i] = c;
         }
 
-        return sb.ToString();
+        return new string(buffer);
+    }
+
+    /// <summary>把 [start, end] 区间在剥离缓冲区中填成空格，返回区间末尾索引。</summary>
+    private static int Blank(char[] buffer, string sql, int start, int end)
+    {
+        for (var i = start; i <= end && i < sql.Length; i++)
+        {
+            // 保留换行，避免行号错位影响报错定位
+            buffer[i] = sql[i] == '\n' ? '\n' : ' ';
+        }
+
+        return end;
     }
 
     private static int SkipQuoted(string sql, int start, char quote)

@@ -14,6 +14,9 @@ public sealed class FeatureOptions
     /// <summary>只读 SQL 查询（run_sql）。</summary>
     public bool RunSql { get; set; } = true;
 
+    /// <summary>CSV 导出（export_table_csv）。</summary>
+    public bool ExportCsv { get; set; } = true;
+
     /// <summary>Realtime 订阅组。</summary>
     public bool Realtime { get; set; }
 

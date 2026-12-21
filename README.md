@@ -13,12 +13,15 @@
 | 双模式鉴权（Supabase Auth / Keycloak OIDC，JSON 配置互斥） | ✅ 已实现 |
 | Schema 发现组（`list_tables` / `describe_table` / `list_views`） | ✅ 已实现 |
 | 只读查询组（`run_sql`，SELECT-only 守卫） | ✅ 已实现 |
+| 只读导出组（`export_table_csv`，RFC 4180 + 公式注入中和） | ✅ 已实现 |
+| 限流 + 审计（`ToolGuard`：滑动窗口 + 并发上限 + 结构化审计） | ✅ 已实现 |
 | Supabase 专属组（Storage / Functions / 用户目录） | ✅ 已实现 |
 | 迁移 SQL（白名单 / 只读角色 / RLS / `mcp_run_sql`） | ✅ `docs/migrations/` |
-| 按表 CRUD 工具 | ⏳ 外包生成器产出，落 `src/GenericMcp.Tools/Generated/` |
+| NuGet 打包（`GenericMcp.Core` 0.1.0 nupkg + snupkg + README） | ✅ `dotnet pack` 通过 |
+| 按表 CRUD 工具 | ⚠️ 外挂生成器实测不产出可用 C#（见 `docs/外挂生成器评估.md`），读场景由通用工具覆盖 |
 | Envoy AI Gateway 接入 | ⏳ 第二阶段 |
 
-编译与测试：**全解 0 警告 0 错误，29 个测试通过**。
+编译与测试：**全解 0 警告 0 错误，81 个测试通过**。
 
 ## 目录结构
 
@@ -102,7 +105,7 @@ curl -s http://localhost:5180/healthz
 ```
 
 ```json
-{"status":"ok","authMode":"Supabase","features":{"crudRead":true,"crudWrite":false,"runSql":true,"adminTools":false}}
+{"status":"ok","authMode":"Supabase","features":{"crudRead":true,"crudWrite":false,"runSql":true,"exportCsv":true,"adminTools":false}}
 ```
 
 ```bash
@@ -118,21 +121,23 @@ curl -s -X POST http://localhost:5180/mcp -H "Content-Type: application/json" -H
 - MCP 端点：`POST /mcp`（无状态 HTTP 传输）
 - 列出工具：把上面握手请求的 `method` 换成 `tools/list`
 
-> **占位配置能做什么**：服务正常启动，`/healthz` 与 `tools/list` 均可用（8 个工具已注册）。
+> **占位配置能做什么**：服务正常启动，`/healthz` 与 `tools/list` 均可用（9 个工具已注册）。
 > **占位配置不能做什么**：`list_tables` / `run_sql` / `list_buckets` 等数据类工具需要填入真实 Supabase 凭据
 > 并执行 `docs/migrations` 后才能访问数据。
 
-## 已注册工具（8 个）
+## 已注册工具（9 个）
 
 | 工具 | 功能组 | 默认 |
 | --- | --- | --- |
 | `list_tables` / `describe_table` / `list_views` | Schema 发现 | 开 |
 | `run_sql` | 只读查询（限流 + 审计 + SELECT-only） | 开 |
+| `export_table_csv` | CSV 导出（限流 + 审计 + 列/条件白名单） | 开（`Features:ExportCsv`） |
 | `list_buckets` / `list_files` | Storage | 开 |
 | `invoke_function` | Edge Functions | 开 |
 | `auth_list_users` | 管理员 | **关**（`Features:AdminTools`） |
 
-功能组开关位于 `Features` 配置节，默认只读。
+功能组开关位于 `Features` 配置节，默认只读。限流参数位于 `RateLimit` 配置节
+（`PermitsPerMinute` 每用户每分钟、`MaxConcurrent` 全局并发，超出即拒、不排队）。
 
 ## 两种鉴权模式与 RLS
 
@@ -145,11 +150,22 @@ curl -s -X POST http://localhost:5180/mcp -H "Content-Type: application/json" -H
 
 > 严禁用 `service_role` 绕过 RLS。`SupabaseOptions.Validate()` 会在启动时拒绝含 `service_role` 的 anon key。
 
-## 按表 CRUD 工具（外包生成）
+## 按表 CRUD 工具（可选）
 
-第一阶段不自研生成器，用 `mcpify -l csharp` / `mcp-maker` / MCP Toolbox for Databases 产出，
-落到 `src/GenericMcp.Tools/Generated/`，`dotnet build` 即生效。
-约束见 [`Generated/README.md`](src/GenericMcp.Tools/Generated/README.md)。
+第一阶段读场景已由 4 个通用工具覆盖。**外挂生成器实测不可用**（详见
+[`docs/外挂生成器评估.md`](docs/外挂生成器评估.md)）：mcpify（PyPI）无 `-l csharp`，mcpify（crates.io）输入是
+OpenAPI 而非数据库 schema，mcp-maker 产出 Python 且破坏白名单/RLS 约束。
+
+如需按表固定命名（如 `list_orders`），按 [`Generated/README.md`](src/GenericMcp.Tools/Generated/README.md)
+的约定产出到 `src/GenericMcp.Tools/Generated/`：必须走 `ISqlExecutor`（RLS）、白名单校验、`ToolGuard`（限流 + 审计）。
+
+## 文档
+
+| 文档 | 内容 |
+| --- | --- |
+| [`docs/通用MCP与定开MCP系统化落地方案.md`](docs/通用MCP与定开MCP系统化落地方案.md) | 总体方案（v1.2） |
+| [`docs/SOP-新增暴露表.md`](docs/SOP-新增暴露表.md) | 新增暴露表五步 SOP + 常见问题排查 |
+| [`docs/外挂生成器评估.md`](docs/外挂生成器评估.md) | mcpify / mcp-maker 实测结论与决策 |
 
 ## 后续（第二阶段）
 
