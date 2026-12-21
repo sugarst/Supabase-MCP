@@ -1,0 +1,250 @@
+using Microsoft.Extensions.Options;
+using Npgsql;
+
+namespace GenericMcp.Core;
+
+/// <summary>字段信息。</summary>
+public sealed record ColumnInfo(
+    string Name,
+    string DataType,
+    bool IsNullable,
+    bool IsPrimaryKey,
+    string? Comment);
+
+/// <summary>表信息。注释取自 <c>COMMENT ON TABLE/COLUMN</c>，即工具 docstring 的来源。</summary>
+public sealed record TableInfo(
+    string Schema,
+    string Name,
+    string? Comment,
+    IReadOnlyList<ColumnInfo> Columns);
+
+/// <summary>
+/// Schema 发现能力：读 <c>information_schema</c> + <c>pg_description</c>，
+/// 并按 <c>mcp_exposed_tables</c> 白名单过滤，让 Agent 先"看懂库"。
+/// </summary>
+public interface ISchemaIntrospector
+{
+    /// <summary>列出白名单内允许暴露的表。</summary>
+    Task<IReadOnlyList<TableInfo>> ListTablesAsync(CancellationToken ct = default);
+
+    /// <summary>查看指定表的字段、类型、注释与主键；表不在白名单内时返回 null。</summary>
+    Task<TableInfo?> DescribeTableAsync(string tableName, CancellationToken ct = default);
+
+    /// <summary>列出白名单内允许暴露的视图。</summary>
+    Task<IReadOnlyList<string>> ListViewsAsync(CancellationToken ct = default);
+}
+
+/// <summary>
+/// 基于 Npgsql + 只读角色的 Schema 内省实现。
+/// <para>使用 <c>mcp_readonly</c> 角色连接，仅执行元数据查询，不触碰业务数据权限。</para>
+/// </summary>
+public sealed class SchemaIntrospector : ISchemaIntrospector
+{
+    private const string Schema = "public";
+
+    private const string TableListSql = """
+        select t.table_name,
+               obj_description((quote_ident(t.table_schema) || '.' || quote_ident(t.table_name))::regclass) as comment
+        from information_schema.tables t
+        where t.table_schema = @schema
+          and t.table_type = 'BASE TABLE'
+          and exists (
+              select 1 from public.mcp_exposed_tables e
+              where e.schema_name = t.table_schema
+                and e.table_name = t.table_name
+                and e.exposed
+          )
+        order by t.table_name;
+        """;
+
+    private const string ColumnListSql = """
+        select c.column_name,
+               c.data_type,
+               (c.is_nullable = 'YES') as is_nullable,
+               col_description(
+                   (quote_ident(c.table_schema) || '.' || quote_ident(c.table_name))::regclass,
+                   c.ordinal_position) as comment
+        from information_schema.columns c
+        where c.table_schema = @schema
+          and c.table_name = @table
+        order by c.ordinal_position;
+        """;
+
+    private const string PrimaryKeySql = """
+        select kcu.column_name
+        from information_schema.table_constraints tc
+        join information_schema.key_column_usage kcu
+          on tc.constraint_name = kcu.constraint_name
+         and tc.table_schema = kcu.table_schema
+         and tc.table_name = kcu.table_name
+        where tc.constraint_type = 'PRIMARY KEY'
+          and tc.table_schema = @schema
+          and tc.table_name = @table;
+        """;
+
+    private const string ViewListSql = """
+        select v.table_name
+        from information_schema.views v
+        where v.table_schema = @schema
+          and exists (
+              select 1 from public.mcp_exposed_tables e
+              where e.schema_name = v.table_schema
+                and e.table_name = v.table_name
+                and e.exposed
+          )
+        order by v.table_name;
+        """;
+
+    private readonly string _connectionString;
+
+    public SchemaIntrospector(IOptions<DatabaseOptions> options)
+    {
+        _connectionString = options.Value.ReadOnlyConnectionString;
+    }
+
+    public async Task<IReadOnlyList<TableInfo>> ListTablesAsync(CancellationToken ct = default)
+    {
+        await using var conn = await OpenAsync(ct);
+
+        var names = new List<(string Name, string? Comment)>();
+        await using (var cmd = new NpgsqlCommand(TableListSql, conn))
+        {
+            cmd.Parameters.AddWithValue("schema", Schema);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                names.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
+            }
+        }
+
+        var result = new List<TableInfo>(names.Count);
+        foreach (var (name, comment) in names)
+        {
+            var columns = await LoadColumnsAsync(conn, name, ct);
+            result.Add(new TableInfo(Schema, name, comment, columns));
+        }
+
+        return result;
+    }
+
+    public async Task<TableInfo?> DescribeTableAsync(string tableName, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
+
+        var exposed = await IsExposedAsync(tableName, ct);
+        if (!exposed)
+        {
+            return null;
+        }
+
+        await using var conn = await OpenAsync(ct);
+
+        string? comment = null;
+        await using (var cmd = new NpgsqlCommand(
+                         "select obj_description((quote_ident(@schema) || '.' || quote_ident(@table))::regclass);", conn))
+        {
+            cmd.Parameters.AddWithValue("schema", Schema);
+            cmd.Parameters.AddWithValue("table", tableName);
+            var value = await cmd.ExecuteScalarAsync(ct);
+            comment = value is string s ? s : null;
+        }
+
+        var columns = await LoadColumnsAsync(conn, tableName, ct);
+        return new TableInfo(Schema, tableName, comment, columns);
+    }
+
+    public async Task<IReadOnlyList<string>> ListViewsAsync(CancellationToken ct = default)
+    {
+        await using var conn = await OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand(ViewListSql, conn);
+        cmd.Parameters.AddWithValue("schema", Schema);
+
+        var views = new List<string>();
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            views.Add(reader.GetString(0));
+        }
+
+        return views;
+    }
+
+    private async Task<bool> IsExposedAsync(string tableName, CancellationToken ct)
+    {
+        await using var conn = await OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand(
+            """
+            select exists (
+                select 1 from public.mcp_exposed_tables e
+                where e.schema_name = @schema and e.table_name = @table and e.exposed
+            );
+            """, conn);
+        cmd.Parameters.AddWithValue("schema", Schema);
+        cmd.Parameters.AddWithValue("table", tableName);
+
+        return (bool)(await cmd.ExecuteScalarAsync(ct))!;
+    }
+
+    private static async Task<IReadOnlyList<ColumnInfo>> LoadColumnsAsync(
+        NpgsqlConnection conn, string tableName, CancellationToken ct)
+    {
+        var primaryKeys = new HashSet<string>(StringComparer.Ordinal);
+        await using (var pkCmd = new NpgsqlCommand(PrimaryKeySql, conn))
+        {
+            pkCmd.Parameters.AddWithValue("schema", Schema);
+            pkCmd.Parameters.AddWithValue("table", tableName);
+            await using var pkReader = await pkCmd.ExecuteReaderAsync(ct);
+            while (await pkReader.ReadAsync(ct))
+            {
+                primaryKeys.Add(pkReader.GetString(0));
+            }
+        }
+
+        var columns = new List<ColumnInfo>();
+        await using (var cmd = new NpgsqlCommand(ColumnListSql, conn))
+        {
+            cmd.Parameters.AddWithValue("schema", Schema);
+            cmd.Parameters.AddWithValue("table", tableName);
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+            {
+                var name = reader.GetString(0);
+                columns.Add(new ColumnInfo(
+                    name,
+                    reader.GetString(1),
+                    reader.GetBoolean(2),
+                    primaryKeys.Contains(name),
+                    reader.IsDBNull(3) ? null : reader.GetString(3)));
+            }
+        }
+
+        return columns;
+    }
+
+    private async Task<NpgsqlConnection> OpenAsync(CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(_connectionString))
+        {
+            throw new InvalidOperationException(
+                "未配置 Database:ReadOnlyConnectionString，无法执行 Schema 内省。");
+        }
+
+        var conn = new NpgsqlConnection(_connectionString);
+        try
+        {
+            await conn.OpenAsync(ct);
+            return conn;
+        }
+        catch (PostgresException ex) when (ex.SqlState == "42P01")
+        {
+            await conn.DisposeAsync();
+            throw new InvalidOperationException(
+                "未找到白名单表 public.mcp_exposed_tables，请先执行 docs/migrations 下的迁移脚本。", ex);
+        }
+        catch
+        {
+            await conn.DisposeAsync();
+            throw;
+        }
+    }
+}

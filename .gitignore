@@ -1,0 +1,38 @@
+# .NET 构建产物
+bin/
+obj/
+artifacts/
+publish/
+
+# IDE / 编辑器
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# 测试与覆盖率
+TestResults/
+coverage/
+*.trx
+*.coverage
+*.coveragexml
+
+# 环境与本地配置（勿提交真实凭据）
+.env
+.env.*
+appsettings.Local.json
+appsettings.*.Local.json
+*.pfx
+*.key
+*.p12
+
+# WorkBuddy 项目数据
+.workbuddy/
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
