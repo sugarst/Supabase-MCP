@@ -3,6 +3,7 @@ using System.Text.Json;
 using GenericMcp.Core;
 using GenericMcp.Core.Auth;
 using Microsoft.Extensions.Options;
+using Supabase.Gotrue;
 
 namespace GenericMcp.Host;
 
@@ -41,37 +42,23 @@ internal sealed class UserDirectory(
                 "该凭据仅用于管理员功能组，严禁用于面向用户的数据访问。");
         }
 
-        var client = httpClientFactory.CreateClient(HttpClientName);
-        var url = $"{_supabase.Url.TrimEnd('/')}/auth/v1/admin/users?per_page={max}";
-
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.Add("apikey", adminKey);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", adminKey);
-
-        using var response = await client.SendAsync(request, ct);
-        response.EnsureSuccessStatusCode();
-
-        await using var stream = await response.Content.ReadAsStreamAsync(ct);
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
-
-        var users = new List<DirectoryUser>();
-
-        // Gotrue 返回 { "users": [...] }
-        if (doc.RootElement.ValueKind == JsonValueKind.Object &&
-            doc.RootElement.TryGetProperty("users", out var array) &&
-            array.ValueKind == JsonValueKind.Array)
+        // 走官方 Supabase.Gotrue 的 AdminClient（自动设置 apikey/Bearer 并反序列化 UserList<User>）。
+        var admin = new AdminClient(adminKey, new ClientOptions
         {
-            foreach (var user in array.EnumerateArray())
-            {
-                users.Add(new DirectoryUser(
-                    GetString(user, "id") ?? string.Empty,
-                    GetString(user, "email"),
-                    GetBool(user, "email_confirmed_at") || GetString(user, "email_confirmed_at") is not null,
-                    "supabase"));
-            }
-        }
+            Url = $"{_supabase.Url.TrimEnd('/')}/auth/v1",
+            HttpClient = httpClientFactory.CreateClient(HttpClientName)
+        });
 
-        return users;
+        var result = await admin.ListUsersAsync(perPage: max, cancellationToken: ct);
+        var users = result?.Users ?? new List<User>();
+
+        return users
+            .Select(user => new DirectoryUser(
+                user.Id ?? string.Empty,
+                user.Email,
+                user.EmailConfirmedAt is not null,
+                "supabase"))
+            .ToList();
     }
 
     private async Task<IReadOnlyList<DirectoryUser>> ListKeycloakUsersAsync(int max, CancellationToken ct)

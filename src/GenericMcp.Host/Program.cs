@@ -58,6 +58,7 @@ switch (authOptions.Mode)
 // ---------------------------------------------------------------------------
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddHttpClient("mcp-admin");
+builder.Services.AddHttpClient(SupabaseClientProvider.HttpClientName);
 
 builder.Services.AddSingleton<SupabaseClientProvider>();
 builder.Services.AddSingleton<IPostgrestGateway, SupabasePostgrestGateway>();

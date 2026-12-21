@@ -2,8 +2,8 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 文档版本 | v1.4 |
-| 发布日期 | 2026-12-21 |
+| 文档版本 | v1.5 |
+| 发布日期 | 2026-12-22 |
 | 状态 | 待评审（Ready for Review） |
 | 适用范围 | 基于 Supabase 数据面的 MCP 平台化建设（第一阶段聚焦通用 MCP） |
 | 技术基线 | .NET 10 + **`.slnx` 解决方案** + ModelContextProtocol .NET SDK + Supabase 官方 NuGet 包 8.19.0 + **双模式鉴权（Supabase Auth / Keycloak OIDC，JSON 配置互斥切换）** + **Envoy AI Gateway v1.x** |
@@ -18,6 +18,7 @@
 | v1.2 | 2026-12-21 | ④ 鉴权改为 JSON 配置化，支持 **Supabase Auth / Keycloak OIDC 双模式且互斥**（引入 `Keycloak.Admin.Sdk.Platform` 26.8.1.2 及配套包）；⑤ 网关选型定为 **Envoy AI Gateway v1.x**（`MCPRoute` / `MCPRouteSecurityPolicy` 稳定 API） |
 | v1.3 | 2026-12-21 | ⑥ 外挂生成器实测不满足 C#/白名单/RLS 三约束（含 crates.io mcpify `-l csharp` 实测），按表工具改为 **自研生成器 `tools/GenericMcp.Generator`**，数据通道 **`Supabase.Postgrest` 强类型**；当前只生成只读工具 |
 | v1.4 | 2026-12-22 | ⑦ 落地 **MRTR 写操作确认流**（协议 2026-07-28、`InputRequiredException` + HMAC 一次令牌）与按表写工具 `insert_/update_/delete_`（`allow_write=true` 生成、`Features:Crud:Write` 开启且每次确认）；详见 `docs/MRTR-写操作确认流程.md` |
+| v1.5 | 2026-12-22 | ⑧ 收口 Supabase 官方包使用：`auth_list_users` 的 Supabase 模式改用 `Supabase.Gotrue.AdminClient.ListUsersAsync`；移除未使用的 `Supabase.Extensions.DependencyInjection`，改由 ASP.NET Core `IHttpClientFactory` 命名客户端（`mcp-supabase` / `mcp-admin`）注入 SDK `HttpClient` 选项实现连接池化（按用户 JWT 每请求构造客户端，不适用 `AddSupabase` 的 scoped 固定 Key 注册） |
 
 > 说明：本文由一次方案讨论整理而来，已去除对话式表述、补全可落地细节。文中出现的具体 SDK / CRD API 签名以实施时锁定的版本为准，方案意图与架构约束不变。
 
@@ -122,7 +123,7 @@ graph TB
         S3["Supabase.Storage"]
         S4["Supabase.Realtime"]
         S5["Supabase.Functions"]
-        S6["Supabase.Extensions.DependencyInjection"]
+        S6["Supabase.Core<br/>（共享 HTTP / Retry / OTel）"]
     end
 
     subgraph Data["数据与基础设施"]
@@ -231,7 +232,7 @@ sequenceDiagram
 | **解决方案** | **`.slnx`（XML 格式）** | .NET 10 原生新格式，可读、Git 友好，替代 `.sln` |
 | MCP SDK | ModelContextProtocol .NET SDK | 无状态 HTTP 传输（Stateless） |
 | **Supabase 客户端底座** | **Supabase 官方 NuGet 包 8.19.0**（见 4.1.1） | 不重复造轮子，Auth/DB/Storage/Realtime/Functions 全覆盖 |
-| DI 与 HttpClient 池化 | `Supabase.Extensions.DependencyInjection` 8.19.0 | ASP.NET Core 官方注册，池化 HttpClient |
+| DI 与 HttpClient 池化 | ASP.NET Core `IHttpClientFactory` 命名客户端（`mcp-supabase` / `mcp-admin`）注入 SDK `HttpClient` 选项 | 按用户 JWT 每请求构造客户端，连接池由工厂统一管理；不引用 `Supabase.Extensions.DependencyInjection`（见 4.1.1） |
 | 数据库访问（用户态） | `Supabase.Postgrest` 8.19.0 | typed models + filters + RPC，JWT 透传，RLS 兜底 |
 | 数据库访问（内省/运维） | Npgsql（只读角色） | 事务池 6543，关闭 prepared statement |
 | **鉴权** | **JSON 配置双模式**：Supabase Auth（`Supabase.Gotrue`）/ Keycloak OIDC（`Keycloak.Admin.Sdk.Protocols` + JwtBearer + JWKS） | 通过 `Auth:Mode` 互斥切换，统一 `IAuthProvider` 抽象 |
@@ -251,9 +252,9 @@ sequenceDiagram
 | `Supabase.Storage` | buckets / uploads / downloads / signed URLs / 图片变换 | Supabase 专属（Storage） |
 | `Supabase.Realtime` | websocket：Postgres changes / broadcast / presence | Realtime（可选组） |
 | `Supabase.Functions` | invoke Edge Functions，typed + streamed responses | `invoke_function` |
-| `Supabase.Extensions.DependencyInjection` | ASP.NET Core DI 注册 + 池化 `HttpClientFactory` | Host 启动 |
+| `Supabase.Extensions.DependencyInjection` | 官方 DI 注册（`AddSupabase`，scoped 固定 Key 客户端） | **未引用**：数据面客户端需按用户 JWT 每请求构造，不适用 scoped 共享客户端；连接池化改用 `IHttpClientFactory` 命名客户端注入 `SupabaseOptions.HttpClient` / `ClientOptions.HttpClient` |
 
-> 依赖策略：Host 项目引用 `supabase` 组合包 + `Supabase.Extensions.DependencyInjection`；Core 项目按需引用细分包，避免把 Realtime 等重量依赖带进轻量定开 MCP。
+> 依赖策略：Host 项目引用 `supabase` 组合包（不再引用未使用的 `Supabase.Extensions.DependencyInjection`）；Core 项目按需引用细分包，避免把 Realtime 等重量依赖带进轻量定开 MCP。`auth_list_users` 的 Supabase 模式走 `Supabase.Gotrue.AdminClient.ListUsersAsync`，无手写 Admin HTTP。
 
 #### 4.1.2 Keycloak .NET 包职责映射（26.8.1.2）
 
@@ -274,7 +275,7 @@ sequenceDiagram
 GenericMcp.slnx               # .NET 10 新解决方案格式（XML，替代 .sln），位于仓库根
 src/
   GenericMcp.Host/            # ASP.NET Core, MapMcp("/mcp") 无状态
-    Program.cs                # AddSupabaseClient + 条件注册 IAuthProvider + AddMcpServer
+    Program.cs                # 注册命名 HttpClient + 条件注册 IAuthProvider + AddMcpServer
     appsettings.json          # Auth:Mode / Supabase / Keycloak / 功能组 / 白名单
     appsettings.Keycloak.json # Keycloak 模式覆盖配置（可选）
     appsettings.Supabase.json # Supabase 模式覆盖配置（可选）
@@ -436,8 +437,10 @@ var builder = WebApplication.CreateBuilder(args);
 
 var mode = builder.Configuration.GetValue<AuthMode>("Auth:Mode"); // 启动校验：值合法且对应节存在
 
-// Supabase 官方 DI 注册（池化 HttpClient，8.19.0）
-builder.Services.AddSupabaseClient(options => { /* Url / Key / JWT 透传 */ });
+// 连接池：命名 HttpClient 由 IHttpClientFactory 管理，按请求注入 SDK 客户端
+// （数据面按用户 JWT 构造 RLS-scoped 客户端，因此不使用 scoped 固定 Key 的 AddSupabase 注册）
+builder.Services.AddHttpClient("mcp-supabase");
+builder.Services.AddHttpClient("mcp-admin");
 
 switch (mode)
 {
@@ -546,7 +549,7 @@ public sealed class OrdersTools(
 
 | 场景 | 通道 | 要点 |
 | --- | --- | --- |
-| 面向用户 | `Supabase.Postgrest` via `Supabase.Extensions.DependencyInjection` 池化 HttpClient（事务池 6543） | JWT 透传，RLS 兜底；两种模式都走此通道 |
+| 面向用户 | `Supabase.Postgrest`，`IHttpClientFactory` 命名客户端 `mcp-supabase` 经 `SupabaseOptions.HttpClient` 注入（事务池 6543） | JWT 透传，RLS 兜底；两种模式都走此通道 |
 | 面向运维/后台 | Npgsql 直连（5432）+ 只读角色 `mcp_readonly` | `sslmode=require`，关闭 prepared statement |
 | 禁止 | 向通用 MCP 发放 `service_role` | 管理类工具单独走"管理员功能组" |
 
@@ -650,7 +653,7 @@ spec:
 | 周次 | 任务 | 产出 |
 | --- | --- | --- |
 | W1 | Supabase 项目就绪：切 ES256/RS256、建只读角色 `mcp_readonly`、建暴露白名单表、配 RLS 策略、建示例 Storage bucket；锁定 Supabase 8.19.0、Keycloak 26.8.1.2 与 MCP SDK 版本 | 迁移 SQL + Supabase 配置 |
-| W1–W2 | 搭建 `GenericMcp.slnx` 骨架，用 `Supabase.Extensions.DependencyInjection` 注册，`MapMcp("/mcp")` 无状态传输跑通 `tools/list` | 可启动的 Host |
+| W1–W2 | 搭建 `GenericMcp.slnx` 骨架，注册 `IHttpClientFactory` 命名客户端，`MapMcp("/mcp")` 无状态传输跑通 `tools/list` | 可启动的 Host |
 | W2 | 实现 `IAuthProvider` 抽象 + `Auth:Mode` 配置绑定与启动互斥校验；实现 `SupabaseAuthProvider` | 鉴权抽象 + Supabase 模式 |
 | W2–W3 | 实现 `KeycloakAuthProvider` + Keycloak 配套包注册 + claim 映射；配置 Supabase 信任 KC JWKS（RLS 前置） | Keycloak 模式 + RLS 验证 |
 | W3 | 实现治理层：聚合 + 工具筛选；Schema 发现组 + 只读查询组（`Supabase.Postgrest`，`run_sql` SELECT-only + `statement_timeout` + 限流） | DiscoveryTools / SqlTools |

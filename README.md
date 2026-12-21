@@ -163,6 +163,11 @@ curl -s -X POST http://localhost:5180/mcp -H "Content-Type: application/json" -H
 | 管理工具 | Gotrue Admin API（需 `AdminServiceRoleKey`） | Keycloak Admin REST API（client credentials） |
 
 > 严禁用 `service_role` 绕过 RLS。`SupabaseOptions.Validate()` 会在启动时拒绝含 `service_role` 的 anon key。
+>
+> **官方包收口**：Host 仅引用 `Supabase` 组合包（不再引用未使用的 `Supabase.Extensions.DependencyInjection`）。
+> 数据面客户端按用户 JWT 每请求构造，通过 `SupabaseOptions.HttpClient` 复用 `IHttpClientFactory` 命名客户端
+> `mcp-supabase` 的连接池（`auth_list_users` 走 `mcp-admin`）；Supabase 模式的用户目录使用
+> `Supabase.Gotrue.AdminClient.ListUsersAsync`，Keycloak 模式走 Admin REST API，无手写 Admin HTTP。
 
 ## 按表 CRUD 工具（自研生成器）
 

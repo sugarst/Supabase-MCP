@@ -10,7 +10,6 @@
     <PackageReference Include="Keycloak.Admin.Sdk.Platform" Version="26.8.1.2" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
     <PackageReference Include="Supabase" Version="8.19.0" />
-    <PackageReference Include="Supabase.Extensions.DependencyInjection" Version="8.19.0" />
   </ItemGroup>
 
   <ItemGroup>

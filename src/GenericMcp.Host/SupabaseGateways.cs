@@ -12,8 +12,12 @@ namespace GenericMcp.Host;
 /// 严禁使用 <c>service_role</c> 构造数据面客户端。
 /// </para>
 /// </summary>
-internal sealed class SupabaseClientProvider(IOptions<SupabaseOptions> options)
+internal sealed class SupabaseClientProvider(
+    IOptions<SupabaseOptions> options,
+    IHttpClientFactory httpClientFactory)
 {
+    internal const string HttpClientName = "mcp-supabase";
+
     private readonly SupabaseOptions _options = options.Value;
 
     public async Task<SupabaseClient> CreateForUserAsync(string userJwt)
@@ -22,6 +26,8 @@ internal sealed class SupabaseClientProvider(IOptions<SupabaseOptions> options)
 
         var client = new SupabaseClient(_options.Url, _options.AnonKey, new SupabaseClientOptions
         {
+            // 复用 IHttpClientFactory 池化的 HttpClient（SDK 按请求设置 apikey/Authorization，不会改原客户端）
+            HttpClient = httpClientFactory.CreateClient(HttpClientName),
             Headers = new Dictionary<string, string>
             {
                 ["Authorization"] = $"Bearer {userJwt}"
