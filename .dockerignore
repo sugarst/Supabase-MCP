@@ -1,0 +1,14 @@
+**/bin/
+**/obj/
+.git/
+.gitignore
+.gitattributes
+.workbuddy/
+artifacts/
+tests/
+tools/
+docs/
+*.slnx
+README.md
+Dockerfile
+.dockerignore

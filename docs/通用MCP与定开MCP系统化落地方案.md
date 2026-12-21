@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 文档版本 | v1.5 |
+| 文档版本 | v1.6 |
 | 发布日期 | 2026-12-22 |
 | 状态 | 待评审（Ready for Review） |
 | 适用范围 | 基于 Supabase 数据面的 MCP 平台化建设（第一阶段聚焦通用 MCP） |
@@ -19,6 +19,7 @@
 | v1.3 | 2026-12-21 | ⑥ 外挂生成器实测不满足 C#/白名单/RLS 三约束（含 crates.io mcpify `-l csharp` 实测），按表工具改为 **自研生成器 `tools/GenericMcp.Generator`**，数据通道 **`Supabase.Postgrest` 强类型**；当前只生成只读工具 |
 | v1.4 | 2026-12-22 | ⑦ 落地 **MRTR 写操作确认流**（协议 2026-07-28、`InputRequiredException` + HMAC 一次令牌）与按表写工具 `insert_/update_/delete_`（`allow_write=true` 生成、`Features:Crud:Write` 开启且每次确认）；详见 `docs/MRTR-写操作确认流程.md` |
 | v1.5 | 2026-12-22 | ⑧ 收口 Supabase 官方包使用：`auth_list_users` 的 Supabase 模式改用 `Supabase.Gotrue.AdminClient.ListUsersAsync`；移除未使用的 `Supabase.Extensions.DependencyInjection`，改由 ASP.NET Core `IHttpClientFactory` 命名客户端（`mcp-supabase` / `mcp-admin`）注入 SDK `HttpClient` 选项实现连接池化（按用户 JWT 每请求构造客户端，不适用 `AddSupabase` 的 scoped 固定 Key 注册） |
+| v1.6 | 2026-12-22 | ⑨ Keycloak 管理侧收口：`auth_list_users` 的 Keycloak 模式改用 `Keycloak.Admin.Sdk`（`ClientCredentialsTokenProvider` + `KeycloakAdminClient.Users.GetUsersAsync`），删除未使用的 `IKeycloakAdminGateway`；新增 `Dockerfile` + `.dockerignore`（sdk:10.0 → aspnet:10.0 多阶段、非 root `app` 用户、端口 8080） |
 
 > 说明：本文由一次方案讨论整理而来，已去除对话式表述、补全可落地细节。文中出现的具体 SDK / CRD API 签名以实施时锁定的版本为准，方案意图与架构约束不变。
 
@@ -261,7 +262,7 @@ sequenceDiagram
 | NuGet 包 | 职责 | 本方案用途 |
 | --- | --- | --- |
 | `Keycloak.Admin.Sdk.Platform` | Managed 宿主统一开关面：Admin API 与应用协议共享 `serverinfo` 引导、能力目录与 gate；含 FeatureManagement 与可选遥测 | **用户指定引入**；作为 Keycloak 模式宿主统一入口与能力开关 |
-| `Keycloak.Admin.Sdk` | Admin REST API 客户端（realm / 用户 / 客户端 / 角色管理等 520 项操作）、服务账号认证 | Keycloak 模式下 `auth_list_users` 等管理类工具 |
+| `Keycloak.Admin.Sdk` | Admin REST API 客户端（realm / 用户 / 客户端 / 角色管理等 520 项操作）、服务账号认证 | Keycloak 模式下 `auth_list_users`：`ClientCredentialsTokenProvider`（client credentials 取令牌/缓存刷新）+ `KeycloakAdminClient.Users.GetUsersAsync` |
 | `Keycloak.Admin.Sdk.Protocols` | 应用 OIDC/OAuth、账户、授权、身份代理；支持 Managed 与 Native AOT | **OIDC 验签主通道**（配合 ASP.NET Core JwtBearer + KC JWKS） |
 | `Keycloak.Admin.Sdk.Hosting` | ASP.NET Core 登录、资源令牌、注销、MCP 元数据、SAML | 可选：需要登录态/资源令牌时引入 |
 
@@ -764,7 +765,7 @@ comment on column orders.id is '订单主键';
 | 交付物 | 形态 | 说明 |
 | --- | --- | --- |
 | 解决方案 | `GenericMcp.slnx` | .NET 10 XML 格式，替代 `.sln` |
-| 通用 MCP Host | 容器镜像 / 部署脚本 | 无状态 HTTP，`/mcp`；Supabase 官方 DI 注册 |
+| 通用 MCP Host | `Dockerfile` + `.dockerignore` | 无状态 HTTP，`/mcp`；多阶段构建（sdk:10.0 → aspnet:10.0）、非 root `app`、端口 8080；环境变量覆盖配置 |
 | 鉴权配置 | `appsettings.json` + `Auth:Mode` | Supabase / Keycloak 双模式互斥切换 |
 | `GenericMcp.Core` | NuGet 包 | 封装 Supabase 官方包 + `IAuthProvider` 抽象，供定开 MCP 复用 |
 | 按表读写工具 | `tools/GenericMcp.Generator` + `src/GenericMcp.Tools/Generated/` | 自研生成器产出 Postgrest 强类型模型、`list_/get_/count_/export_..._csv` 与 `insert_/update_/delete_`（MRTR 确认，`allow_write=true`）；评估记录见 `docs/外挂生成器评估.md`、确认流见 `docs/MRTR-写操作确认流程.md` |

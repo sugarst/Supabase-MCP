@@ -1,7 +1,6 @@
-using System.Net.Http.Headers;
-using System.Text.Json;
 using GenericMcp.Core;
 using GenericMcp.Core.Auth;
+using Keycloak.Admin.Sdk;
 using Microsoft.Extensions.Options;
 using Supabase.Gotrue;
 
@@ -9,7 +8,8 @@ namespace GenericMcp.Host;
 
 /// <summary>
 /// <see cref="IUserDirectory"/> 实现，按 <c>Auth:Mode</c> 分派：
-/// Supabase 模式走 Gotrue Admin API，Keycloak 模式走 Keycloak Admin REST API。
+/// Supabase 模式走 <c>Supabase.Gotrue.AdminClient</c>，
+/// Keycloak 模式走 <c>Keycloak.Admin.Sdk.KeycloakAdminClient</c>（client credentials）。
 /// <para>属管理员功能组（<c>Features:AdminTools</c>），默认关闭。</para>
 /// </summary>
 internal sealed class UserDirectory(
@@ -73,71 +73,27 @@ internal sealed class UserDirectory(
                 "auth_list_users 需要完整配置 Auth:Keycloak:Admin（ServerUrl / Realm / ClientId / ClientSecret）。");
         }
 
-        var client = httpClientFactory.CreateClient(HttpClientName);
-        var serverUrl = admin.ServerUrl.TrimEnd('/');
+        // 走官方 Keycloak.Admin.Sdk：ClientCredentialsTokenProvider 自动取服务账号令牌并缓存/刷新，
+        // KeycloakAdminClient 负责拼 Admin REST 路径与 Bearer 头（GET /admin/realms/{realm}/users?max=N）。
+        var httpClient = httpClientFactory.CreateClient(HttpClientName);
+        var serverUri = new Uri($"{admin.ServerUrl.TrimEnd('/')}/", UriKind.Absolute);
+        using var tokenProvider = new ClientCredentialsTokenProvider(
+            httpClient,
+            serverUri,
+            admin.Realm,
+            admin.ClientId,
+            _ => ValueTask.FromResult(admin.ClientSecret));
+        var keycloak = new KeycloakAdminClient(httpClient, serverUri, tokenProvider);
 
-        // 1) 取服务账号令牌
-        using var tokenRequest = new HttpRequestMessage(
-            HttpMethod.Post,
-            $"{serverUrl}/realms/{admin.Realm}/protocol/openid-connect/token")
-        {
-            Content = new FormUrlEncodedContent(new Dictionary<string, string>
-            {
-                ["grant_type"] = "client_credentials",
-                ["client_id"] = admin.ClientId,
-                ["client_secret"] = admin.ClientSecret
-            })
-        };
+        var response = await keycloak.Users.GetUsersAsync(admin.Realm, max: max, cancellationToken: ct);
+        var users = response.Body ?? new List<UserRepresentation>();
 
-        using var tokenResponse = await client.SendAsync(tokenRequest, ct);
-        tokenResponse.EnsureSuccessStatusCode();
-
-        await using var tokenStream = await tokenResponse.Content.ReadAsStreamAsync(ct);
-        using var tokenDoc = await JsonDocument.ParseAsync(tokenStream, cancellationToken: ct);
-        var accessToken = GetString(tokenDoc.RootElement, "access_token")
-                          ?? throw new InvalidOperationException("Keycloak 未返回 access_token。");
-
-        // 2) 调 Admin REST API
-        using var usersRequest = new HttpRequestMessage(
-            HttpMethod.Get,
-            $"{serverUrl}/admin/realms/{admin.Realm}/users?max={max}");
-        usersRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
-
-        using var usersResponse = await client.SendAsync(usersRequest, ct);
-        usersResponse.EnsureSuccessStatusCode();
-
-        await using var usersStream = await usersResponse.Content.ReadAsStreamAsync(ct);
-        using var usersDoc = await JsonDocument.ParseAsync(usersStream, cancellationToken: ct);
-
-        var users = new List<DirectoryUser>();
-        if (usersDoc.RootElement.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var user in usersDoc.RootElement.EnumerateArray())
-            {
-                users.Add(new DirectoryUser(
-                    GetString(user, "id") ?? string.Empty,
-                    GetString(user, "email"),
-                    GetBool(user, "enabled"),
-                    "keycloak"));
-            }
-        }
-
-        return users;
-    }
-
-    private static string? GetString(JsonElement element, string property)
-    {
-        return element.ValueKind == JsonValueKind.Object &&
-               element.TryGetProperty(property, out var value) &&
-               value.ValueKind == JsonValueKind.String
-            ? value.GetString()
-            : null;
-    }
-
-    private static bool GetBool(JsonElement element, string property)
-    {
-        return element.ValueKind == JsonValueKind.Object &&
-               element.TryGetProperty(property, out var value) &&
-               value.ValueKind == JsonValueKind.True;
+        return users
+            .Select(user => new DirectoryUser(
+                user.Id ?? string.Empty,
+                user.Email,
+                user.Enabled ?? false,
+                "keycloak"))
+            .ToList();
     }
 }

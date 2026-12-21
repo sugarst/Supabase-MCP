@@ -20,6 +20,7 @@
 | NuGet 打包（`GenericMcp.Core` 0.1.0 nupkg + snupkg + README） | ✅ `dotnet pack` 通过 |
 | 按表只读工具（自研生成器 `tools/GenericMcp.Generator` → `Supabase.Postgrest` 强类型） | ✅ 已产出 `orders` 4 个工具（`list_` / `get_` / `count_` / `export_..._csv`） |
 | 按表写工具 + MRTR 确认流（`insert_` / `update_` / `delete_`，`allow_write=true` 才生成，每次写需用户确认） | ✅ 已产出 `orders` 3 个写工具，HMAC 令牌绑定用户/工具/参数/租户 |
+| 容器镜像（`Dockerfile` + `.dockerignore`，多阶段构建、非 root、端口 8080） | ✅ 已提供 |
 | Envoy AI Gateway 接入 | ⏳ 第二阶段 |
 
 编译与测试：**全解 0 警告 0 错误，147 个测试通过**（含 MRTR HTTP 集成测试）。
@@ -28,6 +29,8 @@
 
 ```
 GenericMcp.slnx                # .NET 10 XML 解决方案（不使用 .sln），位于仓库根
+Dockerfile                     # Host 多阶段镜像构建（sdk:10.0 → aspnet:10.0，非 root，8080）
+.dockerignore
 src/
   GenericMcp.Host/             # ASP.NET Core 宿主，MapMcp("/mcp") 无状态
   GenericMcp.Core/             # 纯能力层，不依赖 MCP，可给定开 MCP 复用
@@ -137,6 +140,29 @@ curl -s -X POST http://localhost:5180/mcp -H "Content-Type: application/json" -H
 > **写工具额外要求**：`Features:Crud:Write=true`、表 `mcp_exposed_tables.allow_write=true`、客户端支持
 > MCP `2026-07-28` 的 MRTR（`elicitation` form）；缺任一项都会明确拒绝（详见 `docs/MRTR-写操作确认流程.md`）。
 
+### 4. Docker 运行
+
+```bash
+docker build -t generic-mcp:latest .
+
+# 通过环境变量覆盖配置（不要把真实 key 写进镜像或提交到仓库）
+# 也可用 --env-file .env（.env 不入库）
+docker run --rm -p 8080:8080 \
+  -e Supabase__Url="https://<ref>.supabase.co" \
+  -e Supabase__AnonKey="<anon-key>" \
+  -e Auth__Supabase__Issuer="https://<ref>.supabase.co/auth/v1" \
+  -e Auth__Supabase__JwksUrl="https://<ref>.supabase.co/auth/v1/.well-known/jwks.json" \
+  -e Auth__Supabase__AdminServiceRoleKey="<service-role-key>" \
+  -e Database__ReadOnlyConnectionString="Host=<db-host>;Port=5432;Database=postgres;Username=mcp_readonly;Password=<password>;Ssl Mode=Require" \
+  -e Confirmation__Secret="<至少 32 字符随机密钥>" \
+  generic-mcp:latest
+
+curl -s http://localhost:8080/healthz
+```
+
+镜像：构建阶段 `mcr.microsoft.com/dotnet/sdk:10.0`，运行阶段 `mcr.microsoft.com/dotnet/aspnet:10.0`；
+以非 root 用户 `app` 运行，`ASPNETCORE_URLS=http://+:8080`，MCP 端点仍为 `/mcp`。
+
 ## 已注册工具（16 个）
 
 | 工具 | 功能组 | 默认 |
@@ -160,14 +186,15 @@ curl -s -X POST http://localhost:5180/mcp -H "Content-Type: application/json" -H
 | 验签 | `Supabase.Gotrue` + JWKS | `Keycloak.Admin.Sdk.Protocols` / JwtBearer + KC JWKS |
 | 数据面 | `Supabase.Postgrest` + 用户 JWT | 同左（数据面始终是 Supabase） |
 | RLS | 原生生效 | **需前置配置**：Supabase 信任 KC JWKS + protocol mapper 注入 `role=authenticated` / `sub` / `tenant_id` |
-| 管理工具 | Gotrue Admin API（需 `AdminServiceRoleKey`） | Keycloak Admin REST API（client credentials） |
+| 管理工具 | `Supabase.Gotrue.AdminClient`（需 `AdminServiceRoleKey`） | `Keycloak.Admin.Sdk.KeycloakAdminClient`（client credentials） |
 
 > 严禁用 `service_role` 绕过 RLS。`SupabaseOptions.Validate()` 会在启动时拒绝含 `service_role` 的 anon key。
 >
 > **官方包收口**：Host 仅引用 `Supabase` 组合包（不再引用未使用的 `Supabase.Extensions.DependencyInjection`）。
 > 数据面客户端按用户 JWT 每请求构造，通过 `SupabaseOptions.HttpClient` 复用 `IHttpClientFactory` 命名客户端
-> `mcp-supabase` 的连接池（`auth_list_users` 走 `mcp-admin`）；Supabase 模式的用户目录使用
-> `Supabase.Gotrue.AdminClient.ListUsersAsync`，Keycloak 模式走 Admin REST API，无手写 Admin HTTP。
+> `mcp-supabase` 的连接池（管理侧走 `mcp-admin`）；`auth_list_users` 在 Supabase 模式走
+> `Supabase.Gotrue.AdminClient.ListUsersAsync`，Keycloak 模式走 `Keycloak.Admin.Sdk`（`ClientCredentialsTokenProvider`
+> + `KeycloakAdminClient.Users.GetUsersAsync`），两侧均无手写 Admin HTTP。
 
 ## 按表 CRUD 工具（自研生成器）
 
