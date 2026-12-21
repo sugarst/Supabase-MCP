@@ -1,7 +1,7 @@
 # SOP：新增暴露表
 
 > 目标读者：负责把业务表接入通用 MCP 的开发 / DBA。
-> 前置：`docs/migrations/001`–`004` 已执行完毕。
+> 前置：`docs/migrations/001`–`004` 已执行完毕；按表工具需 `tools/GenericMcp.Generator` 重新生成（步骤 5）。
 
 通用 MCP **不会**自动暴露数据库里的所有表。一张表要被 Agent 看见，必须同时满足三件事：
 
@@ -123,9 +123,28 @@ comment on column public.orders.amount is '订单金额（元）';
 
 ---
 
-## 步骤 5：验证
+## 步骤 5：重新生成按表工具
 
-无需重启服务（Schema 内省是实时查询）。用 MCP 客户端或 curl 依次确认：
+白名单里的表会被 `tools/GenericMcp.Generator` 生成对应的强类型模型与只读工具
+（`list_{table}` / `get_{table}` / `count_{table}` / `export_{table}_csv`）。新增或改表后必须重新生成并提交产物：
+
+```bash
+dotnet run --project tools/GenericMcp.Generator -- \
+  --connection "Host=localhost;Database=postgres;Username=mcp_readonly;Password=<pwd>" \
+  --output src/GenericMcp.Tools/Generated
+```
+
+生成后 `dotnet build GenericMcp.slnx` 并提交 `src/GenericMcp.Tools/Generated/` 的变化（产物纳入代码评审）。
+`get_{table}` 只在表有**单列主键**时生成；复合主键或无主键表只生成 `list_` / `count_` / `export_..._csv`。
+
+> 通用工具（`list_tables` / `describe_table` / `run_sql` / `export_table_csv`）实时读 schema，无需重新生成或重启；
+> 只有按表工具需要这一步。
+
+---
+
+## 步骤 6：验证
+
+通用工具无需重启服务（Schema 内省是实时查询）；按表工具在重新生成并重启后生效。用 MCP 客户端或 curl 依次确认：用 MCP 客户端或 curl 依次确认：
 
 ```bash
 # 1) 表已可见
@@ -148,6 +167,7 @@ curl -s -X POST http://localhost:5180/mcp \
 | `list_tables` | 出现新表，且 `comment` 非空 |
 | `describe_table` | 列顺序、类型、注释与数据库一致 |
 | `export_table_csv` | 有 CSV 表头；行数与该用户 RLS 可见行数一致 |
+| `list_{table}` 等按表工具 | `tools/list` 出现 4 个按表工具，且查询结果同样受 RLS 约束（需 `Authorization: Bearer`） |
 | 换另一个用户 token | 行数不同 / 数据不同 → RLS 生效 |
 
 > 若 `export_table_csv` 只输出表头、没有任何数据行，**先查 RLS 策略**，不要怀疑导出工具。
@@ -166,6 +186,8 @@ curl -s -X POST http://localhost:5180/mcp \
 | `export_table_csv` 报"不在暴露白名单内" | 白名单未登记 | 执行步骤 3 |
 | `run_sql` 报 `only SELECT / WITH queries are allowed` | 迁移 `004` 未重新应用（早期版本正则用了 `\b`） | 重新执行 `docs/migrations/004_run_sql_function.sql` |
 | 敏感表误暴露 | — | `update mcp_exposed_tables set exposed = false`，即时生效 |
+| 白名单已登记但 `tools/list` 无按表工具 | 未重新运行生成器，或工具未提交 | 执行步骤 5；生成时必须用能读到 `pg_index` 的连接（只读角色可用） |
+| 按表工具报 `缺少有效的 Authorization: Bearer 令牌` | 请求未带用户 JWT | 加 `Authorization: Bearer <用户 JWT>`；按表工具以用户身份走 PostgREST，不支持匿名 |
 
 ---
 

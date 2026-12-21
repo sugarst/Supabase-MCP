@@ -6,6 +6,7 @@
 
   <ItemGroup>
     <PackageReference Include="ModelContextProtocol.Core" Version="2.4.0" />
+    <PackageReference Include="Supabase.Postgrest" Version="8.19.0" />
   </ItemGroup>
 
   <PropertyGroup>

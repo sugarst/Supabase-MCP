@@ -1,7 +1,7 @@
 # GenericMcp — Supabase 数据面的通用 MCP 底座
 
 依据 [`docs/通用MCP与定开MCP系统化落地方案.md`](docs/通用MCP与定开MCP系统化落地方案.md) 落地的**第一阶段**产物：
-通用 MCP + 双模式鉴权 + 外包工具生成接入位。
+通用 MCP + 双模式鉴权 + 自研按表工具生成器（`Supabase.Postgrest` 强类型）。
 
 目标形态：`1 个通用 MCP + 1 个网关（Envoy AI Gateway，第二阶段）+ N 个定开 MCP`。
 
@@ -18,10 +18,10 @@
 | Supabase 专属组（Storage / Functions / 用户目录） | ✅ 已实现 |
 | 迁移 SQL（白名单 / 只读角色 / RLS / `mcp_run_sql`） | ✅ `docs/migrations/` |
 | NuGet 打包（`GenericMcp.Core` 0.1.0 nupkg + snupkg + README） | ✅ `dotnet pack` 通过 |
-| 按表 CRUD 工具 | ⚠️ 外挂生成器实测不产出可用 C#（见 `docs/外挂生成器评估.md`），读场景由通用工具覆盖 |
+| 按表只读工具（自研生成器 `tools/GenericMcp.Generator` → `Supabase.Postgrest` 强类型） | ✅ 已产出 `orders` 4 个工具（`list_` / `get_` / `count_` / `export_..._csv`） |
 | Envoy AI Gateway 接入 | ⏳ 第二阶段 |
 
-编译与测试：**全解 0 警告 0 错误，81 个测试通过**。
+编译与测试：**全解 0 警告 0 错误，110 个测试通过**。
 
 ## 目录结构
 
@@ -35,13 +35,15 @@ src/
     SchemaIntrospector.cs      # information_schema + pg_description + 白名单
     SqlExecutor.cs             # PostgREST RPC / Npgsql 只读两种实现
   GenericMcp.Tools/            # [McpServerToolType] 工具集
-    Generated/                 # 外挂生成器产物（见该目录 README）
+    PostgrestTableGateway.cs   # 强类型数据通道抽象（Supabase.Postgrest，per-user JWT → RLS）
+    Generated/                 # 自研生成器产物（模型 + 按表只读工具，见该目录 README）
 tests/
   GenericMcp.Tests/
 docs/
   migrations/                  # Supabase 迁移 SQL（按编号顺序执行）
   通用MCP与定开MCP系统化落地方案.md
-tools/                         # 外挂生成器配置（不属于解决方案）
+tools/
+  GenericMcp.Generator/        # 自研代码生成器：读 schema 白名单 → 产出 Postgrest 模型与按表工具
 ```
 
 ## 快速开始
@@ -121,17 +123,18 @@ curl -s -X POST http://localhost:5180/mcp -H "Content-Type: application/json" -H
 - MCP 端点：`POST /mcp`（无状态 HTTP 传输）
 - 列出工具：把上面握手请求的 `method` 换成 `tools/list`
 
-> **占位配置能做什么**：服务正常启动，`/healthz` 与 `tools/list` 均可用（9 个工具已注册）。
-> **占位配置不能做什么**：`list_tables` / `run_sql` / `list_buckets` 等数据类工具需要填入真实 Supabase 凭据
-> 并执行 `docs/migrations` 后才能访问数据。
+> **占位配置能做什么**：服务正常启动，`/healthz` 与 `tools/list` 均可用（13 个工具已注册，含生成的 `orders` 4 个）。
+> **占位配置不能做什么**：`list_tables` / `run_sql` / `list_orders` 等数据类工具需要填入真实 Supabase 凭据
+> 并执行 `docs/migrations` 后才能访问数据；按表工具还要求请求携带用户 `Authorization: Bearer <JWT>`。
 
-## 已注册工具（9 个）
+## 已注册工具（13 个）
 
 | 工具 | 功能组 | 默认 |
 | --- | --- | --- |
 | `list_tables` / `describe_table` / `list_views` | Schema 发现 | 开 |
 | `run_sql` | 只读查询（限流 + 审计 + SELECT-only） | 开 |
 | `export_table_csv` | CSV 导出（限流 + 审计 + 列/条件白名单） | 开（`Features:ExportCsv`） |
+| `list_orders` / `get_orders` / `count_orders` / `export_orders_csv` | 自研生成器产出的按表只读工具（`Supabase.Postgrest` 强类型，走用户 JWT） | 开（`Features:Crud:Read` / `Features:ExportCsv`） |
 | `list_buckets` / `list_files` | Storage | 开 |
 | `invoke_function` | Edge Functions | 开 |
 | `auth_list_users` | 管理员 | **关**（`Features:AdminTools`） |
@@ -150,22 +153,40 @@ curl -s -X POST http://localhost:5180/mcp -H "Content-Type: application/json" -H
 
 > 严禁用 `service_role` 绕过 RLS。`SupabaseOptions.Validate()` 会在启动时拒绝含 `service_role` 的 anon key。
 
-## 按表 CRUD 工具（可选）
+## 按表 CRUD 工具（自研生成器）
 
-第一阶段读场景已由 4 个通用工具覆盖。**外挂生成器实测不可用**（详见
-[`docs/外挂生成器评估.md`](docs/外挂生成器评估.md)）：mcpify（PyPI）无 `-l csharp`，mcpify（crates.io）输入是
-OpenAPI 而非数据库 schema，mcp-maker 产出 Python 且破坏白名单/RLS 约束。
+外挂生成器实测不可用（详见 [`docs/外挂生成器评估.md`](docs/外挂生成器评估.md)：mcpify（PyPI）无 `-l csharp`；
+mcpify（crates.io）能出 C# 但输入是 OpenAPI、产出 3 个通用工具；mcp-maker 产出 Python 且无法透传 JWT / 绕过白名单）。
+因此按表工具由 **`tools/GenericMcp.Generator` 自研生成**：
 
-如需按表固定命名（如 `list_orders`），按 [`Generated/README.md`](src/GenericMcp.Tools/Generated/README.md)
-的约定产出到 `src/GenericMcp.Tools/Generated/`：必须走 `ISqlExecutor`（RLS）、白名单校验、`ToolGuard`（限流 + 审计）。
+- 输入：数据库只读连接 + `mcp_exposed_tables` 白名单（永不暴露表清单本身）
+- 输出：`src/GenericMcp.Tools/Generated/` 下的 `Models/{Table}Row.cs`（`BaseModel` + `[Table]` / `[Column]` / `[PropertyName]` / `[PrimaryKey]`）与 `{Table}Tools.cs`（`list_` / `get_` / `count_` / `export_..._csv`）
+- 数据通道：`IPostgrestTableGateway`（接口在 Core 之外的 `GenericMcp.Tools`，实现 `SupabaseTableGateway` 在 Host），
+  用 `Supabase.Postgrest` 的 `client.From<T>()` 走用户 JWT，RLS 在 PostgREST 侧原生生效
+- 默认只读：生成的工具不产出 `insert_` / `update_` / `delete_`；`Features:Crud:Write` 开启也不会暴露写操作
+- 统一治理：全部经 `ToolGuard`（限流 + 审计），`export_..._csv` 默认 `rateLimited: true`
+
+重新生成（表变更后）：
+
+```bash
+dotnet run --project tools/GenericMcp.Generator -- \
+  --connection "Host=localhost;Database=postgres;Username=mcp_readonly;Password=..." \
+  --output src/GenericMcp.Tools/Generated
+```
+
+可选参数：`--namespace`（默认 `GenericMcp.Tools.Generated`）、`--table a,b`（只生成指定表）；
+连接串也可用环境变量 `MCP_SCHEMA_CONNECTION_STRING` 提供。生成后 `dotnet build GenericMcp.slnx` 即生效，
+产物纳入代码评审；新增表流程见 [`docs/SOP-新增暴露表.md`](docs/SOP-新增暴露表.md)。
+
+> 写场景（`insert_` / `update_` / `delete_`）尚未开放：需要先确定 `Features:Crud:Write` 的审计/确认流（MRTR）设计。
 
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
-| [`docs/通用MCP与定开MCP系统化落地方案.md`](docs/通用MCP与定开MCP系统化落地方案.md) | 总体方案（v1.2） |
+| [`docs/通用MCP与定开MCP系统化落地方案.md`](docs/通用MCP与定开MCP系统化落地方案.md) | 总体方案（v1.3） |
 | [`docs/SOP-新增暴露表.md`](docs/SOP-新增暴露表.md) | 新增暴露表五步 SOP + 常见问题排查 |
-| [`docs/外挂生成器评估.md`](docs/外挂生成器评估.md) | mcpify / mcp-maker 实测结论与决策 |
+| [`docs/外挂生成器评估.md`](docs/外挂生成器评估.md) | mcpify / mcp-maker 实测结论与自研生成器决策 |
 
 ## 后续（第二阶段）
 

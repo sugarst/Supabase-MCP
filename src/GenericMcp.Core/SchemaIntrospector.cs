@@ -70,16 +70,20 @@ public sealed class SchemaIntrospector : ISchemaIntrospector
         order by c.ordinal_position;
         """;
 
+    // 主键列：必须查 pg_catalog 而不是 information_schema.table_constraints——
+    // 后者对"只有 SELECT 权限"的只读角色不返回任何行（PostgreSQL 只对表属主或有非 SELECT 权限者可见），
+    // 会导致只读角色下主键恒为空、无法生成按主键查询工具。
     private const string PrimaryKeySql = """
-        select kcu.column_name
-        from information_schema.table_constraints tc
-        join information_schema.key_column_usage kcu
-          on tc.constraint_name = kcu.constraint_name
-         and tc.table_schema = kcu.table_schema
-         and tc.table_name = kcu.table_name
-        where tc.constraint_type = 'PRIMARY KEY'
-          and tc.table_schema = @schema
-          and tc.table_name = @table;
+        select a.attname
+        from pg_index i
+        join pg_attribute a
+          on a.attrelid = i.indrelid
+         and a.attnum = any(i.indkey)
+        join pg_class c on c.oid = i.indrelid
+        join pg_namespace n on n.oid = c.relnamespace
+        where i.indisprimary
+          and n.nspname = @schema
+          and c.relname = @table;
         """;
 
     private const string ViewListSql = """

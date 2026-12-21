@@ -54,6 +54,7 @@ builder.Services.AddHttpClient("mcp-admin");
 
 builder.Services.AddSingleton<SupabaseClientProvider>();
 builder.Services.AddSingleton<IPostgrestGateway, SupabasePostgrestGateway>();
+builder.Services.AddSingleton<IPostgrestTableGateway, SupabaseTableGateway>();
 builder.Services.AddSingleton<IStorageGateway, SupabaseStorageGateway>();
 builder.Services.AddSingleton<IFunctionsGateway, SupabaseFunctionsGateway>();
 builder.Services.AddSingleton<IUserDirectory, UserDirectory>();

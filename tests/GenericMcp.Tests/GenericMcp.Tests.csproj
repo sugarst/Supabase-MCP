@@ -20,6 +20,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\GenericMcp.Core\GenericMcp.Core.csproj" />
+    <ProjectReference Include="..\..\src\GenericMcp.Tools\GenericMcp.Tools.csproj" />
+    <ProjectReference Include="..\..\tools\GenericMcp.Generator\GenericMcp.Generator.csproj" />
   </ItemGroup>
 
 </Project>

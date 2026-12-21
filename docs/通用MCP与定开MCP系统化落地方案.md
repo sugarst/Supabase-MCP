@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 文档版本 | v1.2 |
+| 文档版本 | v1.3 |
 | 发布日期 | 2026-12-21 |
 | 状态 | 待评审（Ready for Review） |
 | 适用范围 | 基于 Supabase 数据面的 MCP 平台化建设（第一阶段聚焦通用 MCP） |
@@ -16,6 +16,7 @@
 | v1.0 | 2026-12-21 | 初稿：整理讨论记录为完整落地方案 |
 | v1.1 | 2026-12-21 | ① 解决方案改用 `.slnx`；② 底座全面复用 Supabase 官方 .NET NuGet 包 8.19.0；③ 第一阶段工具生成外包 |
 | v1.2 | 2026-12-21 | ④ 鉴权改为 JSON 配置化，支持 **Supabase Auth / Keycloak OIDC 双模式且互斥**（引入 `Keycloak.Admin.Sdk.Platform` 26.8.1.2 及配套包）；⑤ 网关选型定为 **Envoy AI Gateway v1.x**（`MCPRoute` / `MCPRouteSecurityPolicy` 稳定 API） |
+| v1.3 | 2026-12-21 | ⑥ 外挂生成器实测不满足 C#/白名单/RLS 三约束（含 crates.io mcpify `-l csharp` 实测），按表工具改为 **自研生成器 `tools/GenericMcp.Generator`**，数据通道 **`Supabase.Postgrest` 强类型**；当前只生成只读工具 |
 
 > 说明：本文由一次方案讨论整理而来，已去除对话式表述、补全可落地细节。文中出现的具体 SDK / CRD API 签名以实施时锁定的版本为准，方案意图与架构约束不变。
 
@@ -29,13 +30,13 @@
 - **定开 MCP** = **业务动作层**（如 `create_order`、`approve_invoice`、`generate_report`），只写高阶业务动作，CRUD 复用通用 MCP。
 - **网关** = **Envoy AI Gateway v1.x**，客户端唯一入口；用 `MCPRoute` 聚合多 MCP、工具过滤、按 backend 前缀路由，用 `MCPRouteSecurityPolicy` 做 CEL 工具级授权，并统一收 OTel。
 
-**第一阶段（4–6 周）只交付通用 MCP + Supabase 官方包集成 + 外包工具生成 + 双模式鉴权打通**，产出可被任意业务场景复用的底座；网关（Envoy AI Gateway）与第一个定开 MCP 放到第二阶段。
+**第一阶段（4–6 周）只交付通用 MCP + Supabase 官方包集成 + 自研按表只读工具生成 + 双模式鉴权打通**，产出可被任意业务场景复用的底座；网关（Envoy AI Gateway）与第一个定开 MCP 放到第二阶段。
 
 五项关键工程决策（相对 v1.0）：
 
 1. **解决方案用 `.slnx`** — .NET 10 原生 XML 格式，可读、Git 友好。
 2. **Supabase 能力不重造** — Auth/DB/Storage/Realtime/Functions 复用官方 NuGet 包 8.19.0。
-3. **工具生成外包** — 第一阶段不自研生成器，用 mcp-maker / mcpify / MCP Toolbox for Databases。
+3. **按表工具自研生成** — 外挂生成器实测不满足约束后，由 `tools/GenericMcp.Generator` 读白名单 + `information_schema` 生成 `Supabase.Postgrest` 强类型模型与只读工具（4.3）。
 4. **鉴权双模式、JSON 配置、互斥** — `Auth:Mode` 单值枚举（`Supabase` | `Keycloak`），启动时强校验，条件 DI 只注册一种实现；上层通用 MCP 只依赖 `IAuthProvider` 抽象。
 5. **网关用 Envoy AI Gateway** — v1.0 已 GA，`MCPRoute` / `MCPRouteSecurityPolicy` 为稳定 v1beta1 API，原生覆盖聚合、过滤、工具级授权、可观测性。
 
@@ -58,7 +59,7 @@
 2. 定义**通用 MCP ↔ 定开 MCP ↔ 网关**三者之间的稳定契约，避免第二阶段的重复造轮子。
 3. 以配置化方式支持 **Supabase Auth / Keycloak OIDC 两种身份源**，互斥切换，RLS 为数据权限兜底。
 4. 第一阶段产出可独立部署、可被真实客户端（Claude Desktop / Cursor / 自研 Agent）跑通的通用 MCP。
-5. **最大化复用现成生态**：Supabase 官方 .NET 包负责数据访问，外挂工具负责工具生成，Envoy AI Gateway 负责网关，自研代码只做 MCP 治理层。
+5. **最大化复用现成生态**：Supabase 官方 .NET 包负责数据访问（含强类型 Postgrest 模型），Envoy AI Gateway 负责网关，自研代码集中在 MCP 治理层与轻量代码生成器。
 
 ### 1.3 非目标（明确不做）
 
@@ -70,7 +71,7 @@
 | 向通用 MCP 发放 `service_role` 密钥 | 绕过 RLS，多租户必然失守 |
 | 依赖 `Mcp-Session-Id` 或连接级状态 | 与无状态部署约束冲突 |
 | 自研 Supabase 客户端封装 | 官方 8.19.0 包已覆盖 Auth/DB/Storage/Realtime/Functions |
-| 第一阶段自研生成器 | 外挂工具已能产出 C# 工程，自研会拖慢跑通节奏 |
+| 第一阶段自研重型生成器 | 仅做轻量的 schema → Postgrest 模型/工具生成；不造 ORM、不造 OpenAPI 解析器 |
 | 鉴权模式硬编码 / 双模式同时启用 | 必须 JSON 配置化且互斥，避免配置歧义与权限串味 |
 | 自研 MCP 网关 | Envoy AI Gateway 已有稳定 MCPRoute API，无需重复建设 |
 
@@ -82,7 +83,7 @@
 - **无状态优先**：不依赖会话/连接状态，草稿类数据用显式句柄（如 `draft_id`）回传。
 - **契约先行**：第一阶段即锁定命名空间、共享库、鉴权与可观测性约定。
 - **配置驱动**：身份源、功能组、白名单均通过 JSON 配置，切换不改代码。
-- **复用优先**：官方 NuGet 包 + 外挂生成工具 + Envoy AI Gateway 优先于自研，自研代码集中在 MCP 治理层。
+- **复用优先**：官方 NuGet 包 + Envoy AI Gateway 优先于自研，自研代码集中在 MCP 治理层与轻量生成器。
 
 ---
 
@@ -103,7 +104,7 @@ graph TB
     end
 
     subgraph MCPLayer["MCP 治理层（第一阶段交付）"]
-        M1["通用 MCP<br/>聚合 + 鉴权 + 工具筛选<br/>工具由外挂生成器产出"]
+        M1["通用 MCP<br/>聚合 + 鉴权 + 工具筛选<br/>按表工具由自研生成器产出"]
         M2["定开 MCP-A<br/>订单 / CRM"]
         M3["定开 MCP-B<br/>报表 / BI / 审批"]
     end
@@ -129,8 +130,8 @@ graph TB
         D3["Keycloak（OIDC 身份源）"]
     end
 
-    subgraph Gen["外挂工具生成（第一阶段）"]
-        T1["mcp-maker / mcpify / MCP Toolbox for Databases"]
+    subgraph Gen["按表工具生成（第一阶段）"]
+        T1["tools/GenericMcp.Generator<br/>白名单 + information_schema"]
     end
 
     A1 -->|"单一 URL /mcp"| Gateway
@@ -155,7 +156,7 @@ graph TB
 | 层 | 职责 | 阶段 |
 | --- | --- | --- |
 | Envoy AI Gateway | 单一入口、`MCPRoute` 聚合与前缀路由、工具过滤、`MCPRouteSecurityPolicy` 工具级 CEL 授权、OTel/Prometheus 可观测性 | 第二阶段 |
-| 通用 MCP | **聚合**（外挂生成工具 + 官方包能力）、**鉴权**（双模式 `IAuthProvider` + JWT 透传）、**工具筛选**（功能组/白名单）；Schema 发现、只读 SQL、Storage/Auth/Functions 只读工具；不含业务语义 | **第一阶段** |
+| 通用 MCP | **聚合**（自研生成器按表工具 + 官方包能力）、**鉴权**（双模式 `IAuthProvider` + JWT 透传）、**工具筛选**（功能组/白名单）；Schema 发现、只读 SQL、Storage/Auth/Functions 只读工具；不含业务语义 | **第一阶段** |
 | 定开 MCP | 某业务域高阶动作；复用通用 MCP 的 CRUD 与 Core 库 | 第二阶段起 |
 
 ### 2.3 为什么必须有网关
@@ -176,7 +177,7 @@ graph TB
 | 组 | 工具示例 | 说明 | 底层包 | 默认 |
 | --- | --- | --- | --- | --- |
 | Schema 发现 | `list_tables`、`describe_table`、`list_views` | 读 `information_schema` + `pg_description`，让 Agent 先"看懂库" | Npgsql 只读 / RPC | 开 |
-| 通用 CRUD | `list_{table}`、`get_{table}`、`insert_{table}`、`update_{table}`、`delete_{table}` | **外挂生成器产出**；仅暴露白名单 schema/表 | `Supabase.Postgrest` | 只读开，写关 |
+| 按表只读工具 | `list_{table}`、`get_{table}`、`count_{table}`、`export_{table}_csv`（写工具暂不生成） | **自研生成器 `tools/GenericMcp.Generator` 产出**；只遍历 `mcp_exposed_tables` 白名单，不暴露白名单表自身 | `Supabase.Postgrest` 强类型 `BaseModel` | 只读开，写关 |
 | 只读查询 | `run_sql`（SELECT-only + `statement_timeout`）、`search_{table}`、`count_{table}`、`export_{table}_csv` | 给 Agent 一个"逃生口"，限流 + 审计 | `Supabase.Postgrest` / Npgsql 只读 | 开（限流） |
 | Supabase 专属 | `list_buckets`、`list_files`、`auth_list_users`、`invoke_function` | 走官方包 API，不直连 PG；`auth_list_users` 在 Keycloak 模式下改走 Admin SDK | `Supabase.Storage` / `Supabase.Gotrue` / `Supabase.Functions` / `Keycloak.Admin.Sdk` | 只读开 |
 | Realtime（可选） | `subscribe_table`、`list_channels` | websocket 订阅变更/广播/在线状态 | `Supabase.Realtime` | 关 |
@@ -188,7 +189,7 @@ graph TB
 2. **默认只读**：写操作用功能组开关关闭，或对 `delete` 等动作要求 MRTR 确认。
 3. **工具描述来自 DB 注释**：`COMMENT ON TABLE/COLUMN` 即工具 docstring。
 4. **表数量阈值策略**：
-   - 表 ≤ 20 张：外挂生成 `5N` 个按表 CRUD 工具，Agent 体验最好。
+   - 表 ≤ 20 张：自研生成器产出按表工具（当前每表最多 4 个只读工具），Agent 体验最好。
    - 表 > 20 张：切换为 3 个通用工具 `query_database` / `get_record` / `search_records`，把表名、字段当参数，避免上下文爆炸（mcp-maker 的 `--consolidate-threshold` 即此思路）。
 5. **数据访问只走官方包**：用户态一律 `Supabase.Postgrest`，不自行拼 HTTP；运维态才用 Npgsql 只读角色。
 6. **鉴权只走 `IAuthProvider`**：工具代码不感知当前是 Supabase 还是 Keycloak。
@@ -233,7 +234,7 @@ sequenceDiagram
 | 数据库访问（内省/运维） | Npgsql（只读角色） | 事务池 6543，关闭 prepared statement |
 | **鉴权** | **JSON 配置双模式**：Supabase Auth（`Supabase.Gotrue`）/ Keycloak OIDC（`Keycloak.Admin.Sdk.Protocols` + JwtBearer + JWKS） | 通过 `Auth:Mode` 互斥切换，统一 `IAuthProvider` 抽象 |
 | **Keycloak SDK** | `Keycloak.Admin.Sdk.Platform` **26.8.1.2** + 配套包（见 4.1.2） | 宿主开关面 + Admin API + OIDC 协议 |
-| 工具生成（第一阶段） | **已实测修正**：外挂生成器（mcpify / mcp-maker / MCP Toolbox for Databases）不产出可用 C#，改由 4 个通用工具覆盖读场景（见 `docs/外挂生成器评估.md`） | 第一阶段不接外挂产物，.NET 层只做聚合/鉴权/筛选 |
+| 工具生成（第一阶段） | **自研生成器 `tools/GenericMcp.Generator`**：读只读连接 + `mcp_exposed_tables` + `information_schema`，产出 `Supabase.Postgrest` 强类型模型与按表只读工具；外挂生成器实测不满足 C#/白名单/RLS 三约束（见 `docs/外挂生成器评估.md`） | 产物落 `src/GenericMcp.Tools/Generated/`，纳入代码评审 |
 | **网关** | **Envoy AI Gateway v1.x**（`MCPRoute` / `MCPRouteSecurityPolicy` 稳定 v1beta1） | 聚合、工具过滤、CEL 工具级授权、OTel |
 | 可观测性 | OpenTelemetry（`_meta` 传 traceparent/tracestate/baggage） | 网关统一收集 |
 
@@ -290,12 +291,12 @@ src/
     DiscoveryTools.cs
     SqlTools.cs
     SupabaseTools.cs
+    PostgrestTableGateway.cs  # 强类型数据通道抽象（Supabase.Postgrest，per-user JWT → RLS）
     Generated/
-      CrudTools.cs            # 外挂生成器产出，dotnet build 即生效
-tools/                        # 外挂生成配置（不作为 .slnx 项目）
-  mcpify/                     # mcpify -l csharp 配置与产物
-  mcp-maker/                  # 或 mcp-maker 配置（--consolidate-threshold）
-  mcp-toolbox/                # 或 MCP Toolbox for Databases 配置
+      Models/OrdersRow.cs     # 自研生成器产出：BaseModel + [Table]/[Column]/[JsonPropertyName]
+      OrdersTools.cs          # 自研生成器产出：list_/get_/count_/export_..._csv，dotnet build 即生效
+tools/
+  GenericMcp.Generator/       # 自研代码生成器（.slnx 项目）：schema 白名单 → Postgrest 模型 + 按表工具
 gateway/                      # Envoy AI Gateway 配置（第二阶段）
   mcp-route.yaml              # MCPRoute + MCPRouteSecurityPolicy
 tests/
@@ -322,24 +323,29 @@ docs/
 
 > 说明：`.slnx` 为 .NET 10 引入的 XML 解决方案格式，更简洁、便于 diff 与脚本处理；本方案所有解决方案引用统一使用该格式，不再出现 `.sln`。
 
-### 4.3 第一阶段：外包工具生成（不自研生成器）
+### 4.3 第一阶段：自研按表工具生成器（外挂评估后退回自研）
 
-**决策**：第一阶段不自研生成器，用现成工具产出 CRUD 工具，.NET 通用 MCP 只做"聚合 + 鉴权 + 工具筛选"，最快跑通。
+**决策**：外挂生成器（mcpify / mcp-maker / MCP Toolbox for Databases）实测均无法同时满足三条硬约束——
+产物是 C#、只暴露白名单表、数据权限走用户 JWT / RLS（详见 `docs/外挂生成器评估.md`）。
+因此第一阶段由 **`tools/GenericMcp.Generator` 自研生成器** 产出按表工具，数据通道选 **`Supabase.Postgrest` 强类型**。
 
-| 外挂工具 | 用法 | 适用 |
-| --- | --- | --- |
-| `mcpify` | `mcpify -l csharp` 直接生成 C# 工程 | 首选：语言一致，接入成本最低 |
-| `mcp-maker` | Python，支持 `--consolidate-threshold` | 表多时自动切 3 通用工具模式 |
-| MCP Toolbox for Databases | 配置式工具定义 | 作为通用层参考或外挂 |
+| 项 | 实现 |
+| --- | --- |
+| 生成器位置 | `tools/GenericMcp.Generator/`（.slnx 项目，`dotnet run --project tools/GenericMcp.Generator -- ...`） |
+| 输入 | 只读连接 + `mcp_exposed_tables` 白名单 + `information_schema` / `pg_description`（表注释即工具描述） |
+| 输出 | `src/GenericMcp.Tools/Generated/Models/{Table}Row.cs` 与 `{Table}Tools.cs` |
+| 每表工具 | `list_{table}` / `get_{table}`（仅单列主键）/ `count_{table}` / `export_{table}_csv`；**不生成写工具** |
+| 数据通道 | `IPostgrestTableGateway`（Tools）→ `SupabaseTableGateway`（Host）→ `client.From<T>()`，用户 JWT 透传，RLS 原生生效 |
+| 治理 | 全部经 `ToolGuard`（限流 + 审计）；`Features:Crud:Read` / `Features:ExportCsv` 开关；分页/导出 limit 上限校验 |
 
-> **实测勘误（2026-12-21，详见 `docs/外挂生成器评估.md`）**：
-> ① PyPI 上的 `mcpify 0.1.4` 只能分析 Python 项目源码，**没有 `-l csharp`**；带 `-l csharp` 的是 crates.io 上的
-> 同名 Rust CLI，输入是 **OpenAPI 规范**而非数据库 schema，且需 Rust 工具链。
-> ② `mcp-maker 0.2.7` 可直连 Postgres，但产出 **Python FastMCP 服务**，且会把 `mcp_exposed_tables`
-> 白名单表一并暴露成工具、单连接直连不透传 JWT（RLS 失效或恒为 0 行）。
-> 结论：**第一阶段不接外挂生成器产物**，读场景由 4 个通用工具（`list_tables` / `describe_table` /
-> `run_sql` / `export_table_csv`）覆盖；按表工具改为人工/脚本按 `Generated/README.md` 约定产出
-> （必须走 `ISqlExecutor` + 白名单 + `ToolGuard`）。
+**外挂生成器实测记录（2026-12-21，详见 `docs/外挂生成器评估.md`）**
+
+| 工具 | 实测结论 |
+| --- | --- |
+| PyPI `mcpify 0.1.4` | 只分析 Python 项目源码，**没有 `-l csharp`** |
+| crates.io `mcpify 0.12.x` | Rust CLI，**实测支持 `-l csharp`** 并产出可编译/测过的 C# 工程；但输入是 OpenAPI 规范（非 DB schema），产出 3 个通用工具 `search`/`get`/`call`，不是按表命名工具 |
+| `mcp-maker 0.2.7` | 可直连 PG、产出 Python FastMCP 服务；会把 `mcp_exposed_tables` 白名单表一并暴露，单连接直连不透传 JWT（RLS 失效或恒为 0 行） |
+| MCP Toolbox for Databases | 配置式工具定义，Go 服务；不产出可落到 `GenericMcp.Tools` 的 C# 代码 |
 
 **接入流程**
 
@@ -349,7 +355,7 @@ docs/
 4. **工具描述取自 DB 注释**（`COMMENT ON TABLE/COLUMN`），生成后抽检。
 5. 表 > 20 张时按阈值策略切换为 3 个通用工具，避免上下文爆炸。
 
-**演进选项（第二阶段再评估）**：若外包工具无法满足白名单/注释/权限的精细控制，再自研生成器——Npgsql 内省 `information_schema` + `pg_description` → 读 `mcp_exposed_tables` 白名单 → Scriban 模板渲染 `CrudTools.cs`。第一阶段不做。
+**已落地**：`tools/GenericMcp.Generator` 即按上述思路实现——`SchemaIntrospector` 内省 `information_schema` + `pg_description`（主键查 `pg_index`，只读角色可见）→ 读 `mcp_exposed_tables` 白名单 → 生成 `Models/{Table}Row.cs` + `{Table}Tools.cs`（当前 4 个只读工具）。写工具（`insert_`/`update_`/`delete_`）待 MRTR 确认流设计后再生成。
 
 ### 4.4 核心代码骨架（示意）
 
@@ -463,17 +469,31 @@ public sealed class DiscoveryTools(ISchemaIntrospector introspector)
 }
 ```
 
-**CrudTools.cs（外挂生成器产出，示意）**
+**OrdersTools.cs（自研生成器实际产出，节选）**
 
 ```csharp
 [McpServerToolType]
-public sealed class CrudTools(IQueryExecutor executor)
+public sealed class OrdersTools(
+    IPostgrestTableGateway tables,
+    ICurrentPrincipalAccessor principalAccessor,
+    ToolGuard guard,
+    IOptions<FeatureOptions> features)
 {
-    [McpServerTool, Description("订单表：按条件列出订单（RLS 自动生效）")]
-    public async Task<string> ListOrders(int limit = 20)
-        => await executor.ListAsync("orders", limit);
+    [McpServerTool(Name = "list_orders"), Description("订单表：按条件列出订单（RLS 自动生效）")]
+    public async Task<string> ListOrders(int limit = 20, int offset = 0, /* 每列可空过滤参数 */ ..., CancellationToken ct = default)
+        => await guard.RunAsync("list_orders", await principalAccessor.TryGetAsync(ct),
+            $"limit={limit};offset={offset}", rateLimited: false,
+            async token =>
+            {
+                EnsureReadEnabled();
+                ValidatePaging(limit, offset);
+                var jwt = (await principalAccessor.GetRequiredAsync(token)).AccessToken;
+                var rows = await tables.GetAsync<OrdersRow>(t => t.Limit(limit, "").Offset(offset, ""), jwt, token);
+                return JsonSerializer.Serialize(rows);
+            }, ct);
 
-    // insert / update / delete 由功能组开关控制是否生成
+    // get_orders（仅单列主键）/ count_orders / export_orders_csv
+    // insert / update / delete 不生成（默认只读）
 }
 ```
 
@@ -610,7 +630,7 @@ spec:
 
 | 目标 | 范围 | 交付物 | 验收标准 |
 | --- | --- | --- | --- |
-| 通用 MCP 可独立部署并被真实客户端跑通 | Supabase 就绪 + 官方包集成 + 外包生成工具 + 双模式鉴权 | 见下方 WBS | 客户端完成"问库 → 出数 → 导出 CSV"闭环；两种鉴权模式各自跑通 |
+| 通用 MCP 可独立部署并被真实客户端跑通 | Supabase 就绪 + 官方包集成 + 自研生成器 + 双模式鉴权 | 见下方 WBS | 客户端完成"问库 → 出数 → 导出 CSV"闭环；两种鉴权模式各自跑通 |
 
 **第一阶段 WBS（按周拆解）**
 
@@ -621,18 +641,18 @@ spec:
 | W2 | 实现 `IAuthProvider` 抽象 + `Auth:Mode` 配置绑定与启动互斥校验；实现 `SupabaseAuthProvider` | 鉴权抽象 + Supabase 模式 |
 | W2–W3 | 实现 `KeycloakAuthProvider` + Keycloak 配套包注册 + claim 映射；配置 Supabase 信任 KC JWKS（RLS 前置） | Keycloak 模式 + RLS 验证 |
 | W3 | 实现治理层：聚合 + 工具筛选；Schema 发现组 + 只读查询组（`Supabase.Postgrest`，`run_sql` SELECT-only + `statement_timeout` + 限流） | DiscoveryTools / SqlTools |
-| W3–W4 | **工具生成（已修正）**：外挂生成器实测不产出可用 C#（见 `docs/外挂生成器评估.md`），改由通用工具 + 按需人工/脚本产出的按表工具，产物落 `Generated/`，按白名单过滤接入 | 通用工具（4 个）+ 按表工具约定 |
+| W3–W4 | **按表工具生成（已修正）**：外挂生成器实测不满足 C#/白名单/RLS（见 `docs/外挂生成器评估.md`），改为自研 `tools/GenericMcp.Generator` 生成 Postgrest 强类型模型 + 只读工具，产物落 `Generated/` | 通用工具 + 生成器 + `orders` 4 个按表工具 |
 | W4 | 实现 Supabase 专属只读工具（Storage / Auth / Functions；Keycloak 模式管理类工具走 Admin SDK） | SupabaseTools |
 | W4–W5 | JWT 透传 + RLS 生效验证（两种模式分别验证）；功能组开关验证 | 鉴权链路 + 测试 |
 | W5 | 接真实客户端（Claude Desktop / Cursor）跑通"问库 → 出数 → 导出 CSV" | 演示录制 / 截图 |
-| W5–W6 | 产出 SOP 与打包：`GenericMcp` NuGet 包 + 外包生成配置 + "如何新增一张表进白名单" SOP | 发布物 + 文档 |
+| W5–W6 | 产出 SOP 与打包：`GenericMcp.Core` NuGet 包 + 生成器 CLI + "如何新增一张表进白名单" SOP | 发布物 + 文档 |
 
 ### 第二阶段：Envoy AI Gateway + 第一个定开 MCP
 
 - 部署 Envoy AI Gateway v1.x，配置 `MCPRoute` 聚合 + `toolSelector` 过滤 + `MCPRouteSecurityPolicy` CEL 授权。
 - 选 1 个业务域做定开 MCP（如订单/CRM），复用 `GenericMcp.Core` 与 `IAuthProvider`。
 - 补 MRTR 确认流（删除/付费前确认）、OTel、审计日志。
-- 视外包工具可控性决定是否自研生成器（见 4.3 演进选项）。
+- 写工具生成（`insert_`/`update_`/`delete_`）与 MRTR 确认流（见 4.3）。
 
 ### 第三阶段：多租户产品化
 
@@ -651,7 +671,7 @@ spec:
 | 一次性生成上千工具 | 上下文爆炸、选择准确率骤降 | 表 > 20 切 3 通用工具模式；Envoy `toolSelector` 再收窄 |
 | 忽略无状态约束 | 与部署形态冲突，会话丢失 | 不依赖 Session/连接态，草稿用显式句柄 |
 | 通用层掺入业务规则 | 定开 MCP 失去存在意义 | 业务规则一律下沉定开层，契约评审把关 |
-| 外包生成工具质量/可控性不足 | 白名单、注释、权限控制不到位 | 锁定生成器版本与模板配置，产物纳入代码评审；不满足时按 4.3 自研 |
+| 生成器产物质量/可控性不足 | 白名单、注释、权限控制不到位 | 自研生成器只读遍历白名单表；产物落 `Generated/` 纳入代码评审；有单测覆盖 |
 | **双鉴权模式配置冲突** | 权限串味、启动行为不确定 | `Auth:Mode` 单值枚举 + 启动强校验 + 条件 DI 只注册一种实现；禁止双节同时激活 |
 | **Keycloak JWT 与 Supabase RLS 不兼容** | Keycloak 模式数据越权 | 前置配好 Supabase 外部 JWT 信任（KC JWKS）+ protocol mapper 注入 claims；W2 即验证 |
 | SDK / NuGet / Envoy CRD 与示意不符 | 实现返工 | W1 锁定 SDK / Supabase / Keycloak 版本与 Envoy v1.x CRD，以实际 API 为准 |
@@ -669,7 +689,7 @@ spec:
 - 至少一个可用于端到端验证的业务表与示例数据。
 - 真实 MCP 客户端（Claude Desktop / Cursor）可用于联调。
 - ~~外挂生成工具（mcpify / mcp-maker / MCP Toolbox for Databases）择一可用。~~
-  → 实测均不可用（见 `docs/外挂生成器评估.md`），第一阶段以通用工具替代。
+  → 实测均不满足约束（见 `docs/外挂生成器评估.md`），改由自研 `tools/GenericMcp.Generator` 生成。
 
 ---
 
@@ -685,7 +705,7 @@ spec:
 - [ ] 用户态数据访问全部经 Supabase 官方包，无自研 HTTP 拼装。
 - [ ] 写操作默认关闭；开启时有功能组开关或 MRTR 确认。
 - [ ] 无状态部署验证通过，无 Session 依赖。
-- [ ] 产出 `GenericMcp` NuGet 包、外包生成配置、新增表 SOP 三件套。
+- [x] 产出 `GenericMcp.Core` NuGet 包、`tools/GenericMcp.Generator` 生成器、新增表 SOP 三件套。
 - [ ] （第二阶段）Envoy AI Gateway `MCPRoute` 聚合与 `MCPRouteSecurityPolicy` 工具级授权生效。
 
 ---
@@ -731,7 +751,7 @@ comment on column orders.id is '订单主键';
 | 通用 MCP Host | 容器镜像 / 部署脚本 | 无状态 HTTP，`/mcp`；Supabase 官方 DI 注册 |
 | 鉴权配置 | `appsettings.json` + `Auth:Mode` | Supabase / Keycloak 双模式互斥切换 |
 | `GenericMcp.Core` | NuGet 包 | 封装 Supabase 官方包 + `IAuthProvider` 抽象，供定开 MCP 复用 |
-| 按表工具（可选） | `Generated/` 约定 + 评估记录 | 外挂生成器实测不可用，改按 `Generated/README.md` 约定产出 |
+| 按表只读工具 | `tools/GenericMcp.Generator` + `src/GenericMcp.Tools/Generated/` | 自研生成器产出 Postgrest 强类型模型与 `list_/get_/count_/export_..._csv`；评估记录见 `docs/外挂生成器评估.md` |
 | 迁移 SQL | `docs/migrations/*.sql` | 白名单 / 只读角色 / RLS |
 | 新增表 SOP | `docs/SOP-新增暴露表.md` | 如何把一张表纳入暴露范围 |
 | 端到端演示 | 录制 / 截图 | "问库→出数→导出 CSV"，两种鉴权模式各一份 |
@@ -749,7 +769,7 @@ comment on column orders.id is '订单主键';
 
 ## 12. 下一步（待决策）
 
-1. 先产出**可跑骨架**：`GenericMcp.slnx` + `Program.cs`（Supabase 官方 DI + 双模式条件注册）+ `IAuthProvider` 抽象 + `DiscoveryTools`，并接入外包生成的 CRUD 工具。
+1. 先产出**可跑骨架**：`GenericMcp.slnx` + `Program.cs`（Supabase 官方 DI + 双模式条件注册）+ `IAuthProvider` 抽象 + `DiscoveryTools`，并接入自研生成器产出的按表只读工具。
 2. 还是先产出**Supabase 迁移包**：暴露白名单表 + RLS 策略 + 只读角色 SQL + 外部 JWT 信任配置。
 
 两项都已在本文给出骨架，评审确认后即可进入第一阶段 W1 实施。
