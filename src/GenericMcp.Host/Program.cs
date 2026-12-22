@@ -78,6 +78,7 @@ builder.Services.AddScoped<ICurrentPrincipalAccessor, HttpCurrentPrincipalAccess
 if (features.Extended)
 {
     features.ValidateExtended(auth);
+    builder.Services.AddSingleton<IToolRoleStore, PostgresToolRoleStore>();
     builder.Services.AddSingleton<IPostgrestGateway, SupabasePostgrestGateway>();
     builder.Services.AddSingleton<ISqlExecutor, PostgrestRpcSqlExecutor>();
     builder.Services.AddSingleton<IStorageGateway, SupabaseStorageGateway>();

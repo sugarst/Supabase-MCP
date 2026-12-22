@@ -19,16 +19,26 @@ namespace GenericMcp.Tests;
 public sealed class ReadOnlyHttpIntegrationTests
 {
     [Theory]
-    [InlineData("user", true, false)]
-    [InlineData("reader", false, false)]
-    [InlineData("directory", true, true)]
-    public async Task ExtendedCatalogChecksCallerAndLiveWriteFlag(string token, bool writes, bool directory)
+    [InlineData("user", 0)]
+    [InlineData("reader", 8)]
+    [InlineData("user", 1)]
+    [InlineData("user", 2)]
+    [InlineData("user", 4)]
+    [InlineData("user", 3)]
+    [InlineData("user", 8)]
+    [InlineData("directory", 2)]
+    [InlineData("directory", 8)]
+    public async Task ExtendedCatalogChecksCallerAndLiveWriteFlag(string token, int mask)
     {
         var ct = TestContext.Current.CancellationToken;
+        var grants = new TestRoles { Current = (ToolRoles)mask };
+        var effective = token == "reader" ? 0 : mask;
+        var writes = (effective & 10) != 0;
+        var directory = token == "directory" && effective == 8;
         var schema = new ToggleSchema { Writable = true };
         var features = new FeatureOptions
         {
-            Extended = true, AdminTools = true, DirectorySubjects = ["directory"],
+            Extended = true, AdminTools = true, DirectorySubjects = [DirectoryId], RunSql = true,
             StorageBuckets = ["mcp-demo"], Crud = new() { Write = true }
         };
         var builder = WebApplication.CreateBuilder();
@@ -37,6 +47,7 @@ public sealed class ReadOnlyHttpIntegrationTests
         builder.Services.AddScoped<ICurrentPrincipalAccessor, HttpCurrentPrincipalAccessor>();
         builder.Services.AddSingleton<IAuthProvider, TestAuth>();
         builder.Services.AddSingleton<ISchemaIntrospector>(schema);
+        builder.Services.AddSingleton<IToolRoleStore>(grants);
         builder.Services.AddSingleton(Options.Create(new RateLimitOptions()));
         builder.Services.AddSingleton<IAuditSink, LoggingAuditSink>();
         builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
@@ -55,10 +66,24 @@ public sealed class ReadOnlyHttpIntegrationTests
         var tools = await ListAsync(http, ct);
         Assert.Equal(writes, tools.Contains("insert_orders"));
         Assert.Equal(directory, tools.Contains("auth_list_users"));
-        Assert.Contains("list_files", tools);
+        Assert.Equal((effective & 12) != 0, tools.Contains("list_files"));
         Assert.DoesNotContain("invoke_function", tools);
-        Assert.DoesNotContain("run_sql", tools);
-        Assert.DoesNotContain("export_table_csv", tools);
+        Assert.Equal((effective & 9) != 0, tools.Contains("run_sql"));
+        Assert.Equal((effective & 9) != 0, tools.Contains("export_table_csv"));
+        Assert.Equal(effective == 8, tools.Contains("delete_orders"));
+        Assert.Equal(writes, tools.Contains("update_orders"));
+        grants.Current = ToolRoles.Reader;
+        Assert.Equal(7, (await ListAsync(http, ct)).Length);
+        foreach (var name in new[] { "insert_orders", "update_orders", "delete_orders", "run_sql",
+                     "export_table_csv", "list_files", "auth_list_users", "INSERT_ORDERS" })
+        {
+            using var response = await RequestAsync(http, "tools/call", ct, new { name, arguments = new { } });
+            using var result = await ParseAsync(response, ct);
+            Assert.True(IsError(result.RootElement));
+            Assert.Contains("当前身份无权", result.RootElement.GetProperty("result")
+                .GetProperty("content")[0].GetProperty("text").GetString());
+        }
+        grants.Current = (ToolRoles)mask;
         schema.Writable = false;
         tools = await ListAsync(http, ct);
         Assert.Contains("list_orders", tools);
@@ -184,6 +209,19 @@ public sealed class ReadOnlyHttpIntegrationTests
             Task.FromResult<IReadOnlyList<string>>([]);
     }
 
+    private const string DirectoryId = "11111111-1111-1111-1111-111111111111";
+
+    private sealed class TestRoles : IToolRoleStore
+    {
+        public ToolRoles Current { get; set; }
+        public Task<ToolRoles> LoadAsync(string issuer, Guid subject, CancellationToken ct)
+        {
+            Assert.Equal("https://test.invalid", issuer);
+            Assert.NotEqual(Guid.Empty, subject);
+            return Task.FromResult(Current);
+        }
+    }
+
     private sealed class TestAuth : IAuthProvider
     {
         public AuthMode Mode => AuthMode.Supabase;
@@ -197,7 +235,10 @@ public sealed class ReadOnlyHttpIntegrationTests
                 _ => throw new UnauthorizedAccessException()
             };
             var claims = new ClaimsPrincipal(new ClaimsIdentity(
-                [new Claim("role", role), new Claim("sub", bearerToken), new Claim("read_only", (bearerToken == "reader").ToString())], "test"));
+                [new Claim("role", role), new Claim("iss", "https://test.invalid"),
+                 new Claim("sub", bearerToken == "directory" ? DirectoryId : "22222222-2222-2222-2222-222222222222"),
+                 new Claim("user_metadata", """{"role":"admin"}"""),
+                 new Claim("read_only", (bearerToken == "reader").ToString())], "test"));
             return Task.FromResult(new AuthenticatedPrincipal("test-user", "tenant-a", new HashSet<string>(), bearerToken, claims));
         }
     }

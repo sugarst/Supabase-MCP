@@ -2,6 +2,7 @@ using System.Reflection;
 using GenericMcp.Core;
 using GenericMcp.Core.Auth;
 using GenericMcp.Tools;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
 namespace GenericMcp.Host;
@@ -55,7 +56,31 @@ internal static class McpEndpoints
             .WithHttpTransport(options => options.Stateless = true)
             .WithTools<DiscoveryTools>()
             .WithTools(tools)
-            .WithRequestFilters(filters => filters.AddListToolsFilter(next => async (context, ct) =>
+            .WithRequestFilters(filters => filters
+            .AddCallToolFilter(next => async (context, ct) =>
+            {
+                if (!features.Extended) return await next(context, ct);
+                var requestServices = context.Services!;
+                var principal = await requestServices.GetRequiredService<ICurrentPrincipalAccessor>().GetRequiredAsync(ct);
+                var name = context.Params.Name;
+                var roles = await ToolAuthorization.ResolveAsync(requestServices, principal, ct);
+                if (ToolAuthorization.Allows(name, roles, features, principal, tables))
+                    return await next(context, ct);
+
+                const string message = "当前身份无权调用该工具。";
+                var guard = requestServices.GetRequiredService<ToolGuard>();
+                try
+                {
+                    return await guard.RunAsync<CallToolResult>("tools/denied", principal,
+                        tools.Any(t => t.ProtocolTool.Name == name) ? name : "unknown", true,
+                        _ => Task.FromException<CallToolResult>(new UnauthorizedAccessException(message)), ct);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = message }] };
+                }
+            })
+            .AddListToolsFilter(next => async (context, ct) =>
             {
                 var requestServices = context.Services!;
                 var principal = await requestServices.GetRequiredService<ICurrentPrincipalAccessor>().GetRequiredAsync(ct);
@@ -63,14 +88,17 @@ internal static class McpEndpoints
                 return await guard.RunAsync("tools/list", principal, null, rateLimited: true, async innerCt =>
                 {
                     var result = await next(context, innerCt);
+                    var roles = features.Extended
+                        ? await ToolAuthorization.ResolveAsync(requestServices, principal, innerCt)
+                        : ToolRoles.Reader;
                     var access = tables.Count == 0 ? null :
                         await requestServices.GetRequiredService<ISchemaIntrospector>().ListTableAccessAsync(innerCt);
                     result.Tools = result.Tools.Where(tool =>
                     {
-                        if (tool.Name == "auth_list_users") return features.CanListUsers(principal);
+                        if (!ToolAuthorization.Allows(tool.Name, roles, features, principal, tables)) return false;
                         if (!tables.TryGetValue(tool.Name, out var table)) return true;
                         return access!.TryGetValue(table.Name, out var writable) &&
-                               (!table.Write || writable && !principal.IsReadOnly);
+                               (!table.Write || writable);
                     }).ToList();
                     return result;
                 }, ct);
