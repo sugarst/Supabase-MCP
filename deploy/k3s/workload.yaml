@@ -38,6 +38,23 @@ spec:
             - secretRef:
                 name: generic-mcp-runtime
           env:
+            - name: Supabase__UsePostgrestSidecar
+              value: "true"
+            - name: Confirmation__Secret
+              valueFrom:
+                secretKeyRef: {name: generic-mcp-data, key: confirmation}
+            - name: Features__Extended
+              value: "true"
+            - name: Features__RunSql
+              value: "true"
+            - name: Features__Crud__Write
+              value: "true"
+            - name: Features__AdminTools
+              value: "false"
+            - name: Features__StorageBuckets__0
+              value: mcp-extended
+            - name: Features__ReadOnlyFunctions__0
+              value: hello
             - name: ASPNETCORE_URLS
               value: http://+:8080
             - name: DOTNET_ENVIRONMENT
@@ -68,6 +85,48 @@ spec:
               memory: 128Mi
             limits:
               memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: ca
+              mountPath: /etc/generic-mcp/ca
+              readOnly: true
+        - name: postgrest
+          image: registry.example.invalid/infra/sb-postgrest@sha256:0000000000000000000000000000000000000000000000000000000000000000
+          env:
+            - name: PGRST_SERVER_HOST
+              value: 127.0.0.1
+            - name: PGRST_SERVER_PORT
+              value: "3000"
+            - name: PGRST_ADMIN_SERVER_HOST
+              value: 0.0.0.0
+            - name: PGRST_ADMIN_SERVER_PORT
+              value: "3001"
+            - name: PGRST_DB_URI
+              valueFrom:
+                secretKeyRef: {name: generic-mcp-data, key: postgrest}
+            - name: PGRST_JWT_SECRET
+              valueFrom:
+                secretKeyRef: {name: sb-rest, key: PGRST_JWT_SECRET}
+            - name: PGRST_JWT_AUD
+              value: authenticated
+            - name: PGRST_DB_SCHEMAS
+              value: public
+            - name: PGRST_DB_POOL
+              value: "6"
+            - name: PGRST_DB_MAX_ROWS
+              value: "1000"
+            - name: PGRST_LOG_LEVEL
+              value: warn
+          readinessProbe:
+            httpGet: {path: /ready, port: 3001}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+            limits: {memory: 192Mi}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

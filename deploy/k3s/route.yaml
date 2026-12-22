@@ -18,6 +18,11 @@ spec:
         - path:
             type: Exact
             value: /healthz
+        # Own the entire MCP hostname. Unknown paths must reach the Host's 404
+        # instead of forwarding legacy Bearer requests to a wildcard UI route.
+        - path:
+            type: PathPrefix
+            value: /
       backendRefs:
         - name: generic-mcp
           port: 8080

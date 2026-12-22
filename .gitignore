@@ -19,6 +19,7 @@ coverage/
 *.trx
 *.coverage
 *.coveragexml
+__pycache__/
 
 # 环境与本地配置（勿提交真实凭据）
 .env
