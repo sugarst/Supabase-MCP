@@ -48,8 +48,8 @@ internal sealed class SupabaseTableGateway(SupabaseClientProvider provider) : IP
         CancellationToken ct = default)
         where T : BaseModel, new()
     {
-        // 默认序列化会写出 null（IgnoreCondition=Never）；StripNulls 让未赋值列不参与 INSERT，走数据库默认值。
-        var table = await CreateTableAsync<T>(t => t.StripNulls(), userJwt);
+        // Omitted columns are handled by ColumnAttribute on the generated model.
+        var table = await CreateTableAsync<T>(t => t, userJwt);
         var response = await table.Insert(row, cancellationToken: ct);
         return response.Models.Count > 0 ? response.Models[0] : null;
     }
@@ -61,7 +61,7 @@ internal sealed class SupabaseTableGateway(SupabaseClientProvider provider) : IP
         CancellationToken ct = default)
         where T : BaseModel, new()
     {
-        var table = await CreateTableAsync<T>(t => configure(t.StripNulls()), userJwt);
+        var table = await CreateTableAsync(configure, userJwt);
         var response = await table.Update(row, cancellationToken: ct);
         return response.Models.Count > 0 ? response.Models[0] : null;
     }

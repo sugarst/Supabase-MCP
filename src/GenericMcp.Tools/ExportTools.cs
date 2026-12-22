@@ -24,9 +24,9 @@ public sealed class ExportTools(
     IOptions<FeatureOptions> features,
     IOptions<DatabaseOptions> database)
 {
-    [McpServerTool]
+    [McpServerTool(Name = "export_table_csv", ReadOnly = true)]
     [Description("把白名单内的表导出为 CSV 文本。" +
-                 "列顺序以表元数据为准；where / orderBy 只接受本表列名、字面量与比较运算符，" +
+                 "列顺序以表元数据为准；where / orderBy 只接受本表列名、字面量与 AND 连接的比较运算符，" +
                  "不支持子查询、函数与跨表引用。受 RLS、行数上限与调用频率限制。")]
     public async Task<string> ExportTableCsv(
         [Description("表名，不含 schema 前缀，必须在白名单内")] string tableName,
@@ -54,21 +54,10 @@ public sealed class ExportTools(
 
         var principal = await principalAccessor.GetRequiredAsync(ct);
 
-        var parameterSummary = string.Join(
-            " | ",
-            new[]
-            {
-                $"table={tableName}",
-                columns is null ? null : $"columns={columns}",
-                where is null ? null : $"where={where}",
-                orderBy is null ? null : $"orderBy={orderBy}",
-                $"limit={effectiveLimit}"
-            }.Where(p => p is not null));
-
         return await guard.RunAsync(
             toolName: "export_table_csv",
             principal,
-            parameters: parameterSummary,
+            parameters: $"table={tableName}, limit={effectiveLimit}",
             rateLimited: true,
             action: async innerCt =>
             {

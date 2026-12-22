@@ -6,56 +6,35 @@ using Npgsql;
 namespace GenericMcp.Core;
 
 /// <summary>
-/// 只读 SQL 执行能力。所有实现都必须先经 <see cref="SqlGuard"/> 校验。
+/// 只读 SQL 执行能力。Host 使用单表 SELECT 子集，校验结果必须绑定白名单。
 /// </summary>
 public interface ISqlExecutor
 {
-    /// <summary>
-    /// 执行只读查询并返回 JSON 字符串。
-    /// </summary>
-    /// <param name="sql">待执行 SQL，必须是单条 SELECT / WITH 查询。</param>
-    /// <param name="principal">用户身份；用户态实现必需。</param>
     Task<string> ExecuteReadOnlyAsync(
         string sql,
         AuthenticatedPrincipal? principal,
         CancellationToken ct = default);
 }
 
-/// <summary>
-/// 用户态实现：通过 PostgREST RPC 调用 <c>mcp_run_sql</c> 数据库函数。
-/// <para>
-/// 函数须为 <c>SECURITY INVOKER</c>，以用户 JWT 上下文执行，RLS 自动生效。
-/// 这是方案要求的默认路径（JWT 透传 + RLS 兜底）。
-/// </para>
-/// </summary>
-public sealed class PostgrestRpcSqlExecutor : ISqlExecutor
+/// <summary>用户态结构化查询，保留 PostgREST 的用户 JWT 与数据库 RLS。</summary>
+public sealed class PostgrestRpcSqlExecutor(
+    IPostgrestGateway gateway,
+    ISchemaIntrospector schema,
+    IOptions<DatabaseOptions> options) : ISqlExecutor
 {
-    private const string FunctionName = "mcp_run_sql";
-
-    private readonly IPostgrestGateway _gateway;
-
-    public PostgrestRpcSqlExecutor(IPostgrestGateway gateway)
-    {
-        _gateway = gateway;
-    }
-
     public async Task<string> ExecuteReadOnlyAsync(
         string sql,
         AuthenticatedPrincipal? principal,
         CancellationToken ct = default)
     {
-        var guarded = SqlGuard.EnsureSelectOnly(sql);
-
-        if (principal is null)
-        {
-            throw new UnauthorizedAccessException("用户态 run_sql 需要有效的用户身份。");
-        }
-
-        return await _gateway.RpcAsync(
-            FunctionName,
-            new Dictionary<string, object> { ["p_query"] = guarded },
-            principal.RawToken,
-            ct);
+        if (principal is null) throw new UnauthorizedAccessException("缺少用户身份。");
+        var query = SelectQuery.Parse(sql, options.Value.MaxRows);
+        var table = await schema.DescribeTableAsync(query.Table, ct)
+            ?? throw new InvalidOperationException("表未开放或未启用 RLS。");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(options.Value.StatementTimeoutMs);
+        return await gateway.RpcAsync("mcp_select_rows",
+            new Dictionary<string, object> { ["p_spec"] = query.Bind(table) }, principal.RawToken, timeout.Token);
     }
 }
 

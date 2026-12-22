@@ -1,0 +1,116 @@
+using System.Reflection;
+using GenericMcp.Core;
+using GenericMcp.Core.Auth;
+using GenericMcp.Tools;
+using ModelContextProtocol.Server;
+
+namespace GenericMcp.Host;
+
+internal static class McpEndpoints
+{
+    internal static void AddToolCatalog(this IServiceCollection services, FeatureOptions features)
+    {
+        var tools = new List<McpServerTool>();
+        var tables = new Dictionary<string, (string Name, bool Write)>(StringComparer.Ordinal);
+
+        void Add(MethodInfo method, string? table = null, bool write = false)
+        {
+            var tool = McpServerTool.Create(method, context =>
+                ActivatorUtilities.CreateInstance(context.Services!, method.DeclaringType!));
+            tools.Add(tool);
+            if (table is not null) tables.Add(tool.ProtocolTool.Name, (table, write));
+        }
+
+        var methods = typeof(DiscoveryTools).Assembly.GetTypes()
+            .Where(type => type.IsDefined(typeof(McpServerToolTypeAttribute)))
+            .SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly));
+        foreach (var method in methods)
+        {
+            if (features.Crud.Read && method.GetCustomAttribute<GeneratedTableReadAttribute>() is { } read &&
+                (!read.IsExport || features.ExportCsv))
+                Add(method, read.TableName);
+            if (features.Extended && features.Crud.Write && method.GetCustomAttribute<GeneratedTableWriteAttribute>() is { } write)
+                Add(method, write.TableName, write: true);
+        }
+
+        if (features.Extended)
+        {
+            if (features.RunSql)
+            {
+                Add(typeof(SqlTools).GetMethod(nameof(SqlTools.RunSql))!);
+                if (features.ExportCsv) Add(typeof(ExportTools).GetMethod(nameof(ExportTools.ExportTableCsv))!);
+            }
+            if (features.StorageBuckets.Length > 0)
+            {
+                Add(typeof(SupabaseTools).GetMethod(nameof(SupabaseTools.ListBuckets))!);
+                Add(typeof(SupabaseTools).GetMethod(nameof(SupabaseTools.ListFiles))!);
+            }
+            if (features.ReadOnlyFunctions.Length > 0)
+                Add(typeof(SupabaseTools).GetMethod(nameof(SupabaseTools.InvokeFunction))!);
+            if (features.AdminTools)
+                Add(typeof(SupabaseTools).GetMethod(nameof(SupabaseTools.AuthListUsers))!);
+        }
+
+        services.AddMcpServer()
+            .WithHttpTransport(options => options.Stateless = true)
+            .WithTools<DiscoveryTools>()
+            .WithTools(tools)
+            .WithRequestFilters(filters => filters.AddListToolsFilter(next => async (context, ct) =>
+            {
+                var requestServices = context.Services!;
+                var principal = await requestServices.GetRequiredService<ICurrentPrincipalAccessor>().GetRequiredAsync(ct);
+                var guard = requestServices.GetRequiredService<ToolGuard>();
+                return await guard.RunAsync("tools/list", principal, null, rateLimited: true, async innerCt =>
+                {
+                    var result = await next(context, innerCt);
+                    var access = tables.Count == 0 ? null :
+                        await requestServices.GetRequiredService<ISchemaIntrospector>().ListTableAccessAsync(innerCt);
+                    result.Tools = result.Tools.Where(tool =>
+                    {
+                        if (tool.Name == "auth_list_users") return features.CanListUsers(principal);
+                        if (!tables.TryGetValue(tool.Name, out var table)) return true;
+                        return access!.TryGetValue(table.Name, out var writable) &&
+                               (!table.Write || writable && !principal.IsReadOnly);
+                    }).ToList();
+                    return result;
+                }, ct);
+            }));
+    }
+
+    internal static void MapAuthenticatedMcp(this WebApplication app, string path = "/mcp")
+    {
+        app.UseWhen(context => context.Request.Path.StartsWithSegments(path), branch =>
+        {
+            branch.Use(async (context, next) =>
+            {
+                try
+                {
+                    var accessor = context.RequestServices.GetRequiredService<ICurrentPrincipalAccessor>();
+                    var principal = await accessor.GetRequiredAsync(context.RequestAborted);
+                    var roles = principal.Claims.FindAll("role").ToArray();
+                    if (roles is not [{ Value: "authenticated" }])
+                    {
+                        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                        return;
+                    }
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                    context.Response.Headers.WWWAuthenticate = "Bearer";
+                    return;
+                }
+                catch (Exception ex) when (ex is HttpRequestException ||
+                    (ex is OperationCanceledException && !context.RequestAborted.IsCancellationRequested))
+                {
+                    context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                    return;
+                }
+
+                await next(context);
+            });
+        });
+
+        app.MapMcp(path);
+    }
+}

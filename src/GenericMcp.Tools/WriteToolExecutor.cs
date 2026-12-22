@@ -25,7 +25,8 @@ public sealed class WriteToolExecutor(
     IConfirmationService confirmation,
     ToolGuard guard,
     ISchemaIntrospector introspector,
-    IOptions<FeatureOptions> features)
+    IOptions<FeatureOptions> features,
+    IPostgrestGateway? gateway = null)
 {
     /// <summary>elicitation 请求在 inputRequests / inputResponses 中的键。</summary>
     internal const string ElicitationKey = "confirm";
@@ -67,24 +68,39 @@ public sealed class WriteToolExecutor(
             throw new InvalidOperationException("写工具已关闭（Features:Crud:Write=false）。");
         }
 
-        var table = await introspector.DescribeTableAsync(tableName, ct);
-        if (table is null || !table.AllowWrite)
+        if (principal.IsReadOnly) throw new InvalidOperationException("只读身份不能执行写操作。");
+        if (!mrtrSupported)
         {
-            throw new InvalidOperationException(
-                $"表 {tableName} 未开启写权限（mcp_exposed_tables.allow_write=false）或不在白名单内，已拒绝执行。");
+            throw new InvalidOperationException("当前客户端/协议版本不支持 MRTR，已拒绝执行。");
         }
 
-        var parameters = JsonSerializer.Serialize(arguments);
-        var summary = string.Join(", ", arguments.Select(kv => $"{kv.Key}={FormatValue(kv.Value)}"));
+        async Task<bool> CheckTableAsync(CancellationToken token)
+        {
+            var table = await introspector.DescribeTableAsync(tableName, token);
+            if (table is null || !table.AllowWrite)
+            {
+                throw new InvalidOperationException(
+                    $"表 {tableName} 未开启写权限（mcp_exposed_tables.allow_write=false）或不在白名单内，已拒绝执行。");
+            }
+            return true;
+        }
+
+        if (requestState is null && features.Value.Extended)
+            await guard.RunAsync(toolName + ".confirm", principal, tableName, true, CheckTableAsync, ct);
+        else
+            await CheckTableAsync(ct);
+
+        var parameters = JsonSerializer.Serialize(new
+        {
+            issuer = principal.Claims.FindFirst("iss")?.Value,
+            subject = principal.Claims.FindFirst("sub")?.Value,
+            arguments
+        });
+        var auditFields = string.Join(",", arguments.Where(pair => pair.Value is not null).Select(pair => pair.Key));
 
         if (requestState is null)
         {
-            if (!mrtrSupported)
-            {
-                throw new InvalidOperationException(
-                    "该写操作需要用户确认（MRTR），当前客户端/协议版本不支持（需要 MCP 2026-07-28 或以上）；已拒绝执行。");
-            }
-
+            var summary = string.Join(", ", arguments.Select(kv => $"{kv.Key}={FormatValue(kv.Value)}"));
             var token = confirmation.CreateToken(principal.UserId, toolName, parameters, principal.TenantId);
             var request = InputRequest.ForElicitation(new ElicitRequestParams
             {
@@ -99,7 +115,7 @@ public sealed class WriteToolExecutor(
                             Type = "boolean",
                             Title = "确认执行",
                             Description = "勾选后表示同意执行本次写操作；取消勾选或拒绝则不会执行。",
-                            Default = true,
+                            Default = false,
                         },
                     },
                     Required = ["confirm"],
@@ -112,11 +128,6 @@ public sealed class WriteToolExecutor(
         }
 
         var elicitation = ReadElicitation(inputResponses);
-        if (elicitation is null || !elicitation.IsAccepted || IsExplicitlyDeclined(elicitation))
-        {
-            return await RejectAsync(principal, toolName, summary, "用户未确认操作，已取消。", ct);
-        }
-
         var verdict = confirmation.ValidateAndConsume(
             requestState,
             principal.UserId,
@@ -129,19 +140,35 @@ public sealed class WriteToolExecutor(
             return await RejectAsync(
                 principal,
                 toolName,
-                summary,
+                auditFields,
                 $"确认校验失败：{verdict.Reason}。",
                 ct);
         }
 
+        var accepted = elicitation is { IsAccepted: true, Content: { } content }
+            && content.TryGetValue("confirm", out var confirm) && confirm.ValueKind == JsonValueKind.True;
         return await guard.RunAsync(
             toolName,
             principal,
-            summary,
+            auditFields,
             rateLimited: true,
-            action: action,
+            action: async innerCt =>
+            {
+                // The extended Host consumes the nonce atomically across replicas before doing any DML.
+                if (features.Value.Extended)
+                {
+                    var rpc = gateway ?? throw new InvalidOperationException("未注册共享确认流水存储。");
+                    var consumed = await rpc.RpcAsync("mcp_consume_confirmation",
+                        new Dictionary<string, object> { ["p_nonce"] = verdict.ConfirmationId! },
+                        principal.RawToken, innerCt);
+                    if (!JsonSerializer.Deserialize<bool>(consumed))
+                        throw new InvalidOperationException("确认令牌已被使用。");
+                }
+                if (!accepted) throw new InvalidOperationException("用户未确认操作，已取消。");
+                return await action(innerCt);
+            },
             ct: ct,
-            confirmationId: verdict.ConfirmationId);
+            confirmationId: accepted ? verdict.ConfirmationId : null);
     }
 
     private async Task<string> RejectAsync(
@@ -154,20 +181,16 @@ public sealed class WriteToolExecutor(
             toolName,
             principal,
             summary,
-            rateLimited: false,
+            rateLimited: true,
             action: _ => Task.FromException<string>(new InvalidOperationException(reason)),
             ct: ct);
 
     private static ElicitResult? ReadElicitation(IDictionary<string, InputResponse>? inputResponses)
     {
-        if (inputResponses is null || inputResponses.Count == 0)
+        if (inputResponses is not { Count: 1 } || !inputResponses.TryGetValue(ElicitationKey, out var response))
         {
             return null;
         }
-
-        var response = inputResponses.TryGetValue(ElicitationKey, out var exact)
-            ? exact
-            : inputResponses.Values.FirstOrDefault();
 
         if (response is null)
         {
@@ -183,11 +206,6 @@ public sealed class WriteToolExecutor(
             return null;
         }
     }
-
-    private static bool IsExplicitlyDeclined(ElicitResult elicitation) =>
-        elicitation.Content is { } content
-        && content.TryGetValue("confirm", out var confirm)
-        && confirm.ValueKind == JsonValueKind.False;
 
     private static string FormatValue(object? value) => value switch
     {

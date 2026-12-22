@@ -16,11 +16,11 @@ public sealed class SqlTools(
     ToolGuard guard,
     IOptions<FeatureOptions> features)
 {
-    [McpServerTool]
-    [Description("执行只读 SQL（仅允许单条 SELECT / WITH 查询），结果以 JSON 返回。" +
+    [McpServerTool(Name = "run_sql", ReadOnly = true)]
+    [Description("执行只读 SQL（仅允许白名单单表 SELECT），结果以 JSON 返回。" +
                  "受 RLS、statement_timeout、行数上限与调用频率限制。")]
     public async Task<string> RunSql(
-        [Description("单条 SELECT 或 WITH 查询，不允许多语句与写操作")] string sql,
+        [Description("SELECT 列、* 或 count(*) FROM 表，可选 WHERE 列比较常量（AND）、ORDER BY 和 LIMIT")] string sql,
         CancellationToken ct = default)
     {
         if (!features.Value.RunSql)
@@ -34,7 +34,7 @@ public sealed class SqlTools(
         return await guard.RunAsync(
             toolName: "run_sql",
             principal,
-            parameters: sql,
+            parameters: $"length={sql.Length}",
             rateLimited: true,
             action: innerCt => executor.ExecuteReadOnlyAsync(sql, principal, innerCt),
             ct);

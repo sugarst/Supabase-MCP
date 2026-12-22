@@ -20,7 +20,7 @@ public sealed class SupabaseTools(
     ToolGuard guard,
     IOptions<FeatureOptions> features)
 {
-    [McpServerTool]
+    [McpServerTool(Name = "list_buckets", ReadOnly = true)]
     [Description("列出当前用户可见的 Storage bucket。")]
     public async Task<string> ListBuckets(CancellationToken ct = default)
     {
@@ -30,16 +30,16 @@ public sealed class SupabaseTools(
             toolName: "list_buckets",
             principal,
             parameters: null,
-            rateLimited: false,
+            rateLimited: true,
             action: async innerCt =>
             {
                 var buckets = await storage.ListBucketsAsync(principal.RawToken, innerCt);
-                return JsonSerializer.Serialize(buckets);
+                return JsonSerializer.Serialize(buckets.Intersect(features.Value.StorageBuckets, StringComparer.Ordinal));
             },
             ct);
     }
 
-    [McpServerTool]
+    [McpServerTool(Name = "list_files", ReadOnly = true)]
     [Description("列出指定 bucket 下的文件对象。")]
     public async Task<string> ListFiles(
         [Description("bucket 名称")] string bucket,
@@ -51,21 +51,23 @@ public sealed class SupabaseTools(
         return await guard.RunAsync(
             toolName: "list_files",
             principal,
-            parameters: path is null ? bucket : $"{bucket}/{path}",
-            rateLimited: false,
+            parameters: bucket,
+            rateLimited: true,
             action: async innerCt =>
             {
+                if (!features.Value.StorageBuckets.Contains(bucket, StringComparer.Ordinal))
+                    throw new InvalidOperationException("未开放此存储桶。");
                 var files = await storage.ListFilesAsync(bucket, path, principal.RawToken, innerCt);
                 return JsonSerializer.Serialize(files);
             },
             ct);
     }
 
-    [McpServerTool]
-    [Description("调用 Supabase Edge Function 并返回响应正文。")]
+    [McpServerTool(Name = "invoke_function", ReadOnly = true)]
+    [Description("调用已列入白名单的只读 Supabase Edge Function。")]
     public async Task<string> InvokeFunction(
         [Description("Edge Function 名称")] string functionName,
-        [Description("可选的 JSON 请求体")] string? jsonBody = null,
+        [Description("可选的 JSON 对象请求体")] string? jsonBody = null,
         CancellationToken ct = default)
     {
         var principal = await principalAccessor.GetRequiredAsync(ct);
@@ -75,11 +77,20 @@ public sealed class SupabaseTools(
             principal,
             parameters: functionName,
             rateLimited: true,
-            action: innerCt => functions.InvokeAsync(functionName, jsonBody, principal.RawToken, innerCt),
+            action: innerCt =>
+            {
+                if (!features.Value.ReadOnlyFunctions.Contains(functionName, StringComparer.Ordinal))
+                    throw new InvalidOperationException("未开放此函数。");
+                if (jsonBody is not null)
+                {
+                    if (jsonBody.Length > 16384) throw new ArgumentException("请求体过长。");
+                }
+                return functions.InvokeAsync(functionName, jsonBody, principal.RawToken, innerCt);
+            },
             ct);
     }
 
-    [McpServerTool]
+    [McpServerTool(Name = "auth_list_users", ReadOnly = true)]
     [Description("列出用户（管理员功能组，默认关闭）。" +
                  "Supabase 模式走 Gotrue Admin API，Keycloak 模式走 Keycloak Admin REST API。")]
     public async Task<string> AuthListUsers(
@@ -105,6 +116,7 @@ public sealed class SupabaseTools(
             rateLimited: true,
             action: async innerCt =>
             {
+                if (!features.Value.CanListUsers(principal)) throw new UnauthorizedAccessException("无目录读取权限。");
                 var users = await userDirectory.ListUsersAsync(max, innerCt);
                 return JsonSerializer.Serialize(users);
             },

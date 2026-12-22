@@ -86,10 +86,11 @@ public class GeneratorTests
 
         Assert.Contains("[Table(\"orders\")]", code);
         Assert.Contains("public sealed class OrdersRow : BaseModel", code);
-        Assert.Contains("[PrimaryKey(\"id\", false)]", code);
-        Assert.Contains("[Column(\"user_id\")]", code);
+        Assert.Contains("[PrimaryKey(\"id\", true)]", code);
+        Assert.Contains("[Column(\"id\", JsonIgnoreCondition.WhenWritingNull, ignoreOnUpdate: true)]", code);
+        Assert.Contains("[Column(\"user_id\", JsonIgnoreCondition.WhenWritingNull)]", code);
         Assert.Contains("[JsonPropertyName(\"user_id\")]", code);
-        // 模型属性统一可空：写工具 Insert/Update 依赖 StripNulls 区分"未提供"与默认值
+        // 模型属性统一可空，区分未提供的字段和默认值。
         Assert.Contains("public Guid? Id { get; set; }", code);
         Assert.Contains("public decimal? Amount { get; set; }", code);
         Assert.Contains("public string? Status { get; set; }", code);
@@ -128,6 +129,7 @@ public class GeneratorTests
             plan, "GenericMcp.Tools.Generated", "GenericMcp.Tools.Generated.Models");
 
         Assert.Contains("WriteToolExecutor? writer = null", code);
+        Assert.Equal(3, code.Split("[GeneratedTableWrite(TableName)]").Length - 1);
         Assert.Contains("[McpServerTool(Name = \"insert_orders\")]", code);
         Assert.Contains("[McpServerTool(Name = \"update_orders\")]", code);
         Assert.Contains("[McpServerTool(Name = \"delete_orders\")]", code);

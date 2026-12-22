@@ -24,7 +24,7 @@ internal sealed class SupabaseClientProvider(
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(userJwt);
 
-        var client = new SupabaseClient(_options.Url, _options.AnonKey, new SupabaseClientOptions
+        var sdk = new SupabaseClientOptions
         {
             // 复用 IHttpClientFactory 池化的 HttpClient（SDK 按请求设置 apikey/Authorization，不会改原客户端）
             HttpClient = httpClientFactory.CreateClient(HttpClientName),
@@ -34,8 +34,13 @@ internal sealed class SupabaseClientProvider(
             },
             AutoRefreshToken = false,
             AutoConnectRealtime = false
-        });
+        };
+        if (_options.UsePostgrestSidecar)
+        {
+            sdk.RestUrlFormat = "http://127.0.0.1:3000";
+        }
 
+        var client = new SupabaseClient(_options.Url, _options.AnonKey, sdk);
         await client.InitializeAsync();
         return client;
     }
@@ -55,7 +60,7 @@ internal sealed class SupabasePostgrestGateway(SupabaseClientProvider provider) 
         var client = await provider.CreateForUserAsync(userJwt);
 
         var payload = parameters.ToDictionary(kv => kv.Key, kv => kv.Value);
-        var response = await client.Rpc(functionName, payload);
+        var response = await client.Rpc(functionName, payload).WaitAsync(ct);
 
         return response.Content ?? "[]";
     }
@@ -71,7 +76,7 @@ internal sealed class SupabaseStorageGateway(SupabaseClientProvider provider) : 
         CancellationToken ct = default)
     {
         var client = await provider.CreateForUserAsync(userJwt);
-        var buckets = await client.Storage.ListBucketsAsync();
+        var buckets = await client.Storage.ListBucketsAsync(ct);
 
         return buckets?
                    .Where(b => b.Name is not null)
@@ -89,7 +94,7 @@ internal sealed class SupabaseStorageGateway(SupabaseClientProvider provider) : 
         ArgumentException.ThrowIfNullOrWhiteSpace(bucket);
 
         var client = await provider.CreateForUserAsync(userJwt);
-        var files = await client.Storage.From(bucket).ListAsync(path ?? string.Empty);
+        var files = await client.Storage.From(bucket).ListAsync(path ?? string.Empty, new(), ct);
 
         // FileObject 不直接暴露 Size / MimeType（二者位于 Metadata），
         // 此处仅映射确定存在的字段，避免引入不确定的元数据结构。
@@ -120,7 +125,10 @@ internal sealed class SupabaseFunctionsGateway(SupabaseClientProvider provider) 
 
         var client = await provider.CreateForUserAsync(userJwt);
 
-        var response = await client.Functions.Invoke(functionName, jsonBody);
+        var body = jsonBody is null ? new Dictionary<string, object>() :
+            System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, object>>(jsonBody)
+            ?? throw new ArgumentException("函数请求体必须是 JSON 对象。", nameof(jsonBody));
+        var response = await client.Functions.Invoke(functionName, token: userJwt, options: new() { Body = body }, cancellationToken: ct);
         return response;
     }
 }

@@ -18,7 +18,8 @@ public sealed record AuthenticatedPrincipal(
     ClaimsPrincipal Claims)
 {
     /// <summary>是否为只读主体（custom claim <c>read_only=true</c>）。</summary>
-    public bool IsReadOnly => Claims.FindFirst("read_only")?.Value == "true";
+    public bool IsReadOnly => Claims.FindAll("read_only").Any(c =>
+        !string.Equals(c.Value, "false", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>是否为 AI Agent 主体（custom claim <c>ai_agent=true</c>）。</summary>
     public bool IsAgent => Claims.FindFirst("ai_agent")?.Value == "true";

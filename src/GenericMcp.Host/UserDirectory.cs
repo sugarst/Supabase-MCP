@@ -17,7 +17,7 @@ internal sealed class UserDirectory(
     IOptions<SupabaseOptions> supabaseOptions,
     IHttpClientFactory httpClientFactory) : IUserDirectory
 {
-    private const string HttpClientName = "mcp-admin";
+    internal const string HttpClientName = "mcp-admin";
 
     private readonly AuthOptions _auth = authOptions.Value;
     private readonly SupabaseOptions _supabase = supabaseOptions.Value;

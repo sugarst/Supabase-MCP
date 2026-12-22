@@ -19,6 +19,9 @@ public sealed class SupabaseOptions
     /// <summary>anon key。严禁使用 <c>service_role</c>，否则会绕过 RLS。</summary>
     public string AnonKey { get; set; } = string.Empty;
 
+    /// <summary>仅数据库请求使用同一 Pod 内的 PostgREST，Auth、Storage 和 Functions 仍访问项目 HTTPS 入口。</summary>
+    public bool UsePostgrestSidecar { get; set; }
+
     public void Validate()
     {
         if (!Uri.TryCreate(Url, UriKind.Absolute, out var url) ||

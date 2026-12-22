@@ -221,6 +221,8 @@ public class WriteToolExecutorTests
     [InlineData("decline")]
     [InlineData("cancel")]
     [InlineData("accept-unchecked")]
+    [InlineData("missing-value")]
+    [InlineData("wrong-key")]
     public async Task Retry_NotConfirmed_CancelsWithoutExecuting(string mode)
     {
         var h = Create();
@@ -229,6 +231,11 @@ public class WriteToolExecutorTests
         var responses = mode switch
         {
             "accept-unchecked" => Accept(confirm: false),
+            "missing-value" => new Dictionary<string, InputResponse>
+            {
+                ["confirm"] = InputResponse.FromElicitResult(new ElicitResult { Action = "accept" })
+            },
+            "wrong-key" => new Dictionary<string, InputResponse> { ["other"] = Accept()["confirm"] },
             "cancel" => new Dictionary<string, InputResponse>
             {
                 ["confirm"] = InputResponse.FromElicitResult(new ElicitResult { Action = "cancel" }),
@@ -249,6 +256,26 @@ public class WriteToolExecutorTests
         var record = Assert.Single(h.Audit.Records);
         Assert.False(record.Success);
         Assert.Null(record.ConfirmationId);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
+            true, token, Accept(), Principal(), "orders", "delete_orders", Args(OrderId),
+            _ => Task.FromResult("never"), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task RetryChecksProtocolAndReadOnlyClaim()
+    {
+        var h = Create();
+        var token = await FirstRoundToken(h);
+        var restricted = Principal() with
+        {
+            Claims = new ClaimsPrincipal(new ClaimsIdentity([new Claim("read_only", "True")]))
+        };
+        await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
+            true, token, Accept(), restricted, "orders", "delete_orders", Args(OrderId),
+            _ => Task.FromResult("never"), TestContext.Current.CancellationToken));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
+            false, token, Accept(), Principal(), "orders", "delete_orders", Args(OrderId),
+            _ => Task.FromResult("never"), TestContext.Current.CancellationToken));
     }
 
     [Fact]

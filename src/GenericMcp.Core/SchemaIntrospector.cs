@@ -37,6 +37,9 @@ public interface ISchemaIntrospector
     async Task<IReadOnlyList<string>> ListExposedTableNamesAsync(CancellationToken ct = default) =>
         (await ListTablesAsync(ct)).Select(table => table.Name).ToArray();
 
+    async Task<IReadOnlyDictionary<string, bool>> ListTableAccessAsync(CancellationToken ct = default) =>
+        (await ListTablesAsync(ct)).ToDictionary(table => table.Name, table => table.AllowWrite);
+
     /// <summary>列出白名单内允许暴露的视图。</summary>
     Task<IReadOnlyList<string>> ListViewsAsync(CancellationToken ct = default);
 }
@@ -146,6 +149,12 @@ public sealed class SchemaIntrospector : ISchemaIntrospector
         return (await LoadTableHeadersAsync(conn, ct)).Select(table => table.Name).ToArray();
     }
 
+    public async Task<IReadOnlyDictionary<string, bool>> ListTableAccessAsync(CancellationToken ct = default)
+    {
+        await using var conn = await OpenAsync(ct);
+        return (await LoadTableHeadersAsync(conn, ct)).ToDictionary(t => t.Name, t => t.AllowWrite);
+    }
+
     private static async Task<List<(string Name, string? Comment, bool AllowWrite)>> LoadTableHeadersAsync(
         NpgsqlConnection conn, CancellationToken ct)
     {
@@ -170,22 +179,19 @@ public sealed class SchemaIntrospector : ISchemaIntrospector
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tableName);
 
-        var (exposed, allowWrite) = await GetWhitelistEntryAsync(tableName, ct);
-        if (!exposed)
-        {
-            return null;
-        }
-
         await using var conn = await OpenAsync(ct);
 
         string? comment = null;
-        await using (var cmd = new NpgsqlCommand(
-                         "select obj_description((quote_ident(@schema) || '.' || quote_ident(@table))::regclass);", conn))
+        bool allowWrite;
+        const string sql = "select obj_description(c.oid), e.allow_write\n" + ExposedTablesFrom + "\nand t.table_name = @table;";
+        await using (var cmd = new NpgsqlCommand(sql, conn))
         {
             cmd.Parameters.AddWithValue("schema", Schema);
             cmd.Parameters.AddWithValue("table", tableName);
-            var value = await cmd.ExecuteScalarAsync(ct);
-            comment = value is string s ? s : null;
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            if (!await reader.ReadAsync(ct)) return null;
+            comment = reader.IsDBNull(0) ? null : reader.GetString(0);
+            allowWrite = reader.GetBoolean(1);
         }
 
         var columns = await LoadColumnsAsync(conn, tableName, ct);
@@ -206,25 +212,6 @@ public sealed class SchemaIntrospector : ISchemaIntrospector
         }
 
         return views;
-    }
-
-    private async Task<(bool Exposed, bool AllowWrite)> GetWhitelistEntryAsync(
-        string tableName, CancellationToken ct)
-    {
-        await using var conn = await OpenAsync(ct);
-        await using var cmd = new NpgsqlCommand(
-            """
-            select e.exposed, e.allow_write
-            from public.mcp_exposed_tables e
-            where e.schema_name = @schema and e.table_name = @table;
-            """, conn);
-        cmd.Parameters.AddWithValue("schema", Schema);
-        cmd.Parameters.AddWithValue("table", tableName);
-
-        await using var reader = await cmd.ExecuteReaderAsync(ct);
-        return await reader.ReadAsync(ct)
-            ? (reader.GetBoolean(0), reader.GetBoolean(1))
-            : (false, false);
     }
 
     private static async Task<IReadOnlyList<ColumnInfo>> LoadColumnsAsync(

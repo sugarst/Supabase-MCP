@@ -13,33 +13,33 @@ namespace GenericMcp.Tools.Generated.Models;
 public sealed class OrdersRow : BaseModel
 {
     /// <summary>订单主键</summary>
-    [PrimaryKey("id", false)]
-    [Column("id")]
+    [PrimaryKey("id", true)]
+    [Column("id", JsonIgnoreCondition.WhenWritingNull, ignoreOnUpdate: true)]
     [JsonPropertyName("id")]
     public Guid? Id { get; set; }
 
     /// <summary>下单用户 ID，对应 auth.uid()</summary>
-    [Column("user_id")]
+    [Column("user_id", JsonIgnoreCondition.WhenWritingNull)]
     [JsonPropertyName("user_id")]
     public Guid? UserId { get; set; }
 
     /// <summary>租户 ID，用于多租户隔离</summary>
-    [Column("tenant_id")]
+    [Column("tenant_id", JsonIgnoreCondition.WhenWritingNull)]
     [JsonPropertyName("tenant_id")]
     public string? TenantId { get; set; }
 
     /// <summary>订单状态：created / paid / cancelled</summary>
-    [Column("status")]
+    [Column("status", JsonIgnoreCondition.WhenWritingNull)]
     [JsonPropertyName("status")]
     public string? Status { get; set; }
 
     /// <summary>订单金额（元）</summary>
-    [Column("amount")]
+    [Column("amount", JsonIgnoreCondition.WhenWritingNull)]
     [JsonPropertyName("amount")]
     public decimal? Amount { get; set; }
 
     /// <summary>下单时间</summary>
-    [Column("created_at")]
+    [Column("created_at", JsonIgnoreCondition.WhenWritingNull)]
     [JsonPropertyName("created_at")]
     public DateTime? CreatedAt { get; set; }
 }

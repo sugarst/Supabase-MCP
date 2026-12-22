@@ -19,6 +19,55 @@ namespace GenericMcp.Tests;
 public sealed class ReadOnlyHttpIntegrationTests
 {
     [Theory]
+    [InlineData("user", true, false)]
+    [InlineData("reader", false, false)]
+    [InlineData("directory", true, true)]
+    public async Task ExtendedCatalogChecksCallerAndLiveWriteFlag(string token, bool writes, bool directory)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var schema = new ToggleSchema { Writable = true };
+        var features = new FeatureOptions
+        {
+            Extended = true, AdminTools = true, DirectorySubjects = ["directory"],
+            StorageBuckets = ["mcp-demo"], Crud = new() { Write = true }
+        };
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddScoped<ICurrentPrincipalAccessor, HttpCurrentPrincipalAccessor>();
+        builder.Services.AddSingleton<IAuthProvider, TestAuth>();
+        builder.Services.AddSingleton<ISchemaIntrospector>(schema);
+        builder.Services.AddSingleton(Options.Create(new RateLimitOptions()));
+        builder.Services.AddSingleton<IAuditSink, LoggingAuditSink>();
+        builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
+        builder.Services.AddSingleton<ToolGuard>();
+        builder.Services.AddToolCatalog(features);
+        await using var app = builder.Build();
+        app.MapAuthenticatedMcp("/extended/mcp");
+        await app.StartAsync(ct);
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single() + "/extended/") };
+        http.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/event-stream");
+        using (var unauthorized = await RequestAsync(http, "tools/list", ct))
+            Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+        using (var other = await http.PostAsJsonAsync("/mcp", new { }, ct))
+            Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var tools = await ListAsync(http, ct);
+        Assert.Equal(writes, tools.Contains("insert_orders"));
+        Assert.Equal(directory, tools.Contains("auth_list_users"));
+        Assert.Contains("list_files", tools);
+        Assert.DoesNotContain("invoke_function", tools);
+        Assert.DoesNotContain("run_sql", tools);
+        Assert.DoesNotContain("export_table_csv", tools);
+        schema.Writable = false;
+        tools = await ListAsync(http, ct);
+        Assert.Contains("list_orders", tools);
+        Assert.DoesNotContain("insert_orders", tools);
+        Assert.DoesNotContain("delete_orders", tools);
+        Assert.DoesNotContain("update_orders", tools);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task CatalogAndCallsEnforceTheReadOnlyLaunch(bool exportEnabled)
@@ -40,10 +89,10 @@ public sealed class ReadOnlyHttpIntegrationTests
         builder.Services.AddSingleton<IAuditSink, LoggingAuditSink>();
         builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
         builder.Services.AddSingleton<ToolGuard>();
-        builder.Services.AddReadOnlyMcp(features);
+        builder.Services.AddToolCatalog(features);
 
         await using var app = builder.Build();
-        app.MapReadOnlyMcp();
+        app.MapAuthenticatedMcp();
         await app.StartAsync(ct);
         using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
         http.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/event-stream");
@@ -93,7 +142,7 @@ public sealed class ReadOnlyHttpIntegrationTests
 
     private static Task<HttpResponseMessage> RequestAsync(
         HttpClient http, string method, CancellationToken ct, object? parameters = null) =>
-        http.PostAsJsonAsync("/mcp", new { jsonrpc = "2.0", id = 1, method, @params = parameters ?? new { } }, ct);
+        http.PostAsJsonAsync("mcp", new { jsonrpc = "2.0", id = 1, method, @params = parameters ?? new { } }, ct);
 
     private static async Task<string[]> ListAsync(HttpClient http, CancellationToken ct)
     {
@@ -123,12 +172,13 @@ public sealed class ReadOnlyHttpIntegrationTests
     private sealed class ToggleSchema : ISchemaIntrospector
     {
         public bool Exposed { get; set; } = true;
+        public bool Writable { get; set; }
 
         public Task<IReadOnlyList<TableInfo>> ListTablesAsync(CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<TableInfo>>(Exposed ? [new("public", "orders", null, [])] : []);
+            Task.FromResult<IReadOnlyList<TableInfo>>(Exposed ? [new("public", "orders", null, [], Writable)] : []);
 
         public Task<TableInfo?> DescribeTableAsync(string tableName, CancellationToken ct = default) =>
-            Task.FromResult<TableInfo?>(Exposed && tableName == "orders" ? new("public", "orders", null, []) : null);
+            Task.FromResult<TableInfo?>(Exposed && tableName == "orders" ? new("public", "orders", null, [], Writable) : null);
 
         public Task<IReadOnlyList<string>> ListViewsAsync(CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<string>>([]);
@@ -142,11 +192,12 @@ public sealed class ReadOnlyHttpIntegrationTests
         {
             var role = bearerToken switch
             {
-                "user" => "authenticated",
+                "user" or "reader" or "directory" => "authenticated",
                 "privileged" => "service_role",
                 _ => throw new UnauthorizedAccessException()
             };
-            var claims = new ClaimsPrincipal(new ClaimsIdentity([new Claim("role", role)], "test"));
+            var claims = new ClaimsPrincipal(new ClaimsIdentity(
+                [new Claim("role", role), new Claim("sub", bearerToken), new Claim("read_only", (bearerToken == "reader").ToString())], "test"));
             return Task.FromResult(new AuthenticatedPrincipal("test-user", "tenant-a", new HashSet<string>(), bearerToken, claims));
         }
     }

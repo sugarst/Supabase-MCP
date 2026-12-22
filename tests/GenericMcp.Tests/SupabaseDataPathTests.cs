@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using GenericMcp.Core;
 using GenericMcp.Host;
 using GenericMcp.Tools.Generated.Models;
@@ -9,6 +10,77 @@ namespace GenericMcp.Tests;
 
 public sealed class SupabaseDataPathTests
 {
+    [Fact]
+    public async Task InsertUsesDatabaseDefaultsAndPatchOmitsUnspecifiedColumns()
+    {
+        using var handler = new BodyRecorder();
+        using var http = new HttpClient(handler);
+        var gateway = new SupabaseTableGateway(Provider(http));
+        var ct = TestContext.Current.CancellationToken;
+        var id = Guid.NewGuid();
+        await gateway.InsertAsync(new OrdersRow { UserId = id, Amount = 0 }, "user-token", ct);
+        var insert = handler.Body;
+        Assert.Equal(id, insert.GetProperty("user_id").GetGuid());
+        Assert.Equal(0, insert.GetProperty("amount").GetDecimal());
+        Assert.Equal(2, insert.EnumerateObject().Count());
+        await gateway.UpdateAsync(new OrdersRow { Id = id, Status = "paid" },
+            t => t.Filter("id", Supabase.Postgrest.Constants.Operator.Equals, id), "user-token", ct);
+        Assert.Equal("paid", handler.Body.GetProperty("status").GetString());
+        Assert.Single(handler.Body.EnumerateObject());
+        Assert.Contains(id.ToString(), handler.Url);
+    }
+
+    [Fact]
+    public async Task FunctionSendsUserTokenAndJsonBodySeparately()
+    {
+        using var handler = new BodyRecorder();
+        using var http = new HttpClient(handler);
+        var gateway = new SupabaseFunctionsGateway(Provider(http));
+        await gateway.InvokeAsync("whoami", """{"probe":"test"}""", "user-token", TestContext.Current.CancellationToken);
+        Assert.Equal("test", handler.Body.GetProperty("probe").GetString());
+        Assert.EndsWith("/functions/v1/whoami", handler.Url);
+    }
+
+    [Fact]
+    public async Task SidecarIsUsedOnlyForDataAndNeverChangesTheUserBearer()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var handler = new BodyRecorder();
+        using var http = new HttpClient(handler);
+        var provider = Provider(http, sidecar: true);
+        await new SupabaseTableGateway(provider).InsertAsync(new OrdersRow { Amount = 2 }, "user-token", ct);
+        Assert.Equal("http://127.0.0.1:3000/orders", new Uri(handler.Url).GetLeftPart(UriPartial.Path));
+        await new SupabasePostgrestGateway(provider).RpcAsync("mcp_select_rows",
+            new Dictionary<string, object> { ["p_spec"] = new { table = "orders" } }, "user-token", ct);
+        Assert.Equal("http://127.0.0.1:3000/rpc/mcp_select_rows", new Uri(handler.Url).GetLeftPart(UriPartial.Path));
+        await new SupabaseFunctionsGateway(provider).InvokeAsync("hello", "{}", "user-token", ct);
+        Assert.Equal("https://project.example.com/functions/v1/hello", handler.Url);
+    }
+
+    private static SupabaseClientProvider Provider(HttpClient http, bool sidecar = false) => new(Options.Create(new SupabaseOptions
+    {
+        UsePostgrestSidecar = sidecar,
+        Url = "https://project.example.com",
+        AnonKey = "sb_publishable_test-key"
+    }), new ClientFactory(http));
+
+    private sealed class BodyRecorder : HttpMessageHandler
+    {
+        public JsonElement Body { get; private set; }
+        public string Url { get; private set; } = "";
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal("Bearer user-token", request.Headers.Authorization?.ToString());
+            Url = request.RequestUri!.ToString();
+            Body = JsonSerializer.Deserialize<JsonElement>(await request.Content!.ReadAsStringAsync(ct));
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("[]", Encoding.UTF8, "application/json")
+            };
+        }
+    }
+
     [Fact]
     public async Task TypedReadSendsPublishableKeyAndSeparateUserBearer()
     {

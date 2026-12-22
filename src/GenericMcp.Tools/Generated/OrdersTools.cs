@@ -188,6 +188,7 @@ public sealed class OrdersTools(
             ct);
     }
 
+    [GeneratedTableWrite(TableName)]
     [McpServerTool(Name = "insert_orders")]
     [Description("向 orders 表插入一条记录（需用户确认；仅发送已提供的字段）。订单表：记录客户下单信息")]
     public async Task<string> InsertOrders(
@@ -257,6 +258,7 @@ public sealed class OrdersTools(
             ct);
     }
 
+    [GeneratedTableWrite(TableName)]
     [McpServerTool(Name = "update_orders")]
     [Description("按主键 id 更新 orders 表记录（需用户确认；仅更新已提供的字段）。订单表：记录客户下单信息")]
     public async Task<string> UpdateOrders(
@@ -326,6 +328,7 @@ public sealed class OrdersTools(
             ct);
     }
 
+    [GeneratedTableWrite(TableName)]
     [McpServerTool(Name = "delete_orders")]
     [Description("按主键 id 删除 orders 表记录（需用户确认；删除后不可恢复）。订单表：记录客户下单信息")]
     public async Task<string> DeleteOrders(

@@ -225,6 +225,7 @@ internal static class TableWriteToolsEmitter
         string methodName,
         List<string> parameters)
     {
+        sb.Append("    [GeneratedTableWrite(TableName)]\n");
         sb.Append("    [McpServerTool(Name = \"").Append(toolName).Append("\")]\n");
         sb.Append("    [Description(\"")
           .Append(Naming.EscapeStringLiteral(Describe(prefix, plan.Comment)))

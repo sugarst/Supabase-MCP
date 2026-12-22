@@ -7,7 +7,7 @@
 | 命名空间 | 类型 | 说明 |
 | --- | --- | --- |
 | `GenericMcp.Core` | `SqlGuard` | 只读 SQL 守卫：剥离字面量与注释后做词法检查，拒绝写操作、多语句与危险函数调用 |
-| `GenericMcp.Core` | `ISqlExecutor` / `PostgrestRpcSqlExecutor` / `NpgsqlReadOnlySqlExecutor` | 只读查询执行：用户态走 `mcp_run_sql` RPC（RLS 生效），运维态走只读角色 |
+| `GenericMcp.Core` | `ISqlExecutor` / `PostgrestRpcSqlExecutor` / `NpgsqlReadOnlySqlExecutor` | 用户态只允许单表 SELECT 子集，走 `mcp_select_rows` 结构化 RPC 和 RLS。运维态执行器不在 Host 注册 |
 | `GenericMcp.Core` | `ISchemaIntrospector` / `SchemaIntrospector` | Schema 发现：读 `information_schema` + `pg_description`，按 `mcp_exposed_tables` 白名单过滤 |
 | `GenericMcp.Core` | `ToolGuard` | 工具调用统一包装：限流 + 审计，工具方法只写业务逻辑 |
 | `GenericMcp.Core.Auth` | `IAuthProvider` / `SupabaseAuthProvider` / `KeycloakAuthProvider` | 双模式鉴权，`Auth:Mode` 单值枚举保证互斥 |
@@ -29,6 +29,7 @@ services.AddSingleton<IAuthProvider, SupabaseAuthProvider>();   // 或 KeycloakA
 
 // 3) 能力层
 services.AddSingleton<ISchemaIntrospector, SchemaIntrospector>();
+// 使用 0.2.0 的执行器需先注册宿主的 IPostgrestGateway 实现、ISchemaIntrospector 与 DatabaseOptions。
 services.AddSingleton<ISqlExecutor, PostgrestRpcSqlExecutor>();
 services.AddSingleton<IAuditSink, LoggingAuditSink>();
 services.AddSingleton<IRateLimiter, ToolRateLimiter>();
@@ -39,8 +40,8 @@ services.AddSingleton<ToolGuard>();
 
 ```csharp
 [McpServerTool]
-public Task<string> MyTool(string arg, CancellationToken ct = default) =>
-    guard.RunAsync(
+public async Task<string> MyTool(string arg, CancellationToken ct = default) =>
+    await guard.RunAsync(
         toolName: "my_tool",
         principal: await principalAccessor.GetRequiredAsync(ct),
         parameters: arg,
@@ -66,6 +67,8 @@ public Task<string> MyTool(string arg, CancellationToken ct = default) =>
 | `001_exposed_tables.sql` | 暴露白名单表 `public.mcp_exposed_tables` |
 | `002_readonly_role.sql` | 只读角色 `mcp_readonly`（仅用于 Schema 内省与运维态查询） |
 | `003_rls_policies.sql` | RLS 策略示例（数据权限的最终兜底） |
-| `004_run_sql_function.sql` | `mcp_run_sql` 函数（SECURITY INVOKER + 二次守卫 + 超时 + 行数上限） |
+| `005_read_only_launch.sql` | 撤销旧版自由 SQL 执行权，收紧订单读取策略。新部署跳过 `004` |
+| `optional/006_select_rows.sql` | 启用结构化查询的实例使用。保留调用者身份，限制查询对象与超时 |
+| `optional/007_order_writes.sql` | 写实例示例。提供跨副本确认流水与订单写策略 |
 
 新增暴露表的完整流程见 `docs/SOP-新增暴露表.md`。

@@ -1,6 +1,7 @@
 using GenericMcp.Core;
 using GenericMcp.Core.Auditing;
 using GenericMcp.Core.Auth;
+using GenericMcp.Core.Confirmation;
 using GenericMcp.Core.RateLimiting;
 using GenericMcp.Host;
 using GenericMcp.Tools;
@@ -40,7 +41,7 @@ if (!builder.Environment.IsDevelopment() &&
 
 if (!rateLimit.Enabled)
 {
-    throw new InvalidOperationException("只读 Host 要求启用 RateLimit。");
+    throw new InvalidOperationException("Host 要求启用 RateLimit。");
 }
 
 switch (auth.Mode)
@@ -65,7 +66,8 @@ switch (auth.Mode)
 }
 
 builder.Services.AddHttpContextAccessor();
-builder.Services.AddHttpClient(SupabaseClientProvider.HttpClientName);
+builder.Services.AddHttpClient(SupabaseClientProvider.HttpClientName)
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 builder.Services.AddSingleton<SupabaseClientProvider>();
 builder.Services.AddSingleton<IPostgrestTableGateway, SupabaseTableGateway>();
 builder.Services.AddSingleton<IAuditSink, LoggingAuditSink>();
@@ -73,10 +75,32 @@ builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
 builder.Services.AddSingleton<ToolGuard>();
 builder.Services.AddSingleton<ISchemaIntrospector, SchemaIntrospector>();
 builder.Services.AddScoped<ICurrentPrincipalAccessor, HttpCurrentPrincipalAccessor>();
-builder.Services.AddReadOnlyMcp(features);
+if (features.Extended)
+{
+    features.ValidateExtended(auth);
+    builder.Services.AddSingleton<IPostgrestGateway, SupabasePostgrestGateway>();
+    builder.Services.AddSingleton<ISqlExecutor, PostgrestRpcSqlExecutor>();
+    builder.Services.AddSingleton<IStorageGateway, SupabaseStorageGateway>();
+    builder.Services.AddSingleton<IFunctionsGateway, SupabaseFunctionsGateway>();
+    builder.Services.AddHttpClient(UserDirectory.HttpClientName)
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+    builder.Services.AddSingleton<IUserDirectory, UserDirectory>();
+    if (features.Crud.Write)
+    {
+        var confirmation = builder.Configuration.GetSection(ConfirmationOptions.SectionName).Get<ConfirmationOptions>() ?? new();
+        confirmation.Validate();
+        builder.Services.AddSingleton<IConfirmationService>(new ConfirmationService(confirmation));
+        builder.Services.AddSingleton<WriteToolExecutor>();
+    }
+}
+builder.Services.AddToolCatalog(features);
 
 var app = builder.Build();
-app.MapGet("/healthz", () => Results.Ok(new
+var pathBase = builder.Configuration["Mcp:PathBase"]?.TrimEnd('/') ?? "";
+if (pathBase.Length > 0 && (!pathBase.StartsWith('/') || pathBase.Length == 1 ||
+    !pathBase.Skip(1).All(c => char.IsAsciiLetterOrDigit(c) || c == '-')))
+    throw new InvalidOperationException("Mcp:PathBase 必须是单段路径，例如 /extended。");
+app.MapGet(pathBase + "/healthz", () => Results.Ok(new
 {
     status = "ok",
     authMode = auth.Mode.ToString(),
@@ -84,11 +108,14 @@ app.MapGet("/healthz", () => Results.Ok(new
     features = new
     {
         crudRead = features.Crud.Read,
-        crudWrite = false,
-        runSql = false,
+        crudWrite = features.Extended && features.Crud.Write,
+        runSql = features.Extended && features.RunSql,
         exportCsv = features.Crud.Read && features.ExportCsv,
-        adminTools = false
+        exportTableCsv = features.Extended && features.RunSql && features.ExportCsv,
+        storage = features.Extended && features.StorageBuckets.Length > 0,
+        functions = features.Extended && features.ReadOnlyFunctions.Length > 0,
+        adminTools = features.Extended && features.AdminTools
     }
 }));
-app.MapReadOnlyMcp();
+app.MapAuthenticatedMcp(pathBase + "/mcp");
 app.Run();
