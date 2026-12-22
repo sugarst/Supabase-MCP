@@ -1,15 +1,15 @@
 # SOP：新增暴露表
 
 > 目标读者：负责把业务表接入通用 MCP 的开发 / DBA。
-> 前置：`docs/migrations/001`–`004` 已执行完毕；按表工具需 `tools/GenericMcp.Generator` 重新生成（步骤 5）；
-> 写工具另需写权限与 MRTR 客户端（见步骤 2、步骤 3 与 `docs/MRTR-写操作确认流程.md`）。
+> 前置：按[项目部署说明](../README.md)完成只读首发迁移；按表工具需重新生成（步骤 5）。
+> 首发 Host 只注册已认证的发现和按表读工具。
 
 通用 MCP **不会**自动暴露数据库里的所有表。一张表要被 Agent 看见，必须同时满足三件事：
 
 | # | 条件 | 落地位置 | 不满足的后果 |
 | --- | --- | --- | --- |
-| 1 | 登记进白名单 | `public.mcp_exposed_tables.exposed = true` | `list_tables` / `describe_table` / `export_table_csv` 全部看不到这张表 |
-| 2 | 开启 RLS 且有策略 | 表上 `enable row level security` + `policy` | 用户态查询返回 0 行（不报错），**这是最常见的"表是空的"误判** |
+| 1 | 登记进白名单 | `public.mcp_exposed_tables.exposed = true` | 工具目录不展示该表的按表工具，直接调用也会被拒绝 |
+| 2 | 开启 RLS 且有策略 | 表上 `enable row level security` + `policy` | 未开启 RLS 的基础表不会生成或开放按表工具；策略决定实际可见行 |
 | 3 | 授予 `authenticated` 读权限 | `grant select on ... to authenticated` | PostgREST 报 `permission denied for table` |
 
 只做 1 不做 2/3，Agent 会"看得见表、查不出数"，排查成本很高。请按顺序做完三步。
@@ -68,29 +68,13 @@ RLS 策略只决定"能看哪些行"，表级 `GRANT` 决定"能不能碰这张�
 ```sql
 grant usage on schema public to authenticated;
 grant select on public.orders to authenticated;
+grant select on public.orders to mcp_readonly;
 
 -- 显式拒绝未认证访问
 revoke all on public.orders from anon;
 ```
 
-若需要开放写工具（`insert_` / `update_` / `delete_`），还要额外满足：
-
-```sql
-grant insert, update, delete on public.orders to authenticated;
-
--- 写策略需按业务自行设计（例如只允许改自己的订单）；以下仅为示例
-create policy orders_owner_update on public.orders
-    for update to authenticated
-    using (auth.uid() = user_id) with check (auth.uid() = user_id);
-
-create policy orders_owner_delete on public.orders
-    for delete to authenticated
-    using (auth.uid() = user_id);
-```
-
-并且：① `mcp_exposed_tables.allow_write = true`；② 重新运行生成器产出写工具；
-③ `Features:Crud:Write = true`；④ 客户端支持 MCP `2026-07-28` 的 MRTR 确认（每次写操作仍需用户确认）。
-读工具不需要这些额外步骤。
+只读首发无需为 MCP 配置写入授权。
 
 ---
 
@@ -109,7 +93,7 @@ set exposed = excluded.exposed,
 | 列 | 说明 |
 | --- | --- |
 | `exposed` | `false` = 紧急下线这张表，工具侧立即不可见（无需重启、无需改代码） |
-| `allow_write` | 是否允许生成写工具（`insert_` / `update_` / `delete_`）。为 `false` 时生成器不产出写工具，运行期写工具也会拒绝；为 `true` 时仍需 `Features:Crud:Write=true` + 每次 MRTR 用户确认 |
+| `allow_write` | 生成器是否产出写方法。首发 Host 不注册写工具，接入时设为 `false`。 |
 
 **下线一张表**：
 
@@ -144,7 +128,6 @@ comment on column public.orders.amount is '订单金额（元）';
 
 白名单里的表会被 `tools/GenericMcp.Generator` 生成对应的强类型模型与工具：
 `list_{table}` / `get_{table}` / `count_{table}` / `export_{table}_csv`；
-`allow_write = true` 时额外生成 `insert_{table}` / `update_{table}` / `delete_{table}`（需用户确认，`update`/`delete` 仅单列主键表）。
 新增或改表后必须重新生成并提交产物：
 
 ```bash
@@ -156,14 +139,14 @@ dotnet run --project tools/GenericMcp.Generator -- \
 生成后 `dotnet build GenericMcp.slnx` 并提交 `src/GenericMcp.Tools/Generated/` 的变化（产物纳入代码评审）。
 `get_{table}` 只在表有**单列主键**时生成；复合主键或无主键表只生成 `list_` / `count_` / `export_..._csv`。
 
-> 通用工具（`list_tables` / `describe_table` / `run_sql` / `export_table_csv`）实时读 schema，无需重新生成或重启；
-> 只有按表工具需要这一步。
+> 发现工具实时读 Schema，无需重新生成或重启；
+> 按表工具需要重新部署才能新增。撤白即时生效，全量生成时会清理已撤表的旧产物。
 
 ---
 
 ## 步骤 6：验证
 
-通用工具无需重启服务（Schema 内省是实时查询）；按表工具在重新生成并重启后生效。用 MCP 客户端或 curl 依次确认：用 MCP 客户端或 curl 依次确认：
+通用工具无需重启服务（Schema 内省是实时查询）；按表工具在重新生成并重启后生效。用 MCP 客户端或 curl 依次确认：
 
 ```bash
 # 1) 表已可见
@@ -176,7 +159,7 @@ curl -s -X POST http://localhost:5180/mcp \
 # ... "name":"describe_table","arguments":{"tableName":"orders"}
 
 # 3) 数据能查出来且 RLS 生效（用两个不同用户的 token 对比行数）
-# ... "name":"export_table_csv","arguments":{"tableName":"orders","columns":"status,amount"}
+# ... "name":"export_orders_csv","arguments":{"limit":100}
 ```
 
 判定标准：
@@ -185,12 +168,11 @@ curl -s -X POST http://localhost:5180/mcp \
 | --- | --- |
 | `list_tables` | 出现新表，且 `comment` 非空 |
 | `describe_table` | 列顺序、类型、注释与数据库一致 |
-| `export_table_csv` | 有 CSV 表头；行数与该用户 RLS 可见行数一致 |
-| `list_{table}` 等按表工具 | `tools/list` 出现 4 个按表工具（`allow_write=true` 时另加 `insert_` / `update_` / `delete_`），查询同样受 RLS 约束（需 `Authorization: Bearer`） |
-| 写工具 | 首轮调用返回 `input_required` 确认表单；用户确认后重试才真正执行，审计带 `ConfirmationId`（见 `docs/MRTR-写操作确认流程.md`） |
+| `export_{table}_csv` | 有 CSV 表头；行数与该用户 RLS 可见行数一致 |
+| `list_{table}` 等按表工具 | `tools/list` 出现 4 个按表工具（有单列主键且启用 CSV 时），查询同样受 RLS 约束（需 `Authorization: Bearer`） |
 | 换另一个用户 token | 行数不同 / 数据不同 → RLS 生效 |
 
-> 若 `export_table_csv` 只输出表头、没有任何数据行，**先查 RLS 策略**，不要怀疑导出工具。
+> 若 `export_{table}_csv` 只输出表头、没有任何数据行，**先查 RLS 策略**，不要怀疑导出工具。
 > 用 `mcp_readonly` 直连查到数据、但用户态查不到，就是 RLS 或 `GRANT` 的问题。
 
 ---
@@ -199,20 +181,14 @@ curl -s -X POST http://localhost:5180/mcp \
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| 表在 `list_tables` 里不出现 | 未登记白名单，或 `exposed = false` | 执行步骤 3 |
+| 表在 `list_tables` 里不出现 | 未登记白名单、`exposed = false` 或 RLS 关闭 | 核对步骤 1 和步骤 3 |
 | `permission denied for table` | 缺 `grant select ... to authenticated` | 执行步骤 2 |
 | 表头有、数据 0 行 | RLS 未开启策略，或 JWT claims 不全 | 执行步骤 1；Keycloak 模式查 JWKS 信任与 mapper |
 | 表头有、数据 0 行且用 `mcp_readonly` 直连有数据 | 同上，确认为 RLS 问题 | 同上 |
-| `export_table_csv` 报"不在暴露白名单内" | 白名单未登记 | 执行步骤 3 |
-| `run_sql` 报 `only SELECT / WITH queries are allowed` | 迁移 `004` 未重新应用（早期版本正则用了 `\b`） | 重新执行 `docs/migrations/004_run_sql_function.sql` |
+| `export_{table}_csv` 报"不在暴露白名单内" | 白名单未登记 | 执行步骤 3 |
 | 敏感表误暴露 | — | `update mcp_exposed_tables set exposed = false`，即时生效 |
 | 白名单已登记但 `tools/list` 无按表工具 | 未重新运行生成器，或工具未提交 | 执行步骤 5；生成时必须用能读到 `pg_index` 的连接（只读角色可用） |
 | 按表工具报 `缺少有效的 Authorization: Bearer 令牌` | 请求未带用户 JWT | 加 `Authorization: Bearer <用户 JWT>`；按表工具以用户身份走 PostgREST，不支持匿名 |
-| 写工具报 `写工具已关闭（Features:Crud:Write=false）` | 功能组未开启 | 配置 `Features:Crud:Write=true`（仍需逐次确认） |
-| 写工具报 `allow_write=false` 或 `不在白名单内` | 表未开启写权限 / 已下线 | 步骤 3 设 `allow_write = true` 并重新生成（关闭写权限即时生效） |
-| 写工具报 `需要用户确认（MRTR），当前客户端/协议版本不支持` | 客户端/协议低于 2026-07-28 | 升级客户端；该协议下每次请求需带 `_meta`（版本 + elicitation 能力），见 MRTR 文档 |
-| 写工具报 `确认令牌与当前操作参数不匹配` / `已被使用` / `已过期` | 参数被改、令牌重放或用户确认超时 | 重新发起调用并让用户重新确认（令牌 TTL 由 `Confirmation:TtlSeconds` 控制） |
-| 写工具报 `permission denied`（数据库侧） | 缺 `grant insert, update, delete ... to authenticated` 或写 RLS 策略 | 步骤 2 补授权与写策略 |
 
 ---
 

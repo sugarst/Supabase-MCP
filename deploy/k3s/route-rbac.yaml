@@ -1,0 +1,24 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: generic-mcp-route-status
+  namespace: supabase
+rules:
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes/status"]
+    resourceNames: ["generic-mcp"]
+    verbs: ["update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: generic-mcp-route-status
+  namespace: supabase
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: generic-mcp-route-status
+subjects:
+  - kind: ServiceAccount
+    name: traefik-gateway
+    namespace: gateway-system

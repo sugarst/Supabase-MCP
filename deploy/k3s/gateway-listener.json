@@ -1,0 +1,25 @@
+{
+  "name": "generic-mcp",
+  "hostname": "mcp.example.invalid",
+  "port": 8443,
+  "protocol": "HTTPS",
+  "tls": {
+    "mode": "Terminate",
+    "certificateRefs": [
+      {"group": "", "kind": "Secret", "name": "generic-mcp-tls"}
+    ]
+  },
+  "allowedRoutes": {
+    "kinds": [
+      {"group": "gateway.networking.k8s.io", "kind": "HTTPRoute"}
+    ],
+    "namespaces": {
+      "from": "Selector",
+      "selector": {
+        "matchLabels": {
+          "kubernetes.io/metadata.name": "supabase"
+        }
+      }
+    }
+  }
+}
