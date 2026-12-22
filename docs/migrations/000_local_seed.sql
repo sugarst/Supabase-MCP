@@ -22,6 +22,10 @@ begin
     if not exists (select 1 from pg_roles where rolname = 'anon') then
         create role anon nologin;
     end if;
+
+    if not exists (select 1 from pg_roles where rolname = 'mcp_readonly') then
+        create role mcp_readonly login;
+    end if;
 end
 $$;
 
@@ -87,6 +91,7 @@ where not exists (select 1 from public.orders);
 --    纯 PostgreSQL 需显式授权，否则 003 的 RLS 策略无从验证。
 -- ---------------------------------------------------------------------------
 grant usage on schema public to authenticated, anon;
+grant usage on schema auth to authenticated;
 grant select on all tables in schema public to authenticated, anon;
 alter default privileges in schema public grant select on tables to authenticated, anon;
 
