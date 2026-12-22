@@ -41,7 +41,8 @@ public class ToolGuardTests
             principal: null,
             parameters: "select 1",
             rateLimited: false,
-            action: _ => Task.FromResult("ok"));
+            action: _ => Task.FromResult("ok"),
+            ct: TestContext.Current.CancellationToken);
 
         Assert.Equal("ok", result);
 
@@ -62,7 +63,8 @@ public class ToolGuardTests
         Func<CancellationToken, Task<string>> boom = _ => throw new InvalidOperationException("boom");
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            guard.RunAsync("run_sql", principal: null, parameters: "select 1", rateLimited: false, action: boom));
+            guard.RunAsync("run_sql", principal: null, parameters: "select 1", rateLimited: false, action: boom,
+                ct: TestContext.Current.CancellationToken));
 
         var record = Assert.Single(sink.Records);
         Assert.False(record.Success);
@@ -75,13 +77,14 @@ public class ToolGuardTests
         var sink = new CollectingAuditSink();
         using var limiter = CreateLimiter(permitsPerMinute: 1);
         var guard = new ToolGuard(sink, limiter);
+        var ct = TestContext.Current.CancellationToken;
 
         // 第一次通过
-        await guard.RunAsync("run_sql", null, "select 1", rateLimited: true, _ => Task.FromResult("ok"));
+        await guard.RunAsync("run_sql", null, "select 1", rateLimited: true, _ => Task.FromResult("ok"), ct);
 
         // 第二次应被限流
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            guard.RunAsync("run_sql", null, "select 1", rateLimited: true, _ => Task.FromResult("ok")));
+            guard.RunAsync("run_sql", null, "select 1", rateLimited: true, _ => Task.FromResult("ok"), ct));
 
         Assert.Contains("频繁", ex.Message, StringComparison.Ordinal);
         Assert.Equal(2, sink.Records.Count);
@@ -95,6 +98,7 @@ public class ToolGuardTests
         var sink = new CollectingAuditSink();
         using var limiter = CreateLimiter(permitsPerMinute: 100, maxConcurrent: 1);
         var guard = new ToolGuard(sink, limiter);
+        var ct = TestContext.Current.CancellationToken;
 
         // 占用唯一并发名额
         var release = new TaskCompletionSource();
@@ -103,18 +107,24 @@ public class ToolGuardTests
             null,
             "select 1",
             rateLimited: true,
-            action: async _ =>
+            action: async actionCt =>
             {
-                await release.Task;
+                await release.Task.WaitAsync(actionCt);
                 return "ok";
-            });
+            },
+            ct: ct);
 
-        // 并发已满，第二次应立即被拒
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            guard.RunAsync("run_sql", null, "select 2", rateLimited: true, _ => Task.FromResult("ok")));
-
-        release.SetResult();
-        await running;
+        try
+        {
+            // 并发已满，第二次应立即被拒
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                guard.RunAsync("run_sql", null, "select 2", rateLimited: true, _ => Task.FromResult("ok"), ct));
+        }
+        finally
+        {
+            release.SetResult();
+            await running;
+        }
     }
 
     [Fact]
@@ -123,10 +133,11 @@ public class ToolGuardTests
         var sink = new CollectingAuditSink();
         using var limiter = new ToolRateLimiter(Options.Create(new RateLimitOptions { Enabled = false }));
         var guard = new ToolGuard(sink, limiter);
+        var ct = TestContext.Current.CancellationToken;
 
         for (var i = 0; i < 5; i++)
         {
-            await guard.RunAsync("run_sql", null, "select 1", rateLimited: true, _ => Task.FromResult("ok"));
+            await guard.RunAsync("run_sql", null, "select 1", rateLimited: true, _ => Task.FromResult("ok"), ct);
         }
 
         Assert.Equal(5, sink.Records.Count);
