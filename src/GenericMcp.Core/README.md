@@ -69,6 +69,7 @@ public async Task<string> MyTool(string arg, CancellationToken ct = default) =>
 | `003_rls_policies.sql` | RLS 策略示例（数据权限的最终兜底） |
 | `005_read_only_launch.sql` | 撤销旧版自由 SQL 执行权，收紧订单读取策略。新部署跳过 `004` |
 | `optional/006_select_rows.sql` | 启用结构化查询的实例使用。保留调用者身份，限制查询对象与超时 |
-| `optional/007_order_writes.sql` | 写实例示例。提供跨副本确认流水与订单写策略 |
+| `optional/007_order_writes.sql` | 提供跨副本确认流水与订单写策略 |
+| `009_tool_rbac.sql` | 统一 Host 开启扩展时在 006、007 后执行。按签发方与主体分配工具角色，订单写入与两个 RPC 要求专用登录身份和对应角色 |
 
 新增暴露表的完整流程见 `docs/SOP-新增暴露表.md`。

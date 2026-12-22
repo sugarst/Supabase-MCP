@@ -2,9 +2,9 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 文档版本 | v1.8 |
-| 发布日期 | 2026-12-22 |
-| 状态 | 第一阶段验收通过。双鉴权隔离联调、k3s 独立扩展部署、WorkBuddy 桌面验收均已完成 |
+| 文档版本 | v1.9 |
+| 发布日期 | 2026-12-23 |
+| 状态 | 第一阶段已收敛到单一入口。WorkBuddy 双角色读取通过，写入经临时 MRTR 适配器验收，原生确认仍受客户端协议限制 |
 | 适用范围 | 基于 Supabase 数据面的 MCP 平台化建设（第一阶段聚焦通用 MCP） |
 | 技术基线 | .NET 10 + **`.slnx` 解决方案** + ModelContextProtocol .NET SDK + Supabase 官方 NuGet 包 8.19.0 + **双模式鉴权（Supabase Auth / Keycloak OIDC，JSON 配置互斥切换）** + **Envoy AI Gateway v1.x** |
 | 配套项目 | `Supabase-MCP`（本仓库，从零起步） |
@@ -22,8 +22,9 @@
 | v1.6 | 2026-12-22 | ⑨ Keycloak 管理侧收口：`auth_list_users` 的 Keycloak 模式改用 `Keycloak.Admin.Sdk`（`ClientCredentialsTokenProvider` + `KeycloakAdminClient.Users.GetUsersAsync`），删除未使用的 `IKeycloakAdminGateway`；新增 `Dockerfile` + `.dockerignore`（sdk:10.0 → aspnet:10.0 多阶段、非 root `app` 用户、端口 8080） |
 | v1.7 | 2026-12-22 | 双鉴权与 RLS、结构化查询、私有 Storage、只读函数和用户目录通过隔离验收。写工具使用跨副本确认流水。 |
 | v1.8 | 2026-12-22 | MCP SDK 升级至 2.5.0。example k3s 增加独立扩展入口与独立订单库，保留原只读实例和 HS256 签名配置。WorkBuddy 5.13.2 完成 W5 双用户验收，服务端审计核对通过。 |
+| v1.9 | 2026-12-23 | 原库统一授权，Host 和数据库同时校验角色。WorkBuddy 分别验证只读和读写用户，临时适配器验证写入确认。扩展实例已下线。 |
 
-> 文中的设计示例用于说明方案。实际开关、授权与环境以[第一阶段配置与验收](第一阶段-配置与验收.md)为准。k3s 同时运行只读 `/mcp` 和扩展 `/extended/mcp`，两者均由 Supabase Auth 服务端校验 HS256 用户令牌。
+> 文中的设计示例用于说明方案。实际开关、授权与环境以[第一阶段配置与验收](第一阶段-配置与验收.md)为准。k3s 仅保留 `/mcp`，由 Supabase Auth 服务端校验 HS256 用户令牌。Host 对目录和调用分别鉴权，原库的限制性 RLS 再核对专用数据库登录身份与工具角色。
 
 ---
 
@@ -725,8 +726,8 @@ spec:
 - [x] 写操作默认关闭；开启时每次写操作都经 MRTR 确认（令牌绑定 + 一次性消费 + 审计 `ConfirmationId`）。
 - [x] 无状态部署验证通过，无 Session 依赖。
 - [x] 产出 `GenericMcp.Core` NuGet 包、`tools/GenericMcp.Generator` 生成器、新增表 SOP 三件套。
-- [x] k3s 中两个独立入口分别保持 7 个只读工具和 15 个扩展工具，HS256 与原只读权限不变。
-- [x] W5 的 [WorkBuddy 双用户桌面验收](第一阶段-配置与验收.md#桌面端验收)通过。两名用户各自完成查表、订单查询与 CSV 导出，6 次调用均与服务端审计一致。
+- [x] k3s 统一部署和订单库，保留 HS256。默认只读 7 项，writer 9 项，admin 15 项。普通用户通过共享 REST 直接写订单被拒绝。
+- [x] W5 的 [WorkBuddy 双用户桌面验收](第一阶段-配置与验收.md#桌面端验收)通过。两名用户各自完成查表、订单查询与 CSV 导出。另测 writer 新增，原生旧协议被拒绝，临时适配器完成逐笔确认后写入成功。
 - [ ] （第二阶段）Envoy AI Gateway `MCPRoute` 聚合与 `MCPRouteSecurityPolicy` 工具级授权生效。
 
 ---
@@ -791,4 +792,4 @@ comment on column orders.id is '订单主键';
 ## 12. 下一步
 
 1. 第二阶段按规划验证 Envoy AI Gateway 的 MCP 路由聚合和工具级授权。桌面端写入只有在客户端支持 MRTR 且通过确认交互验证后才开放。
-2. 继续保持 k3s 只读入口的原权限。接入实际业务表或新增函数前，复核扩展实例的数据库授权、用户范围和函数白名单。
+2. 保持默认只读。接入实际业务表或新增函数前，复核工具角色、数据库授权、租户策略和函数白名单。

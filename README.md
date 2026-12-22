@@ -12,28 +12,33 @@
 
 `Features:Crud:Read` 控制按表读工具，`Features:ExportCsv` 进一步控制按表导出。工具目录和按表调用实时检查白名单和基础表的 RLS 状态。撤下表后，旧客户端即使缓存了工具目录也会被拒绝。发现、目录和按表读取均受限流，每个用户默认每分钟 60 次，每个 Host 默认最多 8 个受限调用并发。
 
-默认 `Features:Extended=false`，单独切换旧开关无法增加首发权限。独立扩展实例可按需开放受限的单表 SELECT、通用 CSV、需 MRTR 确认的写入、私有 Storage、用户目录和指定只读 Edge Functions。原始 SQL 不会提交到数据库。详见[第一阶段配置、验收与回退](docs/第一阶段-配置与验收.md)。
+## 统一入口与工具权限
+
+**2026-12-23，example k3s 已收敛为一个通用 MCP 服务。** 使用 [统一入口 /mcp](https://mcp.example.invalid:30443/mcp) 和 [健康检查 /healthz](https://mcp.example.invalid:30443/healthz)。内网客户端需将 `mcp.example.invalid` 解析到 `192.0.2.10` 并信任内网 CA。原 Supabase HS256 和 `AuthServer` 配置不变。旧扩展入口已下线，返回 404。
+
+同一 Deployment 运行 MCP Host 和只监听回环地址的 PostgREST，Pod 为 2/2。两条 PostgreSQL 连接均验证 TLS，订单和角色统一在原 `postgres` 数据库。项目公共 REST 不能直接增删改这些订单。见 [k3s 部署、授权与回退](deploy/k3s/README.md)。
+
+默认配置 `Features:Extended=false` 只提供上面的首发工具。集群开启扩展功能后，每次列目录和调用都会按已验证的 `iss`、`sub` 检查数据库授权。未分配额外角色的用户保留只读权限。角色可叠加，`read_only=true` 只保留基础工具。
+
+| 角色 | 额外工具 | 当前单独授权后的总数 |
+| --- | --- | ---: |
+| 默认只读 | 无 | 7 |
+| `writer` | `insert_orders`、`update_orders`，逐次确认 | 9 |
+| `analyst` | 受限单表 `run_sql`、`export_table_csv` | 9 |
+| `integrations` | 私有桶和文件列表、白名单只读函数 | 10 |
+| `admin` | 以上全部和 `delete_orders`，仍受 RLS 与写入确认约束 | 15 |
+
+当前未启用用户目录。若另行启用，还需管理员角色和主体白名单。表授权、功能开关与工具角色同时生效，工具数量会随生成的表和配置变化。
 
 ## 第一阶段验收
 
-**2026-12-22 已通过 WorkBuddy 桌面端验收。** WorkBuddy 5.13.2 在 k3s 扩展实例上分别以两名真实 Supabase 用户执行 `list_tables`、`list_orders`、`export_orders_csv`。服务端审计确认两名用户各成功调用 3 次。每人仅看到自己的 1 笔测试订单，导出的 CSV 与订单列表一致。详见[验收记录与复测方法](docs/第一阶段-配置与验收.md#桌面端验收)。
+- MCP SDK 2.5.0，Release 全量测试 **219 项通过**。隔离环境验证 Supabase ES256、Keycloak RS256、跨副本确认与角色边界。
+- WorkBuddy 5.13.2 在同一入口识别出只读用户的 7 个工具与读写用户的 9 个工具。原生旧协议写入被拒绝。由 WorkBuddy 发起、独立 MRTR 测试客户端确认的一笔合成订单成功写入。两端复查及导出分别为 1 行和 2 行。
+- 测试用户、授权、订单及确认记录已清理。实际使用写工具仍需支持 MRTR 的客户端。详见[权限与验收记录](docs/第一阶段-配置与验收.md)。
 
-Host 和测试项目的 `ModelContextProtocol.AspNetCore`、Tools 的 `ModelContextProtocol.Core` 已升级到 **2.5.0**。Release 测试通过 213 项。隔离 Docker 环境中，Supabase Auth ES256 与 Keycloak RS256 各用两名真实测试用户验证 JWT 透传、RLS、查询和导出。MCP Inspector CLI 跑通了两套“发现表 → 查询订单 → 导出 CSV”流程。写入确认由协议测试客户端完成。
+## 数据库基础配置
 
-## example k3s 部署与验收
-
-2026-12-22 在 `supabase` 命名空间核验了两个独立实例。客户端需将 `mcp.example.invalid` 解析到 `192.0.2.10` 并信任内网 CA。两个实例均使用 Harbor 固定镜像摘要，通过 `AuthServer` 验证用户令牌。Supabase 继续签发 HS256 令牌。
-
-| MCP 入口 | Pod 就绪 | 订单数据库 | 工具与部署说明 |
-| --- | --- | --- | --- |
-| [原只读入口](https://mcp.example.invalid:30443/mcp) | 1/1 | `postgres` | [7 个只读工具](deploy/k3s/README.md) |
-| [独立扩展入口](https://mcp.example.invalid:30443/extended/mcp) | 2/2 | `mcp_extended` | [15 个工具，含确认写入](deploy/k3s-extended/README.md) |
-
-两个 HTTPS 路由均已接纳，匿名请求均返回 `401`。原 Deployment、Pod 和镜像保持不变，原库订单白名单仍为 `allow_write=false`。扩展实例使用单独的订单表和 Pod 内的 PostgREST，共用原 Supabase 的 Auth、Storage 和 Functions。用户目录关闭。
-
-两名真实 Supabase 用户验证了订单行隔离、单表 SELECT、两种 CSV 导出、私有桶对象隔离与 `hello` 函数白名单。新增、修改和删除均验证取消、确认及重放拒绝。通过 `pg_stat_ssl` 核对了扩展库元数据与 PostgREST 连接的 TLS 状态。详见[验收记录](docs/第一阶段-配置与验收.md)。
-
-## 部署只读数据库
+example 完整部署使用[统一迁移入口](deploy/k3s/README.md#数据库)。以下为通用只读环境的基础步骤。
 
 - **新部署**依次执行 `001_exposed_tables.sql`、`002_readonly_role.sql`、`003_rls_policies.sql` 和 `005_read_only_launch.sql`。先创建实际业务表，按实际数据模型调整示例 `orders` 迁移。生产环境跳过本地种子 `000` 和旧自由 SQL 函数 `004`。
 - **已有部署**如果安装了 `004`，执行 `005` 撤销 `PUBLIC`、`anon` 和 `authenticated` 的旧 RPC 执行权。迁移检查调用者是否仍通过继承取得执行权。
@@ -51,7 +56,7 @@ Host 和测试项目的 `ModelContextProtocol.AspNetCore`、Tools 的 `ModelCont
 | `Auth__Keycloak__Authority`、`Auth__Keycloak__JwksUrl`、`Auth__Keycloak__Audience` | Keycloak realm 签发方、证书地址和预期受众 |
 | `Supabase__Url`、`Supabase__AnonKey` | Supabase HTTPS 项目地址、publishable key 或 `role=anon` 的旧式 JWT |
 | `Database__ReadOnlyConnectionString` | Schema 元数据连接。生产使用 `mcp_readonly` 和 TLS，推荐验证服务器证书 |
-| `Mcp__PathBase` | 默认留空。设置为 `/extended` 时，仅映射 `/extended/mcp` 和 `/extended/healthz` |
+| `Mcp__PathBase` | 可选单段路径前缀。统一部署留空，保留 `/mcp` 和 `/healthz` |
 | `Supabase__UsePostgrestSidecar` | 默认关闭。仅在 Pod 内已部署独立 PostgREST 时开启，数据请求使用 `127.0.0.1:3000` |
 
 `/mcp` 的调用者必须持有有效的用户 JWT，且数据库角色为 `authenticated`。Keycloak 模式须在目标 Supabase 环境验证同一枚令牌能够被 PostgREST 接受，且示例策略使用的 `sub` 能映射到 UUID 用户 ID。独立的 `/healthz` 端点报告进程状态和当前启用功能。

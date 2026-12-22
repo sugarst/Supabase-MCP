@@ -77,7 +77,7 @@
 ```
 
 - `Secret` 缺失/短于 32 字符、`TtlSeconds` 越界 → 启动 fail-fast
-- 先阅读[扩展部署说明](第一阶段-配置与验收.md)，在独立项目安装可选迁移 006 和 007。生产只读实例保持默认关闭。
+- 按[统一部署说明](../deploy/k3s/README.md)安装 006、007 和 009。writer 可新增和更新，删除须 admin。两轮请求均检查当前授权，撤权后旧确认不能继续写入。
 - `mcp_exposed_tables.allow_write` 默认 `false`；为 `false` 时运行期写工具也会拒绝（可即时收紧）
 
 ## 6. 审计
@@ -119,5 +119,6 @@ curl -s -X POST http://localhost:5180/mcp -H 'Content-Type: application/json' \
 ## 9. 已知边界
 
 - MRTR 属 2026-07-28 新协议，Claude Desktop / Cursor 等客户端支持情况需联调确认；不支持时写工具会明确拒绝，读工具不受影响
-- MRTR 约束 MCP 入口，不能替代数据库授权。具备写权限的用户仍可以直接调用 PostgREST。客户端须可信并真实展示确认表单。
+- MRTR 由 Host 执行。009 为订单增加限制性策略，要求专用 PostgREST 登录身份和对应角色。用同一用户令牌直连共享 REST 写订单会被拒绝。专用 PostgREST 仅在 Pod 内提供数据端口，客户端须可信并真实展示确认表单。
+- WorkBuddy 5.13.2 原生请求未完成 MRTR，已验证请求被拒绝。验收使用的临时适配器不随生产服务部署。见[桌面端验收](第一阶段-配置与验收.md#桌面端验收)。
 - 确认按"一次调用"生效；客户端超时重试同一请求会被视为重放而拒绝（at-most-once 语义），需重新发起确认
