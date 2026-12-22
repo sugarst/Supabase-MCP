@@ -114,11 +114,13 @@ try {
     migrate('optional/006_select_rows');
     migrate('optional/007_order_writes');
     sql(file('tests/phase1/regression.sql'));
-    sql("create role authenticator login noinherit password '"+password+"'; grant authenticated,anon to authenticator;"+
+    sql("create role mcp_gateway login noinherit password '"+password+"'; grant authenticated,anon to mcp_gateway;"+
         "alter role mcp_readonly password '"+password+"'; create role service_role nologin bypassrls;"+
         "create schema storage; grant usage on schema storage to authenticated,anon,service_role;"+
         "update public.mcp_exposed_tables set allow_write=true where table_name='orders';");
-    console.log('PASS PostgreSQL 17 migrations, RLS, grants, nonce replay');
+    migrate('009_tool_rbac');
+    sql(file('tests/phase1/rbac.sql'));
+    console.log('PASS PostgreSQL 17 migrations, RLS, tool RBAC, gateway isolation, nonce replay');
     start('auth','supabase/gotrue:v2.200.0',{GOTRUE_API_HOST:'0.0.0.0',GOTRUE_API_PORT:'9999',
         API_EXTERNAL_URL:authUrl,GOTRUE_SITE_URL:'https://api',GOTRUE_DB_DRIVER:'postgres',GOTRUE_DB_DATABASE_URL:db+'?search_path=auth',
         GOTRUE_JWT_SECRET:secret,GOTRUE_JWT_KEYS:json([ec,sym]),GOTRUE_JWT_ISSUER:authUrl,
@@ -152,7 +154,7 @@ try {
         .flatMap(url=>JSON.parse(request(url)).keys.filter(k=>k.use==='sig' && ['ES256','RS256'].includes(k.alg)));
     const jwks = json({keys});
     start('rest','public.ecr.aws/supabase/postgrest:v16.8',{
-        PGRST_DB_URI:db.replace('//postgres:', '//authenticator:'),
+        PGRST_DB_URI:db.replace('//postgres:', '//mcp_gateway:'),
         PGRST_JWT_SECRET:jwks,PGRST_JWT_AUD:'authenticated',PGRST_DB_ANON_ROLE:'anon',PGRST_DB_SCHEMAS:'public'});
     start('storage','supabase/storage-api:v1.112.8',{DATABASE_URL:db,ANON_KEY:anon,SERVICE_KEY:admin,
         PGRST_JWT_SECRET:secret,JWT_JWKS:json({keys:[...keys,sym]}),POSTGREST_URL:'http://rest:3000',
@@ -167,6 +169,10 @@ try {
     migrate('optional/008_storage_example');
     sql('grant select on storage.objects,storage.buckets to authenticated;');
     for(const [i,sub] of subjects.flat().entries()){
+        const issuer=i<2 ? authUrl : authority;
+        for (const role of (i%2===0 ? ['admin'] : ['analyst','integrations'])) {
+            sql("insert into mcp_private.tool_roles values ('"+issuer+"','"+sub+"','"+role+"');");
+        }
         sql("insert into public.orders(user_id,status,amount) values ('"+sub+"','demo-"+i+"',"+(10+i)+");"+
             "insert into storage.objects(bucket_id,name,owner_id) values ('mcp-demo','demo-"+i+".txt','"+sub+"');");
     }

@@ -19,9 +19,9 @@ for (const [i,token] of tokens.entries()) {
     const {tools} = await client.listTools();
     const names = tools.map(t=>t.name);
     const expected = ['list_tables','list_views','describe_table','list_orders','get_orders','count_orders',
-        'export_orders_csv','run_sql','export_table_csv','insert_orders','update_orders','delete_orders',
+        'export_orders_csv','run_sql','export_table_csv',
         'list_buckets','list_files','invoke_function'];
-    if(i===0) expected.push('auth_list_users');
+    if(i===0) expected.push('auth_list_users','insert_orders','update_orders','delete_orders');
     assert.deepEqual(names.sort(),expected.sort());
     assert.match(tools.find(t=>t.name==='list_orders').description,/订单表/);
     const call = async(name,args={},deny=false)=>{
@@ -54,7 +54,10 @@ for (const [i,token] of tokens.entries()) {
     const response=JSON.parse(await call('invoke_function',{functionName:'whoami',jsonBody:'{"probe":"phase1"}'}));
     assert.equal(response.subject,rows[0].user_id);
     if(i===0) assert(JSON.parse(await call('auth_list_users')).length>=2);
-    else await call('auth_list_users',{},true);
+    else {
+        await call('auth_list_users',{},true);
+        await call('insert_orders',{status:'forbidden'},true);
+    }
     console.log('PASS SELECT, CSV, private Storage, Edge JWT, directory '+(i?'denied':'allowed'));
     users.push({client,call,row:rows[0]});
 }
