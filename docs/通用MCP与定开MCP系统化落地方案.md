@@ -2,9 +2,9 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 文档版本 | v1.6 |
+| 文档版本 | v1.8 |
 | 发布日期 | 2026-12-22 |
-| 状态 | 待评审（Ready for Review） |
+| 状态 | 第一阶段验收通过。双鉴权隔离联调、k3s 独立扩展部署、WorkBuddy 桌面验收均已完成 |
 | 适用范围 | 基于 Supabase 数据面的 MCP 平台化建设（第一阶段聚焦通用 MCP） |
 | 技术基线 | .NET 10 + **`.slnx` 解决方案** + ModelContextProtocol .NET SDK + Supabase 官方 NuGet 包 8.19.0 + **双模式鉴权（Supabase Auth / Keycloak OIDC，JSON 配置互斥切换）** + **Envoy AI Gateway v1.x** |
 | 配套项目 | `Supabase-MCP`（本仓库，从零起步） |
@@ -20,8 +20,10 @@
 | v1.4 | 2026-12-22 | ⑦ 落地 **MRTR 写操作确认流**（协议 2026-07-28、`InputRequiredException` + HMAC 一次令牌）与按表写工具 `insert_/update_/delete_`（`allow_write=true` 生成、`Features:Crud:Write` 开启且每次确认）；详见 `docs/MRTR-写操作确认流程.md` |
 | v1.5 | 2026-12-22 | ⑧ 收口 Supabase 官方包使用：`auth_list_users` 的 Supabase 模式改用 `Supabase.Gotrue.AdminClient.ListUsersAsync`；移除未使用的 `Supabase.Extensions.DependencyInjection`，改由 ASP.NET Core `IHttpClientFactory` 命名客户端（`mcp-supabase` / `mcp-admin`）注入 SDK `HttpClient` 选项实现连接池化（按用户 JWT 每请求构造客户端，不适用 `AddSupabase` 的 scoped 固定 Key 注册） |
 | v1.6 | 2026-12-22 | ⑨ Keycloak 管理侧收口：`auth_list_users` 的 Keycloak 模式改用 `Keycloak.Admin.Sdk`（`ClientCredentialsTokenProvider` + `KeycloakAdminClient.Users.GetUsersAsync`），删除未使用的 `IKeycloakAdminGateway`；新增 `Dockerfile` + `.dockerignore`（sdk:10.0 → aspnet:10.0 多阶段、非 root `app` 用户、端口 8080） |
+| v1.7 | 2026-12-22 | 双鉴权与 RLS、结构化查询、私有 Storage、只读函数和用户目录通过隔离验收。写工具使用跨副本确认流水。 |
+| v1.8 | 2026-12-22 | MCP SDK 升级至 2.5.0。example k3s 增加独立扩展入口与独立订单库，保留原只读实例和 HS256 签名配置。WorkBuddy 5.13.2 完成 W5 双用户验收，服务端审计核对通过。 |
 
-> 说明：本文由一次方案讨论整理而来，已去除对话式表述、补全可落地细节。文中出现的具体 SDK / CRD API 签名以实施时锁定的版本为准，方案意图与架构约束不变。
+> 文中的设计示例用于说明方案。实际开关、授权与环境以[第一阶段配置与验收](第一阶段-配置与验收.md)为准。k3s 同时运行只读 `/mcp` 和扩展 `/extended/mcp`，两者均由 Supabase Auth 服务端校验 HS256 用户令牌。
 
 ---
 
@@ -61,7 +63,7 @@
 1. 建设**一次建设、多处复用**的通用 MCP 底座（数据面）。
 2. 定义**通用 MCP ↔ 定开 MCP ↔ 网关**三者之间的稳定契约，避免第二阶段的重复造轮子。
 3. 以配置化方式支持 **Supabase Auth / Keycloak OIDC 两种身份源**，互斥切换，RLS 为数据权限兜底。
-4. 第一阶段产出可独立部署、可被真实客户端（Claude Desktop / Cursor / 自研 Agent）跑通的通用 MCP。
+4. 第一阶段产出可独立部署、可被真实客户端（WorkBuddy / Claude Desktop / Cursor / 自研 Agent）跑通的通用 MCP。
 5. **最大化复用现成生态**：Supabase 官方 .NET 包负责数据访问（含强类型 Postgrest 模型），Envoy AI Gateway 负责网关，自研代码集中在 MCP 治理层与轻量代码生成器。
 
 ### 1.3 非目标（明确不做）
@@ -362,7 +364,7 @@ docs/
 
 **已落地**：`tools/GenericMcp.Generator` 按上述思路实现——`SchemaIntrospector` 内省 `information_schema` + `pg_description`（主键查 `pg_index`，只读角色可见）→ 读 `mcp_exposed_tables` 白名单（含 `allow_write`）→ 生成 `Models/{Table}Row.cs` + `{Table}Tools.cs`（读 4 个 + 写 `insert_`/`update_`/`delete_`）。
 
-**MRTR 写操作确认流（v1.4 落地，详见 `docs/MRTR-写操作确认流程.md`）**：MCP `2026-07-28` 起支持 MRTR（Multi Round-Trip Requests），MCP C# SDK 2.4.0 提供 `InputRequiredException` / `InputRequiredResult`。本项目走**显式无状态路径**（不依赖 SDK 进程内挂起）：
+**MRTR 写操作确认流**　详见 [MRTR 写操作确认流程](MRTR-写操作确认流程.md)。MCP `2026-07-28` 起支持 MRTR（Multi Round-Trip Requests）。项目使用 MCP C# SDK 2.5.0 的 `InputRequiredException` / `InputRequiredResult`，通过显式状态在多个请求间传递确认信息，无需在进程内挂起调用。
 
 1. 首轮写工具调用（`insert_`/`update_`/`delete_`）先校验 `Features:Crud:Write`、表 `allow_write`，不执行写操作，抛出 `InputRequiredException`：
    `requestState` = HMAC-SHA256 签名令牌（`uid + tool + 参数哈希 + tenant + exp + nonce`），`inputRequests` = elicitation form（展示 `toolName` + 参数 + 确认开关）；
@@ -370,7 +372,7 @@ docs/
 3. 服务端校验确认结果与令牌（签名、过期、`uid`/`tool`/租户/参数哈希一致、nonce 一次性消费）后，经 `ToolGuard` 执行并写审计（`ConfirmationId`）；取消/篡改/重放/过期均写失败审计并拒绝；
 4. 客户端或协议不支持 MRTR（非 2026-07-28）→ 明确拒绝执行，绝不静默放行。
 
-配置：`Confirmation:Secret`（≥ 32 字符，生产用 `Confirmation__Secret` 覆盖，启动 fail-fast）、`Confirmation:TtlSeconds`（30–900，默认 180）。写网关 `IPostgrestTableGateway.InsertAsync/UpdateAsync/DeleteAsync` 以用户 JWT 走 PostgREST（`StripNulls()` 避免未提供列被写成 NULL），RLS 原生生效。
+配置：`Confirmation:Secret`（≥ 32 字符，生产用 `Confirmation__Secret` 覆盖，启动 fail-fast）、`Confirmation:TtlSeconds`（30–900，默认 180）。写网关 `IPostgrestTableGateway.InsertAsync/UpdateAsync/DeleteAsync` 以用户 JWT 走 PostgREST（生成列使用 `WhenWritingNull` 省略未提供的字段），RLS 原生生效。
 
 ### 4.4 核心代码骨架（示意）
 
@@ -661,7 +663,7 @@ spec:
 | W3–W4 | **按表工具生成（已修正）**：外挂生成器实测不满足 C#/白名单/RLS（见 `docs/外挂生成器评估.md`），改为自研 `tools/GenericMcp.Generator` 生成 Postgrest 强类型模型 + 只读工具，产物落 `Generated/` | 通用工具 + 生成器 + `orders` 4 个按表工具 |
 | W4 | 实现 Supabase 专属只读工具（Storage / Auth / Functions；Keycloak 模式管理类工具走 Admin SDK） | SupabaseTools |
 | W4–W5 | JWT 透传 + RLS 生效验证（两种模式分别验证）；功能组开关验证 | 鉴权链路 + 测试 |
-| W5 | 接真实客户端（Claude Desktop / Cursor）跑通"问库 → 出数 → 导出 CSV" | 演示录制 / 截图 |
+| W5 | 接真实客户端 WorkBuddy 跑通“问库 → 出数 → 导出 CSV” | 脱敏演示记录和工具调用审计 |
 | W5–W6 | 产出 SOP 与打包：`GenericMcp.Core` NuGet 包 + 生成器 CLI + "如何新增一张表进白名单" SOP | 发布物 + 文档 |
 
 ### 第二阶段：Envoy AI Gateway + 第一个定开 MCP
@@ -704,7 +706,7 @@ spec:
 - Keycloak 服务可达，`Authority` 含 `/realms/` 段；Supabase 可导入外部 JWKS 以信任 KC JWT。
 - Envoy AI Gateway v1.x（含 Envoy Gateway）可部署，用于第二阶段。
 - 至少一个可用于端到端验证的业务表与示例数据。
-- 真实 MCP 客户端（Claude Desktop / Cursor）可用于联调。
+- 真实 MCP 客户端可用于联调。本轮使用 WorkBuddy。
 - ~~外挂生成工具（mcpify / mcp-maker / MCP Toolbox for Databases）择一可用。~~
   → 实测均不满足约束（见 `docs/外挂生成器评估.md`），改由自研 `tools/GenericMcp.Generator` 生成。
 
@@ -712,17 +714,19 @@ spec:
 
 ## 11. 验收标准（Definition of Done）
 
-- [ ] 解决方案文件为 `GenericMcp.slnx`，无遗留 `.sln`。
-- [ ] `Auth:Mode` 配置化生效：Supabase 与 Keycloak 两种模式分别可跑通，且**互斥**——切换配置即切换实现，不改代码。
-- [ ] 启动校验生效：非法 `Mode` 或缺失对应配置节时 fail-fast。
-- [ ] 两种模式下 `tools/list` 均能列出按功能组与白名单过滤后的工具，描述取自 DB 注释。
-- [ ] `tools/call` 完成"问库 → 出数 → 导出 CSV"闭环，真实客户端可用。
-- [ ] `run_sql` 仅允许 SELECT，带 `statement_timeout`，并有审计与限流。
-- [ ] 两种模式下，不同用户 JWT 经 RLS 只能看到各自数据，越权访问被拦截。
-- [ ] 用户态数据访问全部经 Supabase 官方包，无自研 HTTP 拼装。
+- [x] 解决方案文件为 `GenericMcp.slnx`，无遗留 `.sln`。
+- [x] `Auth:Mode` 配置化生效：Supabase 与 Keycloak 两种模式分别可跑通，且**互斥**——切换配置即切换实现，不改代码。
+- [x] 启动校验生效：非法 `Mode` 或缺失对应配置节时 fail-fast。
+- [x] 两种模式下 `tools/list` 均能列出按功能组与白名单过滤后的工具，描述取自 DB 注释。
+- [x] `tools/call` 完成"问库 → 出数 → 导出 CSV"闭环，MCP Inspector CLI 已验证两种模式。
+- [x] `run_sql` 仅允许 SELECT，带 `statement_timeout`，并有审计与限流。
+- [x] 两种模式下，不同用户 JWT 经 RLS 只能看到各自数据，越权访问被拦截。
+- [x] 用户态数据访问全部经 Supabase 官方包，无自研 HTTP 拼装。
 - [x] 写操作默认关闭；开启时每次写操作都经 MRTR 确认（令牌绑定 + 一次性消费 + 审计 `ConfirmationId`）。
-- [ ] 无状态部署验证通过，无 Session 依赖。
+- [x] 无状态部署验证通过，无 Session 依赖。
 - [x] 产出 `GenericMcp.Core` NuGet 包、`tools/GenericMcp.Generator` 生成器、新增表 SOP 三件套。
+- [x] k3s 中两个独立入口分别保持 7 个只读工具和 15 个扩展工具，HS256 与原只读权限不变。
+- [x] W5 的 [WorkBuddy 双用户桌面验收](第一阶段-配置与验收.md#桌面端验收)通过。两名用户各自完成查表、订单查询与 CSV 导出，6 次调用均与服务端审计一致。
 - [ ] （第二阶段）Envoy AI Gateway `MCPRoute` 聚合与 `MCPRouteSecurityPolicy` 工具级授权生效。
 
 ---
@@ -784,9 +788,7 @@ comment on column orders.id is '订单主键';
 
 ---
 
-## 12. 下一步（待决策）
+## 12. 下一步
 
-1. 先产出**可跑骨架**：`GenericMcp.slnx` + `Program.cs`（Supabase 官方 DI + 双模式条件注册）+ `IAuthProvider` 抽象 + `DiscoveryTools`，并接入自研生成器产出的按表工具（读 + 需确认的写）。
-2. 还是先产出**Supabase 迁移包**：暴露白名单表 + RLS 策略 + 只读角色 SQL + 外部 JWT 信任配置。
-
-两项都已在本文给出骨架，评审确认后即可进入第一阶段 W1 实施。
+1. 第二阶段按规划验证 Envoy AI Gateway 的 MCP 路由聚合和工具级授权。桌面端写入只有在客户端支持 MRTR 且通过确认交互验证后才开放。
+2. 继续保持 k3s 只读入口的原权限。接入实际业务表或新增函数前，复核扩展实例的数据库授权、用户范围和函数白名单。
