@@ -36,6 +36,24 @@ public class AuthOptionsTests
     }
 
     [Fact]
+    public void Validate_SupabaseAuthServerMode_DoesNotRequireJwksUrl()
+    {
+        var options = SupabaseOptions();
+        options.Supabase.TokenValidation = SupabaseTokenValidation.AuthServer;
+        options.Supabase.JwksUrl = string.Empty;
+        options.Validate();
+    }
+
+    [Fact]
+    public void Validate_SupabaseDefaultsToJwksAndRequiresItsUrl()
+    {
+        var options = SupabaseOptions();
+        Assert.Equal(SupabaseTokenValidation.Jwks, options.Supabase.TokenValidation);
+        options.Supabase.JwksUrl = "";
+        Assert.Throws<InvalidOperationException>(options.Validate);
+    }
+
+    [Fact]
     public void Validate_KeycloakMode_PassesWithCompleteConfig()
     {
         KeycloakOptions().Validate();
@@ -110,6 +128,43 @@ public class AuthOptionsTests
 
         var ex = Assert.Throws<InvalidOperationException>(options.Validate);
         Assert.Contains("Supabase:Url", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("sb_secret_forbidden")]
+    [InlineData("<anon-key>")]
+    [InlineData("arbitrary-string")]
+    public void SupabaseOptions_RejectsNonPublicKeys(string key)
+    {
+        var options = new SupabaseOptions { Url = "https://ref.supabase.co", AnonKey = key };
+        Assert.Throws<InvalidOperationException>(options.Validate);
+    }
+
+    [Fact]
+    public void SupabaseOptions_AcceptsPublishableKey()
+    {
+        new SupabaseOptions { Url = "https://ref.supabase.co", AnonKey = "sb_publishable_test-key_123" }.Validate();
+    }
+
+    [Theory]
+    [InlineData("anon", true)]
+    [InlineData("service_role", false)]
+    public void SupabaseOptions_ChecksLegacyJwtRole(string role, bool accepted)
+    {
+        var handler = new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler();
+        var key = new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(new byte[32]);
+        var credentials = new Microsoft.IdentityModel.Tokens.SigningCredentials(
+            key, Microsoft.IdentityModel.Tokens.SecurityAlgorithms.HmacSha256);
+        var jwt = handler.CreateToken($$"""{"role":"{{role}}"}""", credentials);
+        var options = new SupabaseOptions { Url = "https://ref.supabase.co", AnonKey = jwt };
+        if (accepted)
+        {
+            options.Validate();
+        }
+        else
+        {
+            Assert.Throws<InvalidOperationException>(options.Validate);
+        }
     }
 
     [Fact]

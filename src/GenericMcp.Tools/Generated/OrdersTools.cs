@@ -6,6 +6,8 @@ using System.ComponentModel;
 using System.Text.Json;
 using GenericMcp.Core;
 using GenericMcp.Core.Auth;
+using GenericMcp.Core.Csv;
+using GenericMcp.Tools;
 using GenericMcp.Tools.Generated.Models;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol.Protocol;
@@ -22,11 +24,15 @@ public sealed class OrdersTools(
     ICurrentPrincipalAccessor principalAccessor,
     ToolGuard guard,
     IOptions<FeatureOptions> features,
-    WriteToolExecutor writer)
+    ISchemaIntrospector introspector,
+    WriteToolExecutor? writer = null)
 {
     private const int MaxLimit = 1000;
 
-    [McpServerTool(Name = "list_orders")]
+    private const string TableName = "orders";
+
+    [GeneratedTableRead(TableName)]
+    [McpServerTool(Name = "list_orders", ReadOnly = true)]
     [Description("列出 orders 表记录（受 RLS 约束）。订单表：记录客户下单信息")]
     public async Task<string> ListOrders(
         int limit = 20,
@@ -48,9 +54,10 @@ public sealed class OrdersTools(
             toolName: "list_orders",
             principal,
             parameters: $"limit={limit}, offset={offset}",
-            rateLimited: false,
+            rateLimited: true,
             action: async innerCt =>
             {
+                await EnsureExposedAsync(innerCt);
                 var rows = await tables.GetAsync<OrdersRow>(
                     t =>
                     {
@@ -89,7 +96,8 @@ public sealed class OrdersTools(
             ct);
     }
 
-    [McpServerTool(Name = "count_orders")]
+    [GeneratedTableRead(TableName)]
+    [McpServerTool(Name = "count_orders", ReadOnly = true)]
     [Description("统计 orders 表当前用户可见的记录数（受 RLS 约束）。订单表：记录客户下单信息")]
     public async Task<string> CountOrders(CancellationToken ct = default)
     {
@@ -101,16 +109,18 @@ public sealed class OrdersTools(
             toolName: "count_orders",
             principal,
             parameters: null,
-            rateLimited: false,
+            rateLimited: true,
             action: async innerCt =>
             {
+                await EnsureExposedAsync(innerCt);
                 var count = await tables.CountAsync<OrdersRow>(t => t, principal.RawToken, innerCt);
                 return JsonSerializer.Serialize(new { count });
             },
             ct);
     }
 
-    [McpServerTool(Name = "get_orders")]
+    [GeneratedTableRead(TableName)]
+    [McpServerTool(Name = "get_orders", ReadOnly = true)]
     [Description("按主键 id 获取 orders 表单条记录（受 RLS 约束）。订单表：记录客户下单信息")]
     public async Task<string> GetOrders(Guid id, CancellationToken ct = default)
     {
@@ -122,9 +132,10 @@ public sealed class OrdersTools(
             toolName: "get_orders",
             principal,
             parameters: $"id={id}",
-            rateLimited: false,
+            rateLimited: true,
             action: async innerCt =>
             {
+                await EnsureExposedAsync(innerCt);
                 var rows = await tables.GetAsync<OrdersRow>(
                     t => t.Filter("id", Constants.Operator.Equals, id).Limit(1),
                     principal.RawToken,
@@ -135,11 +146,17 @@ public sealed class OrdersTools(
             ct);
     }
 
-    [McpServerTool(Name = "export_orders_csv")]
-    [Description("把 orders 表导出为 CSV 文本（PostgREST text/csv，受 RLS 约束）。订单表：记录客户下单信息")]
+    [GeneratedTableRead(TableName, IsExport = true)]
+    [McpServerTool(Name = "export_orders_csv", ReadOnly = true)]
+    [Description("把 orders 表导出为 CSV 文本（受 RLS 约束）。订单表：记录客户下单信息")]
     public async Task<string> ExportOrdersCsv(int limit = 1000, CancellationToken ct = default)
     {
         EnsureReadEnabled();
+        if (!features.Value.ExportCsv)
+        {
+            throw new InvalidOperationException("CSV 导出已关闭。");
+        }
+
         if (limit is < 1 or > MaxLimit)
         {
             throw new ArgumentOutOfRangeException(nameof(limit), $"limit 必须在 1–{MaxLimit} 之间。");
@@ -152,7 +169,22 @@ public sealed class OrdersTools(
             principal,
             parameters: $"limit={limit}",
             rateLimited: true,
-            action: innerCt => tables.GetCsvAsync<OrdersRow>(t => t.Limit(limit), principal.RawToken, innerCt),
+            action: async innerCt =>
+            {
+                await EnsureExposedAsync(innerCt);
+                var rows = await tables.GetAsync<OrdersRow>(t => t.Limit(limit), principal.RawToken, innerCt);
+                return CsvWriter.Write(
+                    ["id", "user_id", "tenant_id", "status", "amount", "created_at"],
+                    rows.Select(row => (IReadOnlyList<string?>)new string?[]
+                    {
+                        CsvWriter.Format(row.Id),
+                        CsvWriter.Format(row.UserId),
+                        CsvWriter.Format(row.TenantId),
+                        CsvWriter.Format(row.Status),
+                        CsvWriter.Format(row.Amount),
+                        CsvWriter.Format(row.CreatedAt),
+                    }).ToArray());
+            },
             ct);
     }
 
@@ -185,7 +217,7 @@ public sealed class OrdersTools(
             ["created_at"] = createdAt,
         };
 
-        return await writer.ExecuteAsync(
+        return await (writer ?? throw new InvalidOperationException("写工具执行器未注册。")).ExecuteAsync(
             server,
             context,
             principal,
@@ -254,7 +286,7 @@ public sealed class OrdersTools(
             ["created_at"] = createdAt,
         };
 
-        return await writer.ExecuteAsync(
+        return await (writer ?? throw new InvalidOperationException("写工具执行器未注册。")).ExecuteAsync(
             server,
             context,
             principal,
@@ -308,7 +340,7 @@ public sealed class OrdersTools(
             ["id"] = id,
         };
 
-        return await writer.ExecuteAsync(
+        return await (writer ?? throw new InvalidOperationException("写工具执行器未注册。")).ExecuteAsync(
             server,
             context,
             principal,
@@ -331,6 +363,14 @@ public sealed class OrdersTools(
         if (!features.Value.Crud.Read)
         {
             throw new InvalidOperationException("读工具已关闭（Features:Crud:Read=false）。");
+        }
+    }
+
+    private async Task EnsureExposedAsync(CancellationToken ct)
+    {
+        if (!await introspector.IsTableExposedAsync(TableName, ct))
+        {
+            throw new InvalidOperationException($"表 {TableName} 当前未对 MCP 开放。");
         }
     }
 

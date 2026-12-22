@@ -24,8 +24,8 @@ public static class CsvWriter
     /// <param name="rows">数据行，单元格为 null 时输出空字段。</param>
     /// <param name="includeHeader">是否输出表头行，默认输出。</param>
     /// <param name="neutralizeFormulas">
-    /// 是否中和公式注入：以 <c>=</c> / <c>+</c> / <c>@</c> 开头，或以 <c>-</c> 开头且后续不是数字的文本，
-    /// 会在前面补一个单引号，避免导出文件被表格软件当作公式执行。默认开启。
+    /// 是否在潜在公式前加单引号。检查起始控制字符和跳过前导空白后的公式符号。
+    /// 正常负数保留原值。默认开启。
     /// </param>
     public static string Write(
         IReadOnlyList<string> headers,
@@ -99,20 +99,30 @@ public static class CsvWriter
 
     private static bool IsFormulaRisk(string value)
     {
-        var first = value[0];
+        if (value[0] is '\t' or '\r' or '\n')
+        {
+            return true;
+        }
+
+        var cell = value.AsSpan().TrimStart();
+        if (cell.IsEmpty)
+        {
+            return false;
+        }
+
+        var first = cell[0];
 
         if (FormulaTriggers.Contains(first))
         {
             return true;
         }
 
-        // 负号开头：只有后面不是数字/小数点时才算风险（保留 -123.45 这类正常数值）
         if (first != '-')
         {
             return false;
         }
 
-        return value.Length == 1 || !(char.IsAsciiDigit(value[1]) || value[1] == '.');
+        return !decimal.TryParse(cell, NumberStyles.Float, CultureInfo.InvariantCulture, out _);
     }
 
     private static void AppendRow(

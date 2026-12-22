@@ -20,13 +20,13 @@ public sealed class DiscoveryTools(
     [Description("列出当前允许暴露的数据库表及其注释。仅返回白名单（mcp_exposed_tables）内的表。")]
     public async Task<string> ListTables(CancellationToken ct = default)
     {
-        var principal = await principalAccessor.TryGetAsync(ct);
+        var principal = await principalAccessor.GetRequiredAsync(ct);
 
         return await guard.RunAsync(
             toolName: "list_tables",
             principal,
             parameters: null,
-            rateLimited: false,
+            rateLimited: true,
             action: async innerCt =>
             {
                 var tables = await introspector.ListTablesAsync(innerCt);
@@ -50,13 +50,13 @@ public sealed class DiscoveryTools(
         [Description("表名，不含 schema 前缀")] string tableName,
         CancellationToken ct = default)
     {
-        var principal = await principalAccessor.TryGetAsync(ct);
+        var principal = await principalAccessor.GetRequiredAsync(ct);
 
         return await guard.RunAsync(
             toolName: "describe_table",
             principal,
             parameters: tableName,
-            rateLimited: false,
+            rateLimited: true,
             action: async innerCt =>
             {
                 var table = await introspector.DescribeTableAsync(tableName, innerCt);
@@ -69,13 +69,13 @@ public sealed class DiscoveryTools(
     [Description("列出白名单内允许暴露的视图。")]
     public async Task<string> ListViews(CancellationToken ct = default)
     {
-        var principal = await principalAccessor.TryGetAsync(ct);
+        var principal = await principalAccessor.GetRequiredAsync(ct);
 
         return await guard.RunAsync(
             toolName: "list_views",
             principal,
             parameters: null,
-            rateLimited: false,
+            rateLimited: true,
             action: async innerCt =>
             {
                 var views = await introspector.ListViewsAsync(innerCt);

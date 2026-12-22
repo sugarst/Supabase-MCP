@@ -13,9 +13,15 @@ public sealed class HttpCurrentPrincipalAccessor(
     IAuthProvider authProvider) : ICurrentPrincipalAccessor
 {
     private const string BearerPrefix = "Bearer ";
+    private AuthenticatedPrincipal? _principal;
 
     public async Task<AuthenticatedPrincipal?> TryGetAsync(CancellationToken ct = default)
     {
+        if (_principal is not null)
+        {
+            return _principal;
+        }
+
         var httpContext = httpContextAccessor.HttpContext;
         if (httpContext is null)
         {
@@ -35,7 +41,8 @@ public sealed class HttpCurrentPrincipalAccessor(
             return null;
         }
 
-        return await authProvider.ValidateAsync(token, ct);
+        _principal = await authProvider.ValidateAsync(token, ct);
+        return _principal;
     }
 
     public async Task<AuthenticatedPrincipal> GetRequiredAsync(CancellationToken ct = default)

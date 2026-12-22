@@ -113,7 +113,7 @@ public class MrtrHttpIntegrationTests
         var confirmation = new ConfirmationService(new ConfirmationOptions { Secret = Secret, TtlSeconds = 180 });
         var introspector = new AllowWriteIntrospector();
         var writer = new WriteToolExecutor(confirmation, guard, introspector, featuresOptions);
-        var ordersTools = new OrdersTools(gateway, principal, guard, featuresOptions, writer);
+        var ordersTools = new OrdersTools(gateway, principal, guard, featuresOptions, introspector, writer);
 
         var deleteTool = McpServerTool.Create(
             typeof(OrdersTools).GetMethod(nameof(OrdersTools.DeleteOrders))!,
@@ -128,7 +128,8 @@ public class MrtrHttpIntegrationTests
 
         await using var app = builder.Build();
         app.MapMcp("/mcp");
-        await app.StartAsync();
+        var ct = TestContext.Current.CancellationToken;
+        await app.StartAsync(ct);
         try
         {
             using var http = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
@@ -137,7 +138,7 @@ public class MrtrHttpIntegrationTests
             var first = await CallToolAsync(http, "delete_orders", new Dictionary<string, object?>
             {
                 ["id"] = OrderId,
-            }, requestState: null, inputResponses: null);
+            }, requestState: null, inputResponses: null, ct: ct);
 
             var firstResult = first.GetProperty("result");
             Assert.Equal("input_required", firstResult.GetProperty("resultType").GetString());
@@ -162,7 +163,7 @@ public class MrtrHttpIntegrationTests
                     ["action"] = "accept",
                     ["content"] = new Dictionary<string, object?> { ["confirm"] = true },
                 },
-            });
+            }, ct);
 
             var text = retry.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString();
             Assert.Contains("deletedCount", text, StringComparison.Ordinal);
@@ -184,7 +185,7 @@ public class MrtrHttpIntegrationTests
                     ["action"] = "accept",
                     ["content"] = new Dictionary<string, object?> { ["confirm"] = true },
                 },
-            });
+            }, ct);
 
             var error = replay.GetProperty("result").GetProperty("isError").GetBoolean();
             Assert.True(error);
@@ -192,7 +193,7 @@ public class MrtrHttpIntegrationTests
         }
         finally
         {
-            await app.StopAsync();
+            await app.StopAsync(ct);
         }
     }
 
@@ -201,7 +202,8 @@ public class MrtrHttpIntegrationTests
         string name,
         Dictionary<string, object?> arguments,
         string? requestState,
-        Dictionary<string, object?>? inputResponses)
+        Dictionary<string, object?>? inputResponses,
+        CancellationToken ct)
     {
         // 2026-07-28 无状态协议：不握手，每次请求在 params._meta 携带版本与客户端能力。
         var parameters = new Dictionary<string, object?>
@@ -246,8 +248,8 @@ public class MrtrHttpIntegrationTests
         request.Headers.Accept.ParseAdd("application/json");
         request.Headers.Accept.ParseAdd("text/event-stream");
 
-        using var response = await http.SendAsync(request);
-        var body = await response.Content.ReadAsStringAsync();
+        using var response = await http.SendAsync(request, ct);
+        var body = await response.Content.ReadAsStringAsync(ct);
         var json = ExtractJson(body);
         using var doc = JsonDocument.Parse(json);
         return doc.RootElement.Clone();

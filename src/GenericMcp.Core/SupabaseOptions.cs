@@ -1,3 +1,5 @@
+using Microsoft.IdentityModel.JsonWebTokens;
+
 namespace GenericMcp.Core;
 
 /// <summary>
@@ -19,9 +21,11 @@ public sealed class SupabaseOptions
 
     public void Validate()
     {
-        if (string.IsNullOrWhiteSpace(Url))
+        if (!Uri.TryCreate(Url, UriKind.Absolute, out var url) ||
+            url.Scheme != Uri.UriSchemeHttps || string.IsNullOrEmpty(url.Host) ||
+            !Uri.IsWellFormedUriString(Url, UriKind.Absolute))
         {
-            throw new InvalidOperationException("缺少必需配置项 Supabase:Url。");
+            throw new InvalidOperationException("Supabase:Url 必须是有效的 HTTPS 项目地址。");
         }
 
         if (string.IsNullOrWhiteSpace(AnonKey))
@@ -29,10 +33,26 @@ public sealed class SupabaseOptions
             throw new InvalidOperationException("缺少必需配置项 Supabase:AnonKey。");
         }
 
-        if (AnonKey.Contains("service_role", StringComparison.OrdinalIgnoreCase))
+        const string publishablePrefix = "sb_publishable_";
+        if (AnonKey.StartsWith(publishablePrefix, StringComparison.Ordinal) &&
+            AnonKey.Length > publishablePrefix.Length &&
+            AnonKey.AsSpan(publishablePrefix.Length).ContainsAnyExcept(
+                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == false)
         {
-            throw new InvalidOperationException(
-                "Supabase:AnonKey 不允许使用 service_role：会绕过 RLS，导致多租户隔离失效。");
+            return;
         }
+
+        var handler = new JsonWebTokenHandler();
+        if (handler.CanReadToken(AnonKey))
+        {
+            var token = handler.ReadJsonWebToken(AnonKey);
+            if (token.IsSigned && token.TryGetPayloadValue<string>("role", out var role) && role == "anon")
+            {
+                return;
+            }
+        }
+
+        throw new InvalidOperationException(
+            "Supabase:AnonKey 仅接受 publishable key 或 role=anon 的旧版 JWT，拒绝 secret / service_role。");
     }
 }

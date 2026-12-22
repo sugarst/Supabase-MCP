@@ -3,7 +3,6 @@ using System.Text.Json;
 using GenericMcp.Core;
 using GenericMcp.Core.Auditing;
 using GenericMcp.Core.Auth;
-using GenericMcp.Core.Confirmation;
 using GenericMcp.Core.RateLimiting;
 using GenericMcp.Tools;
 using GenericMcp.Tools.Generated;
@@ -42,30 +41,30 @@ public class GeneratedToolsTests
         }
     }
 
-    private sealed class FakeIntrospector : ISchemaIntrospector
+    private sealed class FakeIntrospector(bool exposed) : ISchemaIntrospector
     {
         public Task<IReadOnlyList<TableInfo>> ListTablesAsync(CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<TableInfo>>([]);
 
         public Task<TableInfo?> DescribeTableAsync(string tableName, CancellationToken ct = default) =>
-            Task.FromResult<TableInfo?>(new TableInfo(
+            Task.FromResult<TableInfo?>(exposed ? new TableInfo(
                 "public",
                 tableName,
                 null,
                 [new ColumnInfo("id", "uuid", false, true, null)],
-                AllowWrite: true));
+                AllowWrite: true) : null);
 
         public Task<IReadOnlyList<string>> ListViewsAsync(CancellationToken ct = default) =>
             Task.FromResult<IReadOnlyList<string>>([]);
     }
 
-    private sealed class FakeTables : IPostgrestTableGateway
+    internal sealed class FakeTables : IPostgrestTableGateway
     {
         public OrdersRow? Row { get; init; }
 
         public int CountResult { get; init; } = 3;
 
-        public string Csv { get; init; } = "id,status\r\n1,paid\r\n";
+        public int ReadCalls { get; private set; }
 
         public Task<IReadOnlyList<T>> GetAsync<T>(
             Func<IPostgrestTable<T>, IPostgrestTable<T>> configure,
@@ -73,6 +72,7 @@ public class GeneratedToolsTests
             CancellationToken ct = default)
             where T : BaseModel, new()
         {
+            ReadCalls++;
             IReadOnlyList<T> rows = Row is T typed ? [typed] : [];
             return Task.FromResult(rows);
         }
@@ -89,7 +89,7 @@ public class GeneratedToolsTests
             string userJwt,
             CancellationToken ct = default)
             where T : BaseModel, new() =>
-            Task.FromResult(Csv);
+            throw new InvalidOperationException("CSV must use typed rows.");
 
         public Task<T?> InsertAsync<T>(T row, string userJwt, CancellationToken ct = default)
             where T : BaseModel, new() =>
@@ -125,22 +125,16 @@ public class GeneratedToolsTests
     };
 
     private static (OrdersTools Tools, CollectingAuditSink Audit) CreateTools(
-        FakeTables tables, bool readEnabled = true)
+        FakeTables tables, bool readEnabled = true, bool exposed = true, bool exportEnabled = true)
     {
         var audit = new CollectingAuditSink();
         using var limiter = new ToolRateLimiter(Options.Create(new RateLimitOptions { Enabled = false }));
         var guard = new ToolGuard(audit, limiter);
         var features = new FeatureOptions();
         features.Crud.Read = readEnabled;
-
-        var confirmation = new ConfirmationService(new ConfirmationOptions
-        {
-            Secret = "unit-test-secret-0123456789abcdef0123456789abcdef",
-            TtlSeconds = 180,
-        });
-        var writer = new WriteToolExecutor(confirmation, guard, new FakeIntrospector(), Options.Create(features));
-
-        var tools = new OrdersTools(tables, new FakePrincipalAccessor(), guard, Options.Create(features), writer);
+        features.ExportCsv = exportEnabled;
+        var tools = new OrdersTools(
+            tables, new FakePrincipalAccessor(), guard, Options.Create(features), new FakeIntrospector(exposed));
         return (tools, audit);
     }
 
@@ -149,7 +143,7 @@ public class GeneratedToolsTests
     {
         var (tools, audit) = CreateTools(new FakeTables { Row = SampleRow() });
 
-        var json = await tools.ListOrders(limit: 10, offset: 0);
+        var json = await tools.ListOrders(limit: 10, offset: 0, ct: TestContext.Current.CancellationToken);
 
         Assert.Contains("\"status\":\"paid\"", json, StringComparison.Ordinal);
         Assert.Contains("\"amount\":199.00", json, StringComparison.Ordinal);
@@ -168,7 +162,8 @@ public class GeneratedToolsTests
     {
         var (tools, _) = CreateTools(new FakeTables());
 
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => tools.ListOrders(limit, offset));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            tools.ListOrders(limit, offset, ct: TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -176,7 +171,8 @@ public class GeneratedToolsTests
     {
         var (tools, _) = CreateTools(new FakeTables(), readEnabled: false);
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => tools.ListOrders());
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            tools.ListOrders(ct: TestContext.Current.CancellationToken));
         Assert.Contains("Features:Crud:Read", ex.Message, StringComparison.Ordinal);
     }
 
@@ -185,7 +181,7 @@ public class GeneratedToolsTests
     {
         var (tools, _) = CreateTools(new FakeTables { Row = null });
 
-        var result = await tools.GetOrders(Guid.NewGuid());
+        var result = await tools.GetOrders(Guid.NewGuid(), TestContext.Current.CancellationToken);
 
         Assert.Equal("null", result);
     }
@@ -196,7 +192,7 @@ public class GeneratedToolsTests
         var row = SampleRow();
         var (tools, audit) = CreateTools(new FakeTables { Row = row });
 
-        var json = await tools.GetOrders(row.Id!.Value);
+        var json = await tools.GetOrders(row.Id!.Value, TestContext.Current.CancellationToken);
 
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(row.Id.ToString(), doc.RootElement.GetProperty("id").GetString());
@@ -209,22 +205,49 @@ public class GeneratedToolsTests
     {
         var (tools, _) = CreateTools(new FakeTables { CountResult = 7 });
 
-        var json = await tools.CountOrders();
+        var json = await tools.CountOrders(TestContext.Current.CancellationToken);
 
         Assert.Equal(7, JsonDocument.Parse(json).RootElement.GetProperty("count").GetInt32());
     }
 
     [Fact]
-    public async Task ExportOrdersCsv_ReturnsCsvFromGateway()
+    public async Task ExportOrdersCsv_FormatsTypedRowsAndNeutralizesFormulas()
     {
-        var (tools, audit) = CreateTools(new FakeTables { Csv = "id,status\r\n1,paid\r\n" });
+        var row = SampleRow();
+        row.Status = "=SUM(1)";
+        var (tools, audit) = CreateTools(new FakeTables { Row = row });
 
-        var csv = await tools.ExportOrdersCsv(limit: 50);
+        var csv = await tools.ExportOrdersCsv(limit: 50, ct: TestContext.Current.CancellationToken);
 
-        Assert.Equal("id,status\r\n1,paid\r\n", csv);
+        Assert.StartsWith("id,user_id,tenant_id,status,amount,created_at\r\n", csv);
+        Assert.Contains(",'=SUM(1),", csv);
         var record = Assert.Single(audit.Records);
         Assert.Equal("export_orders_csv", record.ToolName);
         Assert.Equal("limit=50", record.Parameters);
+    }
+
+    [Fact]
+    public async Task AllReadToolsRejectWithdrawnTable()
+    {
+        var gateway = new FakeTables();
+        var (tools, _) = CreateTools(gateway, exposed: false);
+
+        var ct = TestContext.Current.CancellationToken;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => tools.ListOrders(ct: ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => tools.GetOrders(Guid.NewGuid(), ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => tools.CountOrders(ct));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => tools.ExportOrdersCsv(ct: ct));
+        Assert.Equal(0, gateway.ReadCalls);
+    }
+
+    [Fact]
+    public async Task ExportOrdersCsv_RequiresTheExportFeature()
+    {
+        var gateway = new FakeTables();
+        var (tools, _) = CreateTools(gateway, exportEnabled: false);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            tools.ExportOrdersCsv(ct: TestContext.Current.CancellationToken));
+        Assert.Equal(0, gateway.ReadCalls);
     }
 
     [Fact]
@@ -232,6 +255,7 @@ public class GeneratedToolsTests
     {
         var (tools, _) = CreateTools(new FakeTables());
 
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => tools.ExportOrdersCsv(limit: 0));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() =>
+            tools.ExportOrdersCsv(limit: 0, ct: TestContext.Current.CancellationToken));
     }
 }

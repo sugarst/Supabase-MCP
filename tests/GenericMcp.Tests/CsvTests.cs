@@ -60,6 +60,9 @@ public sealed class CsvTests
     [InlineData("+cmd", "'+cmd")]
     [InlineData("@SUM(A1)", "'@SUM(A1)")]
     [InlineData("-cmd", "'-cmd")]
+    [InlineData("  =1+1", "'  =1+1")]
+    [InlineData("-1+1", "'-1+1")]
+    [InlineData("\t=1+1", "'\t=1+1")]
     public void Escape_NeutralizesFormulaInjection(string input, string expected) =>
         Assert.Equal(expected, CsvWriter.Escape(input));
 

@@ -31,6 +31,12 @@ public interface ISchemaIntrospector
     /// <summary>查看指定表的字段、类型、注释与主键；表不在白名单内时返回 null。</summary>
     Task<TableInfo?> DescribeTableAsync(string tableName, CancellationToken ct = default);
 
+    async Task<bool> IsTableExposedAsync(string tableName, CancellationToken ct = default) =>
+        await DescribeTableAsync(tableName, ct) is not null;
+
+    async Task<IReadOnlyList<string>> ListExposedTableNamesAsync(CancellationToken ct = default) =>
+        (await ListTablesAsync(ct)).Select(table => table.Name).ToArray();
+
     /// <summary>列出白名单内允许暴露的视图。</summary>
     Task<IReadOnlyList<string>> ListViewsAsync(CancellationToken ct = default);
 }
@@ -43,19 +49,23 @@ public sealed class SchemaIntrospector : ISchemaIntrospector
 {
     private const string Schema = "public";
 
-    private const string TableListSql = """
-        select t.table_name,
-               obj_description((quote_ident(t.table_schema) || '.' || quote_ident(t.table_name))::regclass) as comment,
-               e.allow_write
+    private const string ExposedTablesFrom = """
         from information_schema.tables t
         join public.mcp_exposed_tables e
           on e.schema_name = t.table_schema
          and e.table_name = t.table_name
          and e.exposed
+        join pg_namespace n on n.nspname = t.table_schema
+        join pg_class c on c.relnamespace = n.oid and c.relname = t.table_name
         where t.table_schema = @schema
           and t.table_type = 'BASE TABLE'
-        order by t.table_name;
+          and c.relrowsecurity
+          and t.table_name <> 'mcp_exposed_tables'
         """;
+
+    private const string TableListSql = """
+        select t.table_name, obj_description(c.oid) as comment, e.allow_write
+        """ + "\n" + ExposedTablesFrom + "\norder by t.table_name;";
 
     private const string ColumnListSql = """
         select c.column_name,
@@ -109,7 +119,36 @@ public sealed class SchemaIntrospector : ISchemaIntrospector
     public async Task<IReadOnlyList<TableInfo>> ListTablesAsync(CancellationToken ct = default)
     {
         await using var conn = await OpenAsync(ct);
+        var names = await LoadTableHeadersAsync(conn, ct);
+        var result = new List<TableInfo>(names.Count);
+        foreach (var (name, comment, allowWrite) in names)
+        {
+            var columns = await LoadColumnsAsync(conn, name, ct);
+            result.Add(new TableInfo(Schema, name, comment, columns, allowWrite));
+        }
 
+        return result;
+    }
+
+    public async Task<bool> IsTableExposedAsync(string tableName, CancellationToken ct = default)
+    {
+        await using var conn = await OpenAsync(ct);
+        const string sql = "select exists (select 1\n" + ExposedTablesFrom + "\nand t.table_name = @table);";
+        await using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("schema", Schema);
+        cmd.Parameters.AddWithValue("table", tableName);
+        return await cmd.ExecuteScalarAsync(ct) is true;
+    }
+
+    public async Task<IReadOnlyList<string>> ListExposedTableNamesAsync(CancellationToken ct = default)
+    {
+        await using var conn = await OpenAsync(ct);
+        return (await LoadTableHeadersAsync(conn, ct)).Select(table => table.Name).ToArray();
+    }
+
+    private static async Task<List<(string Name, string? Comment, bool AllowWrite)>> LoadTableHeadersAsync(
+        NpgsqlConnection conn, CancellationToken ct)
+    {
         var names = new List<(string Name, string? Comment, bool AllowWrite)>();
         await using (var cmd = new NpgsqlCommand(TableListSql, conn))
         {
@@ -124,14 +163,7 @@ public sealed class SchemaIntrospector : ISchemaIntrospector
             }
         }
 
-        var result = new List<TableInfo>(names.Count);
-        foreach (var (name, comment, allowWrite) in names)
-        {
-            var columns = await LoadColumnsAsync(conn, name, ct);
-            result.Add(new TableInfo(Schema, name, comment, columns, allowWrite));
-        }
-
-        return result;
+        return names;
     }
 
     public async Task<TableInfo?> DescribeTableAsync(string tableName, CancellationToken ct = default)

@@ -103,10 +103,10 @@ public class GeneratorTests
         var code = TableToolsEmitter.Emit(
             plan, "GenericMcp.Tools.Generated", "GenericMcp.Tools.Generated.Models");
 
-        Assert.Contains("[McpServerTool(Name = \"list_orders\")]", code);
-        Assert.Contains("[McpServerTool(Name = \"get_orders\")]", code);
-        Assert.Contains("[McpServerTool(Name = \"count_orders\")]", code);
-        Assert.Contains("[McpServerTool(Name = \"export_orders_csv\")]", code);
+        Assert.Contains("[McpServerTool(Name = \"list_orders\", ReadOnly = true)]", code);
+        Assert.Contains("[McpServerTool(Name = \"get_orders\", ReadOnly = true)]", code);
+        Assert.Contains("[McpServerTool(Name = \"count_orders\", ReadOnly = true)]", code);
+        Assert.Contains("[McpServerTool(Name = \"export_orders_csv\", ReadOnly = true)]", code);
         Assert.Contains("IPostgrestTableGateway tables", code);
         Assert.Contains("guard.RunAsync(", code);
         Assert.Contains("rateLimited: true", code);
@@ -127,7 +127,7 @@ public class GeneratorTests
         var code = TableToolsEmitter.Emit(
             plan, "GenericMcp.Tools.Generated", "GenericMcp.Tools.Generated.Models");
 
-        Assert.Contains("WriteToolExecutor writer", code);
+        Assert.Contains("WriteToolExecutor? writer = null", code);
         Assert.Contains("[McpServerTool(Name = \"insert_orders\")]", code);
         Assert.Contains("[McpServerTool(Name = \"update_orders\")]", code);
         Assert.Contains("[McpServerTool(Name = \"delete_orders\")]", code);
@@ -137,7 +137,7 @@ public class GeneratorTests
         // 写工具必须接收注入的 McpServer + RequestContext 并统一经 WriteToolExecutor（MRTR 确认）
         Assert.Contains("McpServer server", code);
         Assert.Contains("RequestContext<CallToolRequestParams> context", code);
-        Assert.Contains("writer.ExecuteAsync(", code);
+        Assert.Contains(").ExecuteAsync(", code);
         Assert.Contains("tables.InsertAsync(row", code);
         Assert.Contains("tables.UpdateAsync<OrdersRow>(", code);
         Assert.Contains("tables.DeleteAsync<OrdersRow>(", code);
@@ -184,7 +184,7 @@ public class GeneratorTests
             TablePlan.From(table), "GenericMcp.Tools.Generated", "GenericMcp.Tools.Generated.Models");
 
         Assert.DoesNotContain("[McpServerTool(Name = \"get_order_lines\")]", code);
-        Assert.Contains("[McpServerTool(Name = \"list_order_lines\")]", code);
+        Assert.Contains("[McpServerTool(Name = \"list_order_lines\", ReadOnly = true)]", code);
     }
 
     [Fact]

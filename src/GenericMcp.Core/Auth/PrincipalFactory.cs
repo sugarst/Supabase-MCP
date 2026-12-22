@@ -28,6 +28,16 @@ internal static class PrincipalFactory
             claims.AddRange(ToClaims(type, value));
         }
 
+        return Create(claims, rawToken, userIdClaim, tenantIdClaim, scopeClaim);
+    }
+
+    internal static AuthenticatedPrincipal Create(
+        IEnumerable<Claim> claims,
+        string rawToken,
+        string userIdClaim,
+        string tenantIdClaim,
+        string scopeClaim)
+    {
         var identity = new ClaimsIdentity(claims, authenticationType: "jwt");
 
         var userId = identity.FindFirst(userIdClaim)?.Value;

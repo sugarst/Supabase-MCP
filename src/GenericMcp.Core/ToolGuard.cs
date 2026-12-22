@@ -25,12 +25,22 @@ public sealed class ToolGuard(IAuditSink audit, IRateLimiter rateLimiter)
     /// <param name="ct">取消令牌。</param>
     /// <param name="confirmationId">写操作确认流水号（MRTR 确认通过后的 nonce），写入审计记录；读操作为 null。</param>
     /// <exception cref="InvalidOperationException">触发限流时抛出。</exception>
-    public async Task<string> RunAsync(
+    public Task<string> RunAsync(
         string toolName,
         AuthenticatedPrincipal? principal,
         string? parameters,
         bool rateLimited,
         Func<CancellationToken, Task<string>> action,
+        CancellationToken ct = default,
+        string? confirmationId = null) =>
+        RunAsync<string>(toolName, principal, parameters, rateLimited, action, ct, confirmationId);
+
+    public async Task<T> RunAsync<T>(
+        string toolName,
+        AuthenticatedPrincipal? principal,
+        string? parameters,
+        bool rateLimited,
+        Func<CancellationToken, Task<T>> action,
         CancellationToken ct = default,
         string? confirmationId = null)
     {

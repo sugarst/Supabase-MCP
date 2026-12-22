@@ -67,7 +67,7 @@ internal static class TableWriteToolsEmitter
         }
 
         sb.Append("        };\n\n");
-        sb.Append("        return await writer.ExecuteAsync(\n");
+        sb.Append("        return await (writer ?? throw new InvalidOperationException(\"写工具执行器未注册。\")).ExecuteAsync(\n");
         AppendCallArguments(sb, plan, toolName);
         sb.Append("            async innerCt =>\n");
         sb.Append("            {\n");
@@ -137,7 +137,7 @@ internal static class TableWriteToolsEmitter
         }
 
         sb.Append("        };\n\n");
-        sb.Append("        return await writer.ExecuteAsync(\n");
+        sb.Append("        return await (writer ?? throw new InvalidOperationException(\"写工具执行器未注册。\")).ExecuteAsync(\n");
         AppendCallArguments(sb, plan, toolName);
         sb.Append("            async innerCt =>\n");
         sb.Append("            {\n");
@@ -199,7 +199,7 @@ internal static class TableWriteToolsEmitter
           .Append(primaryKey.ParamName)
           .Append(",\n");
         sb.Append("        };\n\n");
-        sb.Append("        return await writer.ExecuteAsync(\n");
+        sb.Append("        return await (writer ?? throw new InvalidOperationException(\"写工具执行器未注册。\")).ExecuteAsync(\n");
         AppendCallArguments(sb, plan, toolName);
         sb.Append("            async innerCt =>\n");
         sb.Append("            {\n");

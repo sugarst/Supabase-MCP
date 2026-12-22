@@ -23,6 +23,8 @@ internal static class TableToolsEmitter
         sb.Append("using System.Text.Json;\n");
         sb.Append("using GenericMcp.Core;\n");
         sb.Append("using GenericMcp.Core.Auth;\n");
+        sb.Append("using GenericMcp.Core.Csv;\n");
+        sb.Append("using GenericMcp.Tools;\n");
         sb.Append("using ").Append(modelNamespace).Append(";\n");
         sb.Append("using Microsoft.Extensions.Options;\n");
         sb.Append("using ModelContextProtocol.Protocol;\n");
@@ -42,11 +44,12 @@ internal static class TableToolsEmitter
             "ICurrentPrincipalAccessor principalAccessor",
             "ToolGuard guard",
             "IOptions<FeatureOptions> features",
+            "ISchemaIntrospector introspector",
         };
 
         if (plan.AllowWrite)
         {
-            dependencies.Add("WriteToolExecutor writer");
+            dependencies.Add("WriteToolExecutor? writer = null");
         }
 
         sb.Append("[McpServerToolType]\n");
@@ -54,6 +57,8 @@ internal static class TableToolsEmitter
         sb.Append("    ").Append(string.Join(",\n    ", dependencies)).Append(")\n");
         sb.Append("{\n");
         sb.Append("    private const int MaxLimit = 1000;\n\n");
+        sb.Append("    private const string TableName = \"")
+          .Append(Naming.EscapeStringLiteral(plan.TableName)).Append("\";\n\n");
 
         EmitListTool(sb, plan, modelClass);
         EmitCountTool(sb, plan, modelClass);
@@ -75,6 +80,13 @@ internal static class TableToolsEmitter
         sb.Append("        if (!features.Value.Crud.Read)\n");
         sb.Append("        {\n");
         sb.Append("            throw new InvalidOperationException(\"读工具已关闭（Features:Crud:Read=false）。\");\n");
+        sb.Append("        }\n");
+        sb.Append("    }\n\n");
+        sb.Append("    private async Task EnsureExposedAsync(CancellationToken ct)\n");
+        sb.Append("    {\n");
+        sb.Append("        if (!await introspector.IsTableExposedAsync(TableName, ct))\n");
+        sb.Append("        {\n");
+        sb.Append("            throw new InvalidOperationException($\"表 {TableName} 当前未对 MCP 开放。\");\n");
         sb.Append("        }\n");
         sb.Append("    }\n\n");
         sb.Append("    private static void ValidatePaging(int limit, int offset)\n");
@@ -99,7 +111,8 @@ internal static class TableToolsEmitter
         parameters.AddRange(plan.Columns.Select(FilterParameter));
         parameters.Add("CancellationToken ct = default");
 
-        sb.Append("    [McpServerTool(Name = \"list_").Append(plan.TableName).Append("\")]\n");
+        sb.Append("    [GeneratedTableRead(TableName)]\n");
+        sb.Append("    [McpServerTool(Name = \"list_").Append(plan.TableName).Append("\", ReadOnly = true)]\n");
         sb.Append("    [Description(\"")
           .Append(Naming.EscapeStringLiteral(Describe($"列出 {plan.TableName} 表记录（受 RLS 约束）。", plan.Comment)))
           .Append("\")]\n");
@@ -114,9 +127,10 @@ internal static class TableToolsEmitter
         sb.Append("            toolName: \"list_").Append(plan.TableName).Append("\",\n");
         sb.Append("            principal,\n");
         sb.Append("            parameters: $\"limit={limit}, offset={offset}\",\n");
-        sb.Append("            rateLimited: false,\n");
+        sb.Append("            rateLimited: true,\n");
         sb.Append("            action: async innerCt =>\n");
         sb.Append("            {\n");
+        sb.Append("                await EnsureExposedAsync(innerCt);\n");
         sb.Append("                var rows = await tables.GetAsync<").Append(modelClass).Append(">(\n");
         sb.Append("                    t =>\n");
         sb.Append("                    {\n");
@@ -150,7 +164,8 @@ internal static class TableToolsEmitter
     {
         var paramType = primaryKey.ClrType;
 
-        sb.Append("    [McpServerTool(Name = \"get_").Append(plan.TableName).Append("\")]\n");
+        sb.Append("    [GeneratedTableRead(TableName)]\n");
+        sb.Append("    [McpServerTool(Name = \"get_").Append(plan.TableName).Append("\", ReadOnly = true)]\n");
         sb.Append("    [Description(\"")
           .Append(Naming.EscapeStringLiteral(
               Describe($"按主键 {primaryKey.ColumnName} 获取 {plan.TableName} 表单条记录（受 RLS 约束）。", plan.Comment)))
@@ -166,9 +181,10 @@ internal static class TableToolsEmitter
         sb.Append("            principal,\n");
         sb.Append("            parameters: $\"").Append(primaryKey.ParamName).Append("={")
           .Append(primaryKey.ParamName).Append("}\",\n");
-        sb.Append("            rateLimited: false,\n");
+        sb.Append("            rateLimited: true,\n");
         sb.Append("            action: async innerCt =>\n");
         sb.Append("            {\n");
+        sb.Append("                await EnsureExposedAsync(innerCt);\n");
         sb.Append("                var rows = await tables.GetAsync<").Append(modelClass).Append(">(\n");
         sb.Append("                    t => t.Filter(\"")
           .Append(Naming.EscapeStringLiteral(primaryKey.ColumnName))
@@ -185,7 +201,8 @@ internal static class TableToolsEmitter
 
     private static void EmitCountTool(StringBuilder sb, TablePlan plan, string modelClass)
     {
-        sb.Append("    [McpServerTool(Name = \"count_").Append(plan.TableName).Append("\")]\n");
+        sb.Append("    [GeneratedTableRead(TableName)]\n");
+        sb.Append("    [McpServerTool(Name = \"count_").Append(plan.TableName).Append("\", ReadOnly = true)]\n");
         sb.Append("    [Description(\"")
           .Append(Naming.EscapeStringLiteral(
               Describe($"统计 {plan.TableName} 表当前用户可见的记录数（受 RLS 约束）。", plan.Comment)))
@@ -199,9 +216,10 @@ internal static class TableToolsEmitter
         sb.Append("            toolName: \"count_").Append(plan.TableName).Append("\",\n");
         sb.Append("            principal,\n");
         sb.Append("            parameters: null,\n");
-        sb.Append("            rateLimited: false,\n");
+        sb.Append("            rateLimited: true,\n");
         sb.Append("            action: async innerCt =>\n");
         sb.Append("            {\n");
+        sb.Append("                await EnsureExposedAsync(innerCt);\n");
         sb.Append("                var count = await tables.CountAsync<").Append(modelClass)
           .Append(">(t => t, principal.RawToken, innerCt);\n");
         sb.Append("                return JsonSerializer.Serialize(new { count });\n");
@@ -212,15 +230,20 @@ internal static class TableToolsEmitter
 
     private static void EmitExportTool(StringBuilder sb, TablePlan plan, string modelClass)
     {
-        sb.Append("    [McpServerTool(Name = \"export_").Append(plan.TableName).Append("_csv\")]\n");
+        sb.Append("    [GeneratedTableRead(TableName, IsExport = true)]\n");
+        sb.Append("    [McpServerTool(Name = \"export_").Append(plan.TableName).Append("_csv\", ReadOnly = true)]\n");
         sb.Append("    [Description(\"")
           .Append(Naming.EscapeStringLiteral(
-              Describe($"把 {plan.TableName} 表导出为 CSV 文本（PostgREST text/csv，受 RLS 约束）。", plan.Comment)))
+              Describe($"把 {plan.TableName} 表导出为 CSV 文本（受 RLS 约束）。", plan.Comment)))
           .Append("\")]\n");
         sb.Append("    public async Task<string> Export").Append(plan.PascalName)
           .Append("Csv(int limit = 1000, CancellationToken ct = default)\n");
         sb.Append("    {\n");
         sb.Append("        EnsureReadEnabled();\n");
+        sb.Append("        if (!features.Value.ExportCsv)\n");
+        sb.Append("        {\n");
+        sb.Append("            throw new InvalidOperationException(\"CSV 导出已关闭。\");\n");
+        sb.Append("        }\n\n");
         sb.Append("        if (limit is < 1 or > MaxLimit)\n");
         sb.Append("        {\n");
         sb.Append("            throw new ArgumentOutOfRangeException(nameof(limit), $\"limit 必须在 1–{MaxLimit} 之间。\");\n");
@@ -231,8 +254,23 @@ internal static class TableToolsEmitter
         sb.Append("            principal,\n");
         sb.Append("            parameters: $\"limit={limit}\",\n");
         sb.Append("            rateLimited: true,\n");
-        sb.Append("            action: innerCt => tables.GetCsvAsync<").Append(modelClass)
-          .Append(">(t => t.Limit(limit), principal.RawToken, innerCt),\n");
+        sb.Append("            action: async innerCt =>\n");
+        sb.Append("            {\n");
+        sb.Append("                await EnsureExposedAsync(innerCt);\n");
+        sb.Append("                var rows = await tables.GetAsync<").Append(modelClass)
+          .Append(">(t => t.Limit(limit), principal.RawToken, innerCt);\n");
+        sb.Append("                return CsvWriter.Write(\n");
+        sb.Append("                    [");
+        sb.Append(string.Join(", ", plan.Columns.Select(c => $"\"{Naming.EscapeStringLiteral(c.ColumnName)}\"")));
+        sb.Append("],\n");
+        sb.Append("                    rows.Select(row => (IReadOnlyList<string?>)new string?[]\n");
+        sb.Append("                    {\n");
+        foreach (var column in plan.Columns)
+        {
+            sb.Append("                        CsvWriter.Format(row.").Append(column.PropertyName).Append("),\n");
+        }
+        sb.Append("                    }).ToArray());\n");
+        sb.Append("            },\n");
         sb.Append("            ct);\n");
         sb.Append("    }\n\n");
     }

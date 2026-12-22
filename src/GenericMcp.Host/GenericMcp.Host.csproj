@@ -15,6 +15,7 @@
   <ItemGroup>
     <ProjectReference Include="..\GenericMcp.Core\GenericMcp.Core.csproj" />
     <ProjectReference Include="..\GenericMcp.Tools\GenericMcp.Tools.csproj" />
+    <InternalsVisibleTo Include="GenericMcp.Tests" />
   </ItemGroup>
 
 </Project>

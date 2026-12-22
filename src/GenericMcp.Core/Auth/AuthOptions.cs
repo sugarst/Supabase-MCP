@@ -44,6 +44,16 @@ public sealed class AuthOptions
                 throw new InvalidOperationException($"未支持的 Auth:Mode：{Mode}。");
         }
     }
+
+    internal static void ValidateHttpsUrl(string value, string key)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var url) ||
+            url.Scheme != Uri.UriSchemeHttps || string.IsNullOrEmpty(url.Host) ||
+            !Uri.IsWellFormedUriString(value, UriKind.Absolute))
+        {
+            throw new InvalidOperationException($"{key} 必须是有效的 HTTPS 地址。");
+        }
+    }
 }
 
 /// <summary>
@@ -55,6 +65,9 @@ public sealed class AuthOptions
 /// </summary>
 public sealed class SupabaseAuthOptions
 {
+    /// <summary>令牌验证方式，默认使用 JWKS。</summary>
+    public SupabaseTokenValidation TokenValidation { get; set; } = SupabaseTokenValidation.Jwks;
+
     /// <summary>JWKS 端点，用于验签。</summary>
     public string JwksUrl { get; set; } = string.Empty;
 
@@ -81,8 +94,19 @@ public sealed class SupabaseAuthOptions
 
     public void Validate()
     {
-        Require(JwksUrl, "Auth:Supabase:JwksUrl");
-        Require(Issuer, "Auth:Supabase:Issuer");
+        switch (TokenValidation)
+        {
+            case SupabaseTokenValidation.Jwks:
+                AuthOptions.ValidateHttpsUrl(JwksUrl, "Auth:Supabase:JwksUrl");
+                break;
+            case SupabaseTokenValidation.AuthServer:
+                break;
+            default:
+                throw new InvalidOperationException("Auth:Supabase:TokenValidation 必须是 Jwks 或 AuthServer。");
+        }
+
+        AuthOptions.ValidateHttpsUrl(Issuer, "Auth:Supabase:Issuer");
+        Require(Audience, "Auth:Supabase:Audience");
         Require(UserIdClaim, "Auth:Supabase:UserIdClaim");
     }
 
@@ -93,6 +117,12 @@ public sealed class SupabaseAuthOptions
             throw new InvalidOperationException($"缺少必需配置项 {key}（Auth:Mode=Supabase 时必须提供）。");
         }
     }
+}
+
+public enum SupabaseTokenValidation
+{
+    Jwks,
+    AuthServer
 }
 
 /// <summary>Keycloak OIDC 模式配置。</summary>
@@ -115,9 +145,9 @@ public sealed class KeycloakAuthOptions
 
     public void Validate()
     {
-        Require(Authority, "Auth:Keycloak:Authority");
+        AuthOptions.ValidateHttpsUrl(Authority, "Auth:Keycloak:Authority");
         Require(Audience, "Auth:Keycloak:Audience");
-        Require(JwksUrl, "Auth:Keycloak:JwksUrl");
+        AuthOptions.ValidateHttpsUrl(JwksUrl, "Auth:Keycloak:JwksUrl");
         Require(ClaimMapping.UserId, "Auth:Keycloak:ClaimMapping:UserId");
 
         if (!Authority.Contains("/realms/", StringComparison.Ordinal))
