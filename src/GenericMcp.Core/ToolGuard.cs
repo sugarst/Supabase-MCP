@@ -73,6 +73,8 @@ public sealed class ToolGuard(IAuditSink audit, IRateLimiter rateLimiter)
             catch (Exception) when (!ct.IsCancellationRequested)
             {
                 Failures.Add(1);
+                span?.SetStatus(ActivityStatusCode.Error, "audit_unavailable");
+                Duration.Record(ElapsedMs(started), new("tool", toolName), new("outcome", "audit_unavailable"));
                 throw new InvalidOperationException("写入审计不可用，操作未执行。");
             }
         }
@@ -112,10 +114,14 @@ public sealed class ToolGuard(IAuditSink audit, IRateLimiter rateLimiter)
     private static readonly System.Diagnostics.Metrics.Meter Meter = new("GenericMcp.Core");
     private static readonly System.Diagnostics.Metrics.Counter<long> Failures =
         Meter.CreateCounter<long>("mcp.audit.failures");
+    private static readonly System.Diagnostics.Metrics.Histogram<double> Duration =
+        Meter.CreateHistogram<double>("mcp.tool.duration", "ms");
     private static readonly TimeSpan AuditTimeout = TimeSpan.FromSeconds(2);
 
     private async Task ReportAsync(AuditRecord record)
     {
+        var outcome = record.Success ? "ok" : record.Error ?? "failed";
+        Duration.Record(record.DurationMs, new("tool", record.ToolName), new("outcome", outcome));
         using var deadline = new CancellationTokenSource(AuditTimeout);
         try
         {

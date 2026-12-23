@@ -30,6 +30,32 @@ public class ToolGuardTests
         }));
 
     [Fact]
+    public async Task DurationMetric_OnlyExposesToolAndClassifiedOutcome()
+    {
+        using var listener = new System.Diagnostics.Metrics.MeterListener();
+        var events = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        listener.InstrumentPublished = (instrument, receiver) =>
+        {
+            if (instrument.Meter.Name == "GenericMcp.Core" && instrument.Name == "mcp.tool.duration")
+                receiver.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<double>((_, _, tags, _) =>
+        {
+            var fields = tags.ToArray();
+            if (fields.Any(t => t.Key == "tool" && Equals(t.Value, "metric_probe")))
+                events.Enqueue(string.Join(",", fields.Select(t => $"{t.Key}={t.Value}")));
+        });
+        listener.Start();
+        using var limiter = CreateLimiter(1);
+        var guard = new ToolGuard(new CollectingAuditSink(), limiter);
+        var ct = TestContext.Current.CancellationToken;
+        await guard.RunAsync("metric_probe", null, "private", true, _ => Task.FromResult("secret"), ct);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            guard.RunAsync("metric_probe", null, "private", true, _ => Task.FromResult("secret"), ct));
+        Assert.Equal(["tool=metric_probe,outcome=ok", "tool=metric_probe,outcome=rate_limited"], events.ToArray());
+    }
+
+    [Fact]
     public async Task RunAsync_WritesSuccessAudit()
     {
         var sink = new CollectingAuditSink();

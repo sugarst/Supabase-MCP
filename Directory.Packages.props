@@ -16,6 +16,8 @@
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
     <PackageVersion Include="ModelContextProtocol.Core" Version="2.5.0" />
     <PackageVersion Include="Npgsql" Version="10.0.4" />
+    <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.21.0" />
+    <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.21.0" />
     <PackageVersion Include="Supabase.Postgrest" Version="8.19.0" />
     <PackageVersion Include="Supabase" Version="8.19.0" />
     <PackageVersion Include="System.Threading.RateLimiting" Version="10.0.16" />

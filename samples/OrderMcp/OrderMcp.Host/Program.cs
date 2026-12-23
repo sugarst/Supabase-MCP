@@ -1,3 +1,6 @@
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
@@ -11,6 +14,16 @@ using ModelContextProtocol.Server;
 using OrderMcp.Host;
 
 var builder = WebApplication.CreateBuilder(args);
+if (builder.Configuration["SecretsDirectory"] is { } directory)
+    builder.Configuration.AddKeyPerFile(directory, optional: false, reloadOnChange: false);
+
+// Only export our bounded tool dimensions. Never auto-collect URLs, headers or request bodies.
+if (builder.Configuration.GetValue<bool>("Telemetry:Enabled"))
+    builder.Services.AddOpenTelemetry()
+        .ConfigureResource(resource => resource.AddService("order"))
+        .WithTracing(t => t.AddSource("GenericMcp.Core").AddOtlpExporter())
+        .WithMetrics(m => m.AddMeter("GenericMcp.Core").AddOtlpExporter());
+
 var config = builder.Configuration;
 var auth = new AuthOptions();
 auth.Supabase.Issuer = config["Delegation:Issuer"] ?? "";
@@ -29,10 +42,26 @@ var auditKey = config["Audit:OrderIngressKey"];
 if (auditKey is not { Length: 64 } || !auditKey.All(char.IsAsciiHexDigit))
     throw new InvalidOperationException("An independent audit workload key is required.");
 builder.Services.AddSingleton<LoggingAuditSink>();
+var tls = config["Delegation:CertificateDirectory"];
+if (tls is null && !builder.Environment.IsDevelopment())
+    throw new InvalidOperationException("A workload certificate directory is required.");
+HttpClientHandler WorkloadHandler()
+{
+    var handler = new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false };
+    if (tls != null)
+        handler.ClientCertificates.Add(System.Security.Cryptography.X509Certificates.X509Certificate2.CreateFromPemFile(
+            Path.Combine(tls, "tls.crt"), Path.Combine(tls, "tls.key")));
+    return handler;
+}
 builder.Services.AddHttpClient("audit", http => http.BaseAddress = endpoint)
-    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+    .ConfigurePrimaryHttpMessageHandler(WorkloadHandler);
 builder.Services.AddSingleton<IAuditSink>(sp => new OrderAuditSink(sp.GetRequiredService<IHttpClientFactory>(),
     sp.GetRequiredService<LoggingAuditSink>(), auditKey));
+var limits = config.GetSection(RateLimitOptions.SectionName).Get<RateLimitOptions>() ?? new();
+limits.Validate();
+if (!limits.Enabled)
+    throw new InvalidOperationException("Order rate limiting is required.");
+builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(limits));
 builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
 builder.Services.AddSingleton<ToolGuard>();
 var exchangeClient = config["Delegation:ExchangeClient"];
@@ -50,7 +79,7 @@ builder.Services.AddHttpClient<GenericOrdersClient>(http =>
         http.BaseAddress = endpoint;
         if (workloadKey != null) http.DefaultRequestHeaders.Add("X-Order-Workload", workloadKey);
     })
-    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
+    .ConfigurePrimaryHttpMessageHandler(WorkloadHandler);
 builder.Services.AddMcpServer().WithHttpTransport(o => o.Stateless = true)
     .WithTools<OrderTools>()
     .WithRequestFilters(f => f.AddCallToolFilter(next => (context, ct) =>
