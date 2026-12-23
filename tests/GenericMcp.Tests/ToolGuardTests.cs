@@ -49,7 +49,7 @@ public class ToolGuardTests
         var record = Assert.Single(sink.Records);
         Assert.True(record.Success);
         Assert.Equal("run_sql", record.ToolName);
-        Assert.Equal("select 1", record.Parameters);
+        Assert.Null(record.Parameters);
         Assert.Null(record.Error);
     }
 
@@ -68,7 +68,7 @@ public class ToolGuardTests
 
         var record = Assert.Single(sink.Records);
         Assert.False(record.Success);
-        Assert.Equal("boom", record.Error);
+        Assert.Equal("failed", record.Error);
     }
 
     [Fact]
@@ -89,7 +89,7 @@ public class ToolGuardTests
         Assert.Contains("频繁", ex.Message, StringComparison.Ordinal);
         Assert.Equal(2, sink.Records.Count);
         Assert.False(sink.Records[1].Success);
-        Assert.Contains("rate limited", sink.Records[1].Error!, StringComparison.Ordinal);
+        Assert.Contains("rate_limited", sink.Records[1].Error!, StringComparison.Ordinal);
     }
 
     [Fact]

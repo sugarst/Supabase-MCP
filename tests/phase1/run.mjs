@@ -210,7 +210,7 @@ try {
         mkdirSync(dir,{recursive:true});
         writeFileSync(dir+'/'+mode+'.txt',result+'\n');
         const logs=docker(['logs',name(alias)])+docker(['logs',name(alias+'b')]);
-        assert.match(logs,/tool=delete_orders .*ok=True .*confirmationId=[\w-]{22}/i);
+        assert.match(logs,/tool=delete_orders .*ok=True .*confirmed=True/i);
         assert.match(logs,/tool=run_sql .*ok=True/i);
         assert.match(logs,/tool=run_sql .*ok=False/i);
 

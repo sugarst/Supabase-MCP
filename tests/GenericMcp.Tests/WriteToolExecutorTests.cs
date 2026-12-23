@@ -214,7 +214,7 @@ public class WriteToolExecutorTests
         Assert.Equal(1, executed);
         Assert.Equal(2, h.Audit.Records.Count);
         Assert.False(h.Audit.Records[1].Success);
-        Assert.Contains("已被使用", h.Audit.Records[1].Error, StringComparison.Ordinal);
+        Assert.Equal("failed", h.Audit.Records[1].Error);
     }
 
     [Theory]

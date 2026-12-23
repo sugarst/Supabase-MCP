@@ -63,7 +63,13 @@ internal static class McpEndpoints
                 var requestServices = context.Services!;
                 var principal = await requestServices.GetRequiredService<ICurrentPrincipalAccessor>().GetRequiredAsync(ct);
                 var name = context.Params.Name;
-                var roles = await ToolAuthorization.ResolveAsync(requestServices, principal, ct);
+                ToolRoles roles;
+                try { roles = await ToolAuthorization.ResolveAsync(requestServices, principal, ct); }
+                catch
+                {
+                    await requestServices.GetRequiredService<ToolGuard>().ReportAccessFailureAsync(true, principal);
+                    throw;
+                }
                 if (ToolAuthorization.Allows(name, roles, features, principal, tables))
                     return await next(context, ct);
 
@@ -111,6 +117,9 @@ internal static class McpEndpoints
         {
             branch.Use(async (context, next) =>
             {
+                Task Reject(bool unavailable = false) =>
+                    context.RequestServices.GetService<ToolGuard>()?.ReportAccessFailureAsync(unavailable)
+                    ?? Task.CompletedTask;
                 try
                 {
                     var accessor = context.RequestServices.GetRequiredService<ICurrentPrincipalAccessor>();
@@ -119,6 +128,7 @@ internal static class McpEndpoints
                     if (roles is not [{ Value: "authenticated" }])
                     {
                         context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                        await Reject();
                         return;
                     }
                 }
@@ -126,12 +136,14 @@ internal static class McpEndpoints
                 {
                     context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                     context.Response.Headers.WWWAuthenticate = "Bearer";
+                    await Reject();
                     return;
                 }
                 catch (Exception ex) when (ex is HttpRequestException ||
                     (ex is OperationCanceledException && !context.RequestAborted.IsCancellationRequested))
                 {
                     context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                    await Reject(true);
                     return;
                 }
 

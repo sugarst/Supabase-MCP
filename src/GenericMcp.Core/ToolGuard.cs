@@ -8,7 +8,7 @@ namespace GenericMcp.Core;
 /// <summary>
 /// 工具调用守卫：统一处理限流与审计，让工具方法只关注业务逻辑。
 /// <para>
-/// 审计保证"谁调了什么、参数摘要、耗时、结果"可追溯；
+/// 审计记录调用标识、耗时和结果类别，排除参数与异常原文。
 /// 限流避免单个用户或并发把数据库打满。
 /// </para>
 /// </summary>
@@ -19,7 +19,7 @@ public sealed class ToolGuard(IAuditSink audit, IRateLimiter rateLimiter)
     /// </summary>
     /// <param name="toolName">工具名，写入审计记录。</param>
     /// <param name="principal">调用者身份，可为 null（未认证场景）。</param>
-    /// <param name="parameters">参数摘要来源，内部会截断与单行化。</param>
+    /// <param name="parameters">保留接口兼容，默认不记录。</param>
     /// <param name="rateLimited">是否对该工具启用限流（run_sql 等重操作应启用）。</param>
     /// <param name="action">实际业务逻辑。</param>
     /// <param name="ct">取消令牌。</param>
@@ -45,78 +45,89 @@ public sealed class ToolGuard(IAuditSink audit, IRateLimiter rateLimiter)
         string? confirmationId = null)
     {
         var started = Stopwatch.GetTimestamp();
-        var summary = AuditRecord.Summarize(parameters);
+        using var span = ActivitySource.StartActivity("mcp.tool");
+        span?.SetTag("mcp.tool.name", toolName);
         var userId = principal?.UserId;
-        var tenantId = principal?.TenantId;
+        var reference = confirmationId is null ? null :
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+                System.Text.Encoding.UTF8.GetBytes(confirmationId)));
+        var record = new AuditRecord(toolName, userId, principal?.TenantId, null, false, 0,
+            null, DateTimeOffset.UtcNow, reference) { Issuer = principal?.Claims.FindFirst("iss")?.Value };
 
-        ToolRateLimitLease? lease = null;
-        if (rateLimited)
+        using var lease = rateLimited ? await rateLimiter.AcquireAsync(userId ?? "anonymous", ct) : null;
+        if (lease is { IsAcquired: false })
         {
-            lease = await rateLimiter.AcquireAsync(userId ?? "anonymous", ct);
-            if (!lease.IsAcquired)
+            await ReportAsync(record with { Error = "rate_limited", DurationMs = ElapsedMs(started) });
+            throw new InvalidOperationException($"调用过于频繁，请 {lease.RetryAfter.TotalSeconds:F0} 秒后重试。");
+        }
+
+        if (reference is not null && audit is IDurableAuditSink)
+        {
+            // Fail closed before consuming the confirmation or sending DML.
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(AuditTimeout);
+            try
             {
-                var retryAfter = lease.RetryAfter;
-
-                await audit.WriteAsync(
-                    new AuditRecord(
-                        toolName,
-                        userId,
-                        tenantId,
-                        summary,
-                        Success: false,
-                        ElapsedMs(started),
-                        $"rate limited (retry after {retryAfter.TotalSeconds:F0}s)",
-                        DateTimeOffset.UtcNow,
-                        confirmationId),
-                    ct);
-
-                throw new InvalidOperationException(
-                    $"调用过于频繁，请 {retryAfter.TotalSeconds:F0} 秒后重试。");
+                await audit.WriteAsync(record with { Phase = "intent" }, deadline.Token).WaitAsync(deadline.Token);
+            }
+            catch (Exception) when (!ct.IsCancellationRequested)
+            {
+                Failures.Add(1);
+                throw new InvalidOperationException("写入审计不可用，操作未执行。");
             }
         }
 
+        T result;
         try
         {
-            var result = await action(ct);
-
-            await audit.WriteAsync(
-                new AuditRecord(
-                    toolName,
-                    userId,
-                    tenantId,
-                    summary,
-                    Success: true,
-                    ElapsedMs(started),
-                    Error: null,
-                    DateTimeOffset.UtcNow,
-                    confirmationId),
-                ct);
-
-            return result;
+            ct.ThrowIfCancellationRequested();
+            result = await action(ct);
         }
         catch (Exception ex)
         {
-            await audit.WriteAsync(
-                new AuditRecord(
-                    toolName,
-                    userId,
-                    tenantId,
-                    summary,
-                    Success: false,
-                    ElapsedMs(started),
-                    ex.Message,
-                    DateTimeOffset.UtcNow,
-                    confirmationId),
-                ct);
-
+            var code = ex switch
+            {
+                UnauthorizedAccessException => "denied",
+                OperationCanceledException => "cancelled",
+                _ => "failed"
+            };
+            span?.SetStatus(ActivityStatusCode.Error, code);
+            await ReportAsync(record with { Error = reference is null ? code : "outcome_unknown",
+                Timestamp = DateTimeOffset.UtcNow, DurationMs = ElapsedMs(started) });
             throw;
         }
-        finally
+
+        // Never reclassify completed business operations as failures if the audit sink fails.
+        await ReportAsync(record with { Success = true, Timestamp = DateTimeOffset.UtcNow, DurationMs = ElapsedMs(started) });
+        return result;
+    }
+
+    /// <summary>记录守卫执行前的身份拒绝或依赖故障，不读取请求参数。</summary>
+    public Task ReportAccessFailureAsync(bool unavailable, AuthenticatedPrincipal? principal = null) =>
+        ReportAsync(new AuditRecord("auth/access", principal?.UserId, principal?.TenantId, null, false,
+            0, unavailable ? "unavailable" : "denied", DateTimeOffset.UtcNow)
+            { Issuer = principal?.Claims.FindFirst("iss")?.Value });
+
+    private static readonly ActivitySource ActivitySource = new("GenericMcp.Core");
+    private static readonly System.Diagnostics.Metrics.Meter Meter = new("GenericMcp.Core");
+    private static readonly System.Diagnostics.Metrics.Counter<long> Failures =
+        Meter.CreateCounter<long>("mcp.audit.failures");
+    private static readonly TimeSpan AuditTimeout = TimeSpan.FromSeconds(2);
+
+    private async Task ReportAsync(AuditRecord record)
+    {
+        using var deadline = new CancellationTokenSource(AuditTimeout);
+        try
         {
-            lease?.Dispose();
+            await audit.WriteAsync(record, deadline.Token).WaitAsync(deadline.Token);
+        }
+        catch (Exception)
+        {
+            Failures.Add(1);
+            Activity.Current?.AddEvent(new ActivityEvent("audit.delivery_failed"));
+            Trace.TraceWarning("MCP audit delivery failed call={0}", record.CallId);
         }
     }
 
-    private static long ElapsedMs(long started) =>
-        (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+    private static long ElapsedMs(long started) => (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
 }

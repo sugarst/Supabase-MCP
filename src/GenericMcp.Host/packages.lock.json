@@ -373,7 +373,7 @@
       "genericmcp.tools": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Core": "[0.2.0, )",
+          "GenericMcp.Core": "[0.3.0, )",
           "ModelContextProtocol.Core": "[2.5.0, )",
           "Supabase.Postgrest": "[8.19.0, )"
         }

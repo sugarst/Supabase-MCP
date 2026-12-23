@@ -13,7 +13,7 @@
 | `GenericMcp.Core.Auth` | `IAuthProvider` / `SupabaseAuthProvider` / `KeycloakAuthProvider` | 双模式鉴权，`Auth:Mode` 单值枚举保证互斥 |
 | `GenericMcp.Core.Auth` | `AuthenticatedPrincipal` / `ICurrentPrincipalAccessor` | 与身份源无关的统一身份主体 |
 | `GenericMcp.Core.RateLimiting` | `IRateLimiter` / `ToolRateLimiter` | 按用户分区的滑动窗口限流 + 全局并发上限 |
-| `GenericMcp.Core.Auditing` | `IAuditSink` / `AuditRecord` / `LoggingAuditSink` | 工具调用审计：谁调了什么、参数摘要、耗时、成功与否 |
+| `GenericMcp.Core.Auditing` | `IAuditSink` / `IDurableAuditSink` / `AuditRecord` | 守卫记录调用、跟踪标识及分类结果。日志排除用户、参数、确认值与异常原文 |
 | `GenericMcp.Core.Csv` | `CsvWriter` / `JsonToCsv` / `ExportQueryBuilder` | CSV 导出：RFC 4180 转义、公式注入中和、导出 SQL 安全拼装 |
 
 ## 快速接入
@@ -29,7 +29,7 @@ services.AddSingleton<IAuthProvider, SupabaseAuthProvider>();   // 或 KeycloakA
 
 // 3) 能力层
 services.AddSingleton<ISchemaIntrospector, SchemaIntrospector>();
-// 使用 0.2.0 的执行器需先注册宿主的 IPostgrestGateway 实现、ISchemaIntrospector 与 DatabaseOptions。
+// 使用执行器需先注册宿主的 IPostgrestGateway 实现、ISchemaIntrospector 与 DatabaseOptions。
 services.AddSingleton<ISqlExecutor, PostgrestRpcSqlExecutor>();
 services.AddSingleton<IAuditSink, LoggingAuditSink>();
 services.AddSingleton<IRateLimiter, ToolRateLimiter>();
@@ -49,6 +49,8 @@ public async Task<string> MyTool(string arg, CancellationToken ct = default) =>
         action: innerCt => DoWorkAsync(arg, innerCt),
         ct);
 ```
+
+0.3.0 起，守卫保留 parameters 入参以兼容旧代码，但不会传给审计接收端。ConfirmationId 改为 SHA-256 摘要。实现 IDurableAuditSink 时，带确认值的操作先写 intent，失败则阻止执行。结果投递失败只计入 mcp.audit.failures，需独立核对未闭合意图。自定义接收端必须对身份字段脱敏，禁止直接序列化整个 AuditRecord。
 
 ## 依赖
 

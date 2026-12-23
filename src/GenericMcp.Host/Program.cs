@@ -70,7 +70,18 @@ builder.Services.AddHttpClient(SupabaseClientProvider.HttpClientName)
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 builder.Services.AddSingleton<SupabaseClientProvider>();
 builder.Services.AddSingleton<IPostgrestTableGateway, SupabaseTableGateway>();
-builder.Services.AddSingleton<IAuditSink, LoggingAuditSink>();
+builder.Services.AddSingleton<LoggingAuditSink>();
+var auditConnection = builder.Configuration["Audit:ConnectionString"];
+var auditKey = builder.Configuration["Audit:CorrelationKey"];
+if (auditConnection is not null || auditKey is not null || builder.Configuration.GetValue<bool>("Audit:Required"))
+{
+    if (string.IsNullOrWhiteSpace(auditConnection))
+        throw new InvalidOperationException("持久审计缺少独立连接配置。");
+    builder.Services.AddSingleton<IAuditSink>(sp => new PostgresAuditSink(auditConnection, auditKey,
+        builder.Environment.IsDevelopment(), sp.GetRequiredService<LoggingAuditSink>()));
+}
+else
+    builder.Services.AddSingleton<IAuditSink>(sp => sp.GetRequiredService<LoggingAuditSink>());
 builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
 builder.Services.AddSingleton<ToolGuard>();
 builder.Services.AddSingleton<ISchemaIntrospector, SchemaIntrospector>();
@@ -97,6 +108,9 @@ if (features.Extended)
 builder.Services.AddToolCatalog(features);
 
 var app = builder.Build();
+var audit = app.Services.GetRequiredService<IAuditSink>();
+if (app.Configuration["Audit:OrderIngressKey"] is { } ingressKey)
+    app.UseOrderAudit(ingressKey, audit);
 var pathBase = builder.Configuration["Mcp:PathBase"]?.TrimEnd('/') ?? "";
 if (pathBase.Length > 0 && (!pathBase.StartsWith('/') || pathBase.Length == 1 ||
     !pathBase.Skip(1).All(c => char.IsAsciiLetterOrDigit(c) || c == '-')))
