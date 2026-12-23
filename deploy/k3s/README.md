@@ -2,6 +2,8 @@
 
 MCP 部署在 Traefik 已监听的 `supabase` 命名空间，入口是 `https://mcp.example.invalid:30443/mcp`。客户端需将该域名解析到 `192.0.2.10`，并信任现有内网 CA。服务通过 `AuthServer` 模式使用集群现有的 Supabase HS256 用户令牌。
 
+> **部署范围**　此目录维护第一阶段单一 Generic Host。Kustomize 固定的镜像摘要与当前工作树是两个独立版本。此清单不安装第二阶段的 GatewayClass、MCPRoute、Order、委托适配器或采集器，不创建审计登录，也不执行 010、011。第二阶段请按[隔离验收手册](../../docs/第二阶段-P1工程治理与隔离验收.md)复现。
+
 ## 部署资源
 
 - [Kustomization](kustomization.yaml) 固定私有 Harbor 的 Linux/amd64 镜像摘要，管理工作负载、Service、HTTPRoute 和 NetworkPolicy。
@@ -9,7 +11,7 @@ MCP 部署在 Traefik 已监听的 `supabase` 命名空间，入口是 `https://
 - `supabase/generic-mcp-ca` ConfigMap 的 `example-ca.crt` 是内网 CA 公钥证书。镜像使用现有 `supabase/registry-pull` 拉取。
 - `supabase/generic-mcp-runtime` Secret 仅需要 `Supabase__AnonKey` 和 `Database__ReadOnlyConnectionString`。连接使用 `supabase-db.supabase.svc.cluster.local:5432`、`mcp_readonly` 和 `SSL Mode=VerifyFull`，根证书路径为 `/etc/generic-mcp/ca/example-ca.crt`。
 - `generic-mcp-data` 是专用运行时 Secret。Host 只取 `confirmation`，Pod 内的 PostgREST 只取 `postgrest` 连接串和 `sb-rest` 中已有的 HS256 验签密钥。Host 不持有签名密钥或服务角色密钥。
-- 同一个 Pod 只有一个 MCP 进程。PostgREST 的数据端口为 `127.0.0.1:3000`，探针端口 3001 不由 Service 发布。Service 只发布 8080。HTTPRoute 仅匹配 MCP 域名，未知路径交给 Host 返回 404，避免旧客户端请求落到共享网关的通配站点。
+- [工作负载清单](workload.yaml) 打开 Extended、RunSql、Crud.Write，配置私有桶和只读函数，关闭 AdminTools。是否能调用还取决于角色、白名单和数据库策略。同一个 Pod 只有一个 MCP 进程。PostgREST 的数据端口为 `127.0.0.1:3000`，探针端口 3001 不由 Service 发布。Service 只发布 8080。HTTPRoute 仅匹配 MCP 域名，未知路径交给 Host 返回 404，避免旧客户端请求落到共享网关的通配站点。
 
 ## 数据库
 
@@ -47,7 +49,7 @@ where issuer=:'issuer' and subject=:'subject'::uuid and role_name='writer';
 
 本集群的 issuer 是 `https://supabase.example.invalid:30443`，不带尾斜杠。角色与工具映射见[项目说明](../../README.md#统一入口与工具权限)。每名用户可分配多行。移除授权后用相同令牌重新列出工具，验证直接调用也被拒绝。删除或迁移业务用户时同步清理其已分配角色。
 
-`mcp_readonly` 只读白名单、授权映射与元数据。专用 PostgREST 以 `mcp_gateway` 登录，在每次请求中切换为 `authenticated`，沿用原用户令牌。009 对订单 DML、结构化查询与确认 RPC 额外限制会话登录身份和角色。公共 REST 登录不满足条件。仅暴露 `public`，禁止把 `mcp_private` 加入 PostgREST 数据架构。
+`mcp_readonly` 承担白名单、授权映射和元数据读取。为内省授予的业务表 SELECT 仍受 RLS 约束，不能用于代查用户数据。专用 PostgREST 以 `mcp_gateway` 登录，在每次请求中切换为 `authenticated`，沿用原用户令牌。009 对订单 DML、结构化查询与确认 RPC 额外限制会话登录身份和角色。公共 REST 登录不满足条件。仅暴露 `public`，禁止把 `mcp_private` 加入 PostgREST 数据架构。
 
 数据库原生 TLS 证书由 `supabase/generic-mcp-postgres-tls` 保存。证书和私钥位于数据库数据卷的 `generic-mcp-tls/` 中，私钥仅 PostgreSQL 可读。由数据库管理员应用 [postgres-tls.sql](postgres-tls.sql) 后热加载。该脚本为 PostgreSQL 启用 TLS 连接能力，现有客户端仍可使用其原有连接模式。 [PostgreSQL TLS 文档](https://www.postgresql.org/docs/17/ssl-tcp.html)
 
@@ -66,7 +68,7 @@ kubectl --kubeconfig $kubeconfig apply -k deploy/k3s
 kubectl --kubeconfig $kubeconfig -n supabase rollout status deployment/generic-mcp
 ```
 
-验收时检查 `/healthz` 显示 AuthServer、匿名 `/mcp` 返回 401、旧 `/extended/mcp` 与 `/extended/healthz` 均为 404。核对两个真实用户的目录、查询和 CSV。用 MRTR 客户端验证确认、取消、重放与撤权。检查 `pg_stat_ssl` 中 `mcp_readonly` 与 `mcp_gateway` 两类连接。详见[验收记录](../../docs/第一阶段-配置与验收.md)。
+验收时检查 `/healthz` 的 `supabaseTokenValidation` 为 `AuthServer`（仅表示进程与开关状态），再确认匿名 `/mcp` 返回 401、旧 `/extended/mcp` 与 `/extended/healthz` 均为 404。核对两个真实用户的目录、查询和 CSV。用 MRTR 客户端验证确认、取消、重放与撤权。检查 `pg_stat_ssl` 中 `mcp_readonly` 与 `mcp_gateway` 两类连接。详见[验收记录](../../docs/第一阶段-配置与验收.md)。
 
 ## 停写与回退
 

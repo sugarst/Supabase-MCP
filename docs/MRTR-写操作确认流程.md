@@ -10,36 +10,24 @@
 
 | 类型 | 是否经确认 | 说明 |
 | --- | --- | --- |
-| 读工具（`list_` / `get_` / `count_` / `export_..._csv`） | 否 | 只读，走 `Features:Crud:Read` |
+| 读工具（`list_` / `get_` / `count_` / `export_..._csv`） | 否 | 按表读取由 `Features:Crud:Read` 控制，按表导出另需 `Features:ExportCsv` |
 | 写工具（`insert_` / `update_` / `delete_`） | **是（每次）** | 需启用扩展和写入、数据库 RLS、白名单 `allow_write=true`、已生成写工具、客户端支持 MRTR 且调用方没有只读限制 |
 
 任意一项不满足都会在执行前被拒绝，**不会静默放行**。
 
-## 2. 三轮交互
+## 2. 两次工具调用与一次用户确认
 
-```text
-[第一轮] Agent → MCP：tools/call delete_orders { id }
-  工具校验 Features:Crud:Write、allow_write、参数 → 不执行任何写操作
-  抛 InputRequiredException：
-    requestState = <HMAC 令牌：uid + tool + 参数哈希 + tenant + exp + nonce>
-    inputRequests = { "confirm": elicitation/create 表单（message + boolean confirm，默认不勾选） }
-
-[第二轮] 客户端 → 用户：弹出确认表单 → 用户确认 / 取消
-
-[第三轮] 客户端 → MCP：重发同一个 tools/call delete_orders { id }
-  params.requestState = 第一轮令牌
-  params.inputResponses = { "confirm": { "action": "accept", "content": { "confirm": true } } }
-  服务端：
-    1) 读取 confirm 对应的确认结果，仅接受 accept 和显式布尔值 true
-    2) 校验令牌：签名、过期、uid/tool/租户/参数哈希全部一致
-    3) 消费已验证的 nonce，包括用户取消的请求。未确认则终止
-    4) 经 ToolGuard 执行写操作：限流 + 审计（含 ConfirmationId）+ 用户 JWT 透传（RLS 生效）
-```
+1. 客户端调用写工具。Host 检查工具角色、写开关、协议与表授权，扩展模式将首轮校验记为 `<工具名>.confirm`。返回 `input_required`、`requestState` 和默认未勾选的确认表单。此时没有业务写入。
+2. 客户端展示表名、操作和参数，用户明确同意或取消。不得替用户默认选择同意。
+3. 客户端再次调用同一工具，保持参数不变，原样传回 `params.requestState`，并在 `params.inputResponses.confirm` 中提交用户的实际决定。确认要求 `action=accept` 且 `content.confirm` 为布尔值 `true`。
+4. [WriteToolExecutor](../src/GenericMcp.Tools/WriteToolExecutor.cs) 重新检查权限与白名单，校验令牌绑定并在进程内消费 nonce。随后 [ToolGuard](../src/GenericMcp.Core/ToolGuard.cs) 限流。只有用户已确认且启用持久审计时，才先写入 intent。
+5. 扩展模式在动作内调用 `mcp_consume_confirmation` 消费共享 nonce。有效但取消的请求也走此步骤，随后终止。只有确认通过且消费成功才执行 DML。结果审计另行写入。进程内校验、共享消费、审计和业务写入并非一个事务。
 
 ## 3. 协议与客户端要求
 
-- **协议版本**：MRTR 自 MCP `2026-07-28` 起提供。该版本是**无状态协议**：不需要 `initialize`，
-  通过 `server/discover` 或在每个请求的 `params._meta` 中携带：
+### 直连 Generic Host
+
+[第一阶段客户端](../tests/phase1/client.mjs) 的写测试直接向 `/mcp` 提交 `tools/call`。不依赖初始化会话，在 `params._meta` 中携带以下字段。
 
 ```json
 {
@@ -52,6 +40,21 @@
 - **旧协议或不支持 MRTR 的客户端** 会在写入前被拒绝。
 - 确认表单是 **form elicitation**：客户端需展示 `message` 与 `confirm` 布尔项；`action=accept` 且
   `content.confirm=true` 才算确认（`confirm=false` / `decline` / `cancel` 均视为取消）。
+
+### 第二阶段隔离网关
+
+默认只读。`Run-Lab.ps1 -Mrtr` 才追加写工具到精确的路由白名单并启用委托写开关。要求入口身份同时满足 `generic.read`、`generic.write`、`pilot=enabled`、`writer=enabled`，还须通过数据面的角色与 RLS。仅有写 scope 不足以获取写权限。
+
+[网关协议测试](../tests/p1/write.mjs) 先用 SDK 建立网关会话，再向 `/pilot/mcp` 发送两轮请求。保留前述元数据和当前用户的 Bearer，另带以下请求头。工具名前缀和请求体必须一致。
+
+```http
+Mcp-Session-Id: <当前网关会话>
+Mcp-Protocol-Version: 2026-07-28
+Mcp-Method: tools/call
+Mcp-Name: generic__insert_orders
+```
+
+Agent Router 1.3.0 在本项目的无会话写测试中返回 `400 missing session ID`。确认时可重建授权会话，但必须保持原主体、工具名、参数和有效确认状态。适配器还会对每次入口与兑换请求的参数、确认状态和响应进行比对。验收证据见 [P1](第二阶段-P1工程治理与隔离验收.md#写操作验证)。
 
 ## 4. 令牌设计
 
@@ -76,14 +79,14 @@
 }
 ```
 
-- `Secret` 缺失/短于 32 字符、`TtlSeconds` 越界 → 启动 fail-fast
+- 仅在 `Features:Extended` 和 `Features:Crud:Write` 同时启用时执行启动校验。`Secret` 缺失/短于 32 字符、`TtlSeconds` 越界 → 启动 fail-fast
 - 按[统一部署说明](../deploy/k3s/README.md)安装 006、007 和 009。writer 可新增和更新，删除须 admin。两轮请求均检查当前授权，撤权后旧确认不能继续写入。
 - `mcp_exposed_tables.allow_write` 默认 `false`；为 `false` 时运行期写工具也会拒绝（可即时收紧）
 
 ## 6. 审计
 
 - Core 0.3.0 将确认流水转为 SHA-256 摘要。日志仅记录工具、成功标记、阶段、调用 ID、trace、耗时及是否带确认。错误用类别表示，排除异常原文。
-- 可选持久化审计下，确认通过后先写 intent，再消费 nonce 并发起业务操作。无法记录意图时拒绝执行。用户取消和确认校验未通过时不产生写意图。
+- 可选持久化审计下，确认通过且进程内校验完成后先写 intent，再消费数据库共享 nonce 并发起业务操作。无法记录意图时拒绝执行。用户取消和确认校验未通过时不产生写意图。
 - 已确认路径内抛错按 outcome_unknown 保守处理，可能包括重放被拒绝。成功后写结果失败时保持业务成功，按未闭合意图对账。见[隔离验收](第二阶段-隔离原型与验收.md)。
 
 ## 7. 数据面写操作
@@ -100,7 +103,7 @@
   （首轮 input_required、不支持 MRTR 拒绝、取消、参数篡改、换用户/工具、过期、功能与表开关）
 - 集成：`MrtrHttpIntegrationTests` 启动真实 Kestrel + 无状态 HTTP，按 2026-07-28 协议走通
   `delete_orders` 的"确认 → 执行 → 重放拒绝"完整闭环
-- 手工契约（与测试同构）：
+- 手工直连示例（仅在一次性测试库使用已授权 admin 和本人合成订单）。前后两次均替换示例 ID，第二次只能在用户明确同意后用首轮返回的值替换 S：
 
 ```bash
 META='"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{"elicitation":{"form":{}}},"io.modelcontextprotocol/clientInfo":{"name":"curl","version":"1"}}'
@@ -110,7 +113,7 @@ curl -s -X POST http://localhost:5180/mcp -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' -H "Authorization: Bearer $TOKEN" \
   -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"delete_orders\",\"arguments\":{\"id\":\"11111111-1111-1111-1111-111111111111\"},$META}}"
 
-# 重试：带 requestState（占位符 S）与用户确认 → 执行并返回结果
+# 第二轮调用携带 requestState（占位符 S）与用户确认，执行后返回结果
 curl -s -X POST http://localhost:5180/mcp -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' -H "Authorization: Bearer $TOKEN" \
   -d "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"delete_orders\",\"arguments\":{\"id\":\"11111111-1111-1111-1111-111111111111\"},\"requestState\":\"S\",\"inputResponses\":{\"confirm\":{\"action\":\"accept\",\"content\":{\"confirm\":true}}},$META}}"
@@ -121,4 +124,4 @@ curl -s -X POST http://localhost:5180/mcp -H 'Content-Type: application/json' \
 - MRTR 属 2026-07-28 新协议，Claude Desktop / Cursor 等客户端支持情况需联调确认；不支持时写工具会明确拒绝，读工具不受影响
 - MRTR 由 Host 执行。009 为订单增加限制性策略，要求专用 PostgREST 登录身份和对应角色。用同一用户令牌直连共享 REST 写订单会被拒绝。专用 PostgREST 仅在 Pod 内提供数据端口，客户端须可信并真实展示确认表单。
 - WorkBuddy 5.13.2 原生请求未完成 MRTR，已验证请求被拒绝。验收使用的临时适配器不随生产服务部署。见[桌面端验收](第一阶段-配置与验收.md#桌面端验收)。
-- 确认按"一次调用"生效；客户端超时重试同一请求会被视为重放而拒绝（at-most-once 语义），需重新发起确认
+- 一次性确认防止同一 nonce 重放，不能保证客户端超时即未写入。结果未知时先核对订单、确认流水与审计记录。不要自动重试或直接申请新确认。

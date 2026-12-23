@@ -1,8 +1,17 @@
 # GenericMcp — Supabase 通用 MCP
 
-`GenericMcp.Host` 通过无状态 HTTP 提供 `/mcp`。首发只注册表结构发现和按表生成的读取工具。两种可选身份源为 Supabase Auth 和 Keycloak OIDC。Host 默认通过裸 JWKS 验证签名。Supabase Auth 的旧式 HS256 用户令牌可显式选用 Auth 服务端验证。两条路径都将原始用户令牌透传给 Supabase，按数据库授权与 RLS 读取数据。
+本仓库有两条已验证的调用路径。第一阶段的单一通用服务已在 example 验收。第二阶段的网关、委托和订单核对已在隔离环境联调，尚未切换 example 入口。以下现场信息取自验收记录，不能代替实时探测。
 
-## 首发工具
+| 想做什么 | 阅读入口 |
+| --- | --- |
+| 运行默认只读 Host | [数据库基础配置](#数据库基础配置) · [配置与启动](#配置与启动) |
+| 启用第一阶段扩展或接入业务表 | [角色与开关](docs/第一阶段-配置与验收.md#配置统一服务) · [新增表](docs/SOP-新增暴露表.md) · [写入确认](docs/MRTR-写操作确认流程.md) |
+| 理解两阶段边界与待办 | [总体方案](docs/通用MCP与定开MCP系统化落地方案.md) · [架构与分步计划](docs/第二阶段-架构设计与分步实施方案.md) |
+| 复现双用户网关测试 | [两套解决方案构建与独立联调](docs/第二阶段-隔离原型与验收.md#4-在本机复现) · [k3s、MRTR 与压力测试](docs/第二阶段-P1工程治理与隔离验收.md#全量回归与复现) |
+
+`GenericMcp.Host` 提供无状态 HTTP `/mcp`，每个实例从 Supabase Auth 与 Keycloak OIDC 中选择一个身份源。默认 Supabase JWKS 模式可切换为 AuthServer 校验 HS256。直连 Host 时，数据面使用用户原始令牌。第二阶段入口令牌只用于网关授权和委托，数据面使用绑定的 Supabase 用户令牌。
+
+## 默认只读工具
 
 | 工具 | 用途 |
 | --- | --- |
@@ -20,7 +29,7 @@
 
 默认配置 `Features:Extended=false` 只提供上面的首发工具。集群开启扩展功能后，每次列目录和调用都会按已验证的 `iss`、`sub` 检查数据库授权。未分配额外角色的用户保留只读权限。角色可叠加，`read_only=true` 只保留基础工具。
 
-| 角色 | 额外工具 | 当前单独授权后的总数 |
+| 角色 | 额外工具 | 第一阶段部署单独授权后的总数 |
 | --- | --- | ---: |
 | 默认只读 | 无 | 7 |
 | `writer` | `insert_orders`、`update_orders`，逐次确认 | 9 |
@@ -28,9 +37,9 @@
 | `integrations` | 私有桶和文件列表、白名单只读函数 | 10 |
 | `admin` | 以上全部和 `delete_orders`，仍受 RLS 与写入确认约束 | 15 |
 
-当前未启用用户目录。若另行启用，还需管理员角色和主体白名单。表授权、功能开关与工具角色同时生效，工具数量会随生成的表和配置变化。
+第一阶段部署清单未启用用户目录。若另行启用，还需管理员角色和主体白名单。表授权、功能开关与工具角色同时生效，工具数量会随生成的表和配置变化。
 
-## 第一阶段验收
+## 第一阶段验收（历史基线）
 
 - MCP SDK 2.5.0，Release 全量测试 **219 项通过**。隔离环境验证 Supabase ES256、Keycloak RS256、跨副本确认与角色边界。
 - WorkBuddy 5.13.2 在同一入口识别出只读用户的 7 个工具与读写用户的 9 个工具。原生旧协议写入被拒绝。由 WorkBuddy 发起、独立 MRTR 测试客户端确认的一笔合成订单成功写入。两端复查及导出分别为 1 行和 2 行。
@@ -41,7 +50,7 @@
 Gateway API Standard 已收敛为 **v1.6.3**。本轮在临时 k3s 验证 Secret 加密与换票密钥轮换、边界 mTLS、NetworkPolicy、OTLP 和审计归档。只读网关仍是默认配置。显式启用 `-Mrtr` 后，带会话的网关新增、修改、删除、拒绝与重放测试通过。无会话写入仍受 Agent Router 1.3.0 限制。
 
 - 通用 223 项、订单 28 项、断网边界 3 组全部通过。两名合成用户使用真实登录凭据完成 SDK 验收。按本轮范围跳过 WorkBuddy。
-- 468 次短时计时调用全部通过。网关列表 P95 最大增量 229 ms，订单核对 P95 最高 465 ms。停用适配器后切换预置只读客户端路径耗时 4.743 秒。
+- 468 次短时计时调用全部通过。网关列表 P95 最大增量 229 ms，订单核对 P95 最高 465 ms。停用适配器后客户端改连预置只读实例耗时 4.743 秒。
 - example、原 `/mcp` 与 HS256 配置保持不变。详见 [P1 证据、限制与复现步骤](docs/第二阶段-P1工程治理与隔离验收.md)、[审计迁移 011](docs/migrations/011_audit_lifecycle.sql) 和 [隔离集群脚本](tests/p0/Run-Lab.ps1)。
 
 ## 第二阶段 P0 隔离验收（历史基线）
@@ -62,15 +71,16 @@ Gateway API Standard 已收敛为 **v1.6.3**。本轮在临时 k3s 验证 Secret
 
 ## 数据库基础配置
 
-example 完整部署使用[统一迁移入口](deploy/k3s/README.md#数据库)。以下为通用只读环境的基础步骤。
+第一阶段 example 部署使用[统一迁移入口](deploy/k3s/README.md#数据库)。以下为通用只读环境的基础步骤。
 
 - **新部署**依次执行 `001_exposed_tables.sql`、`002_readonly_role.sql`、`003_rls_policies.sql` 和 `005_read_only_launch.sql`。先创建实际业务表，按实际数据模型调整示例 `orders` 迁移。生产环境跳过本地种子 `000` 和旧自由 SQL 函数 `004`。
 - **已有部署**如果安装了 `004`，执行 `005` 撤销 `PUBLIC`、`anon` 和 `authenticated` 的旧 RPC 执行权。迁移检查调用者是否仍通过继承取得执行权。
+- **第二阶段持久审计**在 009 后执行 [010](docs/migrations/010_audit_events.sql)，需要归档和开放意图视图时再执行 [011](docs/migrations/011_audit_lifecycle.sql)。两者都不在 `deploy/k3s/unified.sql` 内。参见[权限与对账](docs/第二阶段-隔离原型与验收.md#3-审计与迁移)。
 - 示例 `orders` 的读权限同时匹配用户 ID 和租户。对于带租户的行，JWT 必须带可信的 `tenant_id` 且值相符。无租户的行要求调用者没有租户，并匹配行属主。每张新增业务表都需要配置自己的授权与 RLS。其 Schema 元数据需要对 `mcp_readonly` 可见。 [迁移目录](docs/migrations) · [新增暴露表 SOP](docs/SOP-新增暴露表.md)
 
 ## 构建与依赖管理
 
-五个项目从 [Directory.Build.props](Directory.Build.props) 继承 .NET 10、可空检查、隐式 using 和依赖锁文件配置。Host 通过 Tools 引用 Core，Generator 直接引用 Core。Tests 只引用 Host 与 Generator。调整这些路径时需同时检查受传递引用影响的项目。
+主解决方案的五个项目从 [Directory.Build.props](Directory.Build.props) 继承 .NET 10、可空检查、隐式 using 和依赖锁文件配置。Host 通过 Tools 引用 Core，Generator 直接引用 Core。Tests 只引用 Host 与 Generator。独立的 [OrderMcp.slnx](samples/OrderMcp/OrderMcp.slnx) 另有 Host 与 Tests 两个项目。订单 Host 通过本地 NuGet 源消费 Core 0.3.0。`dotnet test GenericMcp.slnx` 不含订单测试或 Node 回归。
 
 - [Directory.Packages.props](Directory.Packages.props) 统一维护直接包版本。各项目仅声明所需包名。Core 保留独立的打包版本，不全局提升传递依赖。
 - [NuGet.Config](NuGet.Config) 在主解决方案仅启用 nuget.org。订单原型另用[专属配置](samples/OrderMcp/NuGet.Config)将 GenericMcp.Core 映射到本地候选包源。凭据留在开发机或 CI。
@@ -92,6 +102,8 @@ example 完整部署使用[统一迁移入口](deploy/k3s/README.md#数据库)�
 | `Mcp__PathBase` | 可选单段路径前缀。统一部署留空，保留 `/mcp` 和 `/healthz` |
 | `Supabase__UsePostgrestSidecar` | 默认关闭。仅在 Pod 内已部署独立 PostgREST 时开启，数据请求使用 `127.0.0.1:3000` |
 
+可选的 `SecretsDirectory` 指向已挂载的密钥目录，文件名用双下划线分层，例如 `Confirmation__Secret`。文件配置在默认配置源之后加载，启动后不自动重读。`Telemetry__Enabled=true` 开启 Core 的工具级 OTLP 跟踪与指标。Generic 默认只记录脱敏日志，持久审计需独立配置。详见[隔离验证](docs/第二阶段-P1工程治理与隔离验收.md)。
+
 `/mcp` 的调用者必须持有有效的用户 JWT，且数据库角色为 `authenticated`。Keycloak 模式须在目标 Supabase 环境验证同一枚令牌能够被 PostgREST 接受，且示例策略使用的 `sub` 能映射到 UUID 用户 ID。独立的 `/healthz` 端点报告进程状态和当前启用功能。
 
 ### 自托管 Supabase 的 HS256 用户令牌
@@ -110,13 +122,15 @@ dotnet run --project src/GenericMcp.Host --no-restore --no-launch-profile --urls
 
 ## 生成与验证
 
+只在已核对的开发或验证库上执行全量生成。若 `public.mcp_exposed_tables` 中的 `orders` 记录设置了 `allow_write=false`，重新生成会移除现有订单写方法。建议先用 `--output artifacts/generator-review` 查看预期产物，接入新表参考[新增表 SOP](docs/SOP-新增暴露表.md)。
+
 ```bash
 dotnet run --project tools/GenericMcp.Generator -- --output src/GenericMcp.Tools/Generated
 ```
 
 生成器读取 `MCP_SCHEMA_CONNECTION_STRING` 或 `--connection`。全量生成会清除输出目录内带本生成器标识的旧工具和模型文件。`--table a,b` 只更新指定表。重新构建并部署后，新工具才加入目录。 [生成器产物说明](src/GenericMcp.Tools/Generated/README.md)
 
-在独立 PostgreSQL 测试库执行 `000` 至 `005` 后，运行下面的 SQL 回归。它覆盖旧 RPC 撤权、匿名读权限、两个用户的订单隔离和租户 claim 缺失的情况。
+仅在一次性 PostgreSQL 测试库执行 `000` 至 `005` 后，运行下面的 SQL 回归。它覆盖旧 RPC 撤权、匿名读权限、两个用户的订单隔离和租户 claim 缺失的情况。
 
 ```bash
 psql -v ON_ERROR_STOP=1 -f tests/GenericMcp.Tests/read_only_migration_regression.sql

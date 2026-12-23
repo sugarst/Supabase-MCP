@@ -1,6 +1,6 @@
 # GenericMcp.Core
 
-通用 MCP 的核心能力库。**定开 MCP Server 直接引用本包即可复用下列能力，无需重复实现。**
+当前包版本为 **0.3.0**。供通用 Host 和独立定开服务复用身份验证、工具守卫、限流、审计契约、确认令牌和数据访问抽象。订单服务通过 NuGet 消费本包，只调用受限的通用工具，不直接访问业务库。
 
 ## 提供的公共 API
 
@@ -10,13 +10,17 @@
 | `GenericMcp.Core` | `ISqlExecutor` / `PostgrestRpcSqlExecutor` / `NpgsqlReadOnlySqlExecutor` | 用户态只允许单表 SELECT 子集，走 `mcp_select_rows` 结构化 RPC 和 RLS。运维态执行器不在 Host 注册 |
 | `GenericMcp.Core` | `ISchemaIntrospector` / `SchemaIntrospector` | Schema 发现：读 `information_schema` + `pg_description`，按 `mcp_exposed_tables` 白名单过滤 |
 | `GenericMcp.Core` | `ToolGuard` | 工具调用统一包装：限流 + 审计，工具方法只写业务逻辑 |
-| `GenericMcp.Core.Auth` | `IAuthProvider` / `SupabaseAuthProvider` / `KeycloakAuthProvider` | 双模式鉴权，`Auth:Mode` 单值枚举保证互斥 |
+| `GenericMcp.Core.Auth` | `IAuthProvider` / `SupabaseAuthProvider` / `SupabaseServerAuthProvider` / `KeycloakAuthProvider` | 由宿主按模式注册一个实现。Supabase 支持 JWKS 和 HS256 AuthServer，Keycloak 使用 JWKS |
 | `GenericMcp.Core.Auth` | `AuthenticatedPrincipal` / `ICurrentPrincipalAccessor` | 与身份源无关的统一身份主体 |
 | `GenericMcp.Core.RateLimiting` | `IRateLimiter` / `ToolRateLimiter` | 按用户分区的滑动窗口限流 + 全局并发上限 |
 | `GenericMcp.Core.Auditing` | `IAuditSink` / `IDurableAuditSink` / `AuditRecord` | 守卫记录调用、跟踪标识及分类结果。日志排除用户、参数、确认值与异常原文 |
 | `GenericMcp.Core.Csv` | `CsvWriter` / `JsonToCsv` / `ExportQueryBuilder` | CSV 导出：RFC 4180 转义、公式注入中和、导出 SQL 安全拼装 |
+| `GenericMcp.Core.Confirmation` | `IConfirmationService` / `ConfirmationService` | 确认令牌签发、绑定校验及进程内防重放。跨副本共享消费由扩展 Host 通过数据库 RPC 完成 |
+| `GenericMcp.Core` | `IPostgrestGateway` / `IStorageGateway` / `IFunctionsGateway` / `IUserDirectory` | 数据和目录接口，宿主负责具体实现与授权 |
 
 ## 快速接入
+
+以下为 Supabase JWKS 的依赖注入片段。示例假设宿主已配置日志，在启动时验证配置并实现 `IPostgrestGateway`。仅复用工具守卫时不需要注册数据库或 SQL 执行器。
 
 ```csharp
 // 1) 配置绑定
@@ -44,13 +48,15 @@ public async Task<string> MyTool(string arg, CancellationToken ct = default) =>
     await guard.RunAsync(
         toolName: "my_tool",
         principal: await principalAccessor.GetRequiredAsync(ct),
-        parameters: arg,
+        parameters: null,
         rateLimited: true,
         action: innerCt => DoWorkAsync(arg, innerCt),
         ct);
 ```
 
-0.3.0 起，守卫保留 parameters 入参以兼容旧代码，但不会传给审计接收端。ConfirmationId 改为 SHA-256 摘要。实现 IDurableAuditSink 时，带确认值的操作先写 intent，失败则阻止执行。结果投递失败只计入 mcp.audit.failures，需独立核对未闭合意图。自定义接收端必须对身份字段脱敏，禁止直接序列化整个 AuditRecord。
+0.3.0 起，守卫保留 `parameters` 入参以兼容旧代码，但不会将其传给审计接收端。`ConfirmationId` 保存 SHA-256 摘要。使用 `IDurableAuditSink` 时，带确认值的操作先写 `intent`，失败则阻止执行。结果投递失败会增加 `mcp.audit.failures` 并记录诊断信息，不改变业务返回值。需独立核对未闭合意图。自定义接收端必须对身份字段脱敏，禁止直接序列化整个 `AuditRecord`。
+
+宿主可选择订阅名称同为 `GenericMcp.Core` 的 ActivitySource 与 Meter。工具 span 为 `mcp.tool`，耗时直方图 `mcp.tool.duration` 使用毫秒及 tool、outcome 两个维度。另有 `mcp.audit.failures` 计数器。OpenTelemetry 导出器、HTTP 监听、数据库审计实现和工具角色判定由宿主提供。
 
 ## 依赖
 
@@ -62,7 +68,7 @@ public async Task<string> MyTool(string arg, CancellationToken ct = default) =>
 
 ## 前置数据库对象
 
-使用前需在目标库执行 `docs/migrations/` 下的脚本：
+仅在宿主使用相关数据库能力时按需安装仓库 `docs/migrations/` 中的脚本。仅消费本包不会自动迁移数据库。
 
 | 脚本 | 作用 |
 | --- | --- |
@@ -73,5 +79,7 @@ public async Task<string> MyTool(string arg, CancellationToken ct = default) =>
 | `optional/006_select_rows.sql` | 启用结构化查询的实例使用。保留调用者身份，限制查询对象与超时 |
 | `optional/007_order_writes.sql` | 提供跨副本确认流水与订单写策略 |
 | `009_tool_rbac.sql` | 统一 Host 开启扩展时在 006、007 后执行。按签发方与主体分配工具角色，订单写入与两个 RPC 要求专用登录身份和对应角色 |
+| `010_audit_events.sql` | 009 后可选。持久化意图与结果，另行配置独立的审计登录和关联密钥 |
+| `011_audit_lifecycle.sql` | 010 后可选。专用读者、归档角色、未闭合意图视图及手动归档函数 |
 
 新增暴露表的完整流程见 `docs/SOP-新增暴露表.md`。

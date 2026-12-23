@@ -7,62 +7,32 @@
 >
 > [009](migrations/009_tool_rbac.sql) 的写策略只覆盖 `orders`。新表须单独定义属主、租户、运行时白名单和列授权，并为每种写操作添加限制性 RLS。通过 `mcp_private.permitted(array['writer'])` 限制新增和更新，删除使用 `mcp_private.permitted(array[]::text[])` 仅允许 admin。用默认用户、writer、admin 分别验证目录与调用，并确认共享 REST 无法直接写入。
 
-通用 MCP **不会**自动暴露数据库里的所有表。一张表要被 Agent 看见，必须同时满足三件事：
-
-| # | 条件 | 落地位置 | 不满足的后果 |
-| --- | --- | --- | --- |
-| 1 | 登记进白名单 | `public.mcp_exposed_tables.exposed = true` | 工具目录不展示该表的按表工具，直接调用也会被拒绝 |
-| 2 | 开启 RLS 且有策略 | 表上 `enable row level security` + `policy` | 未开启 RLS 的基础表不会生成或开放按表工具；策略决定实际可见行 |
-| 3 | 授予 `authenticated` 读权限 | `grant select on ... to authenticated` | PostgREST 报 `permission denied for table` |
-
-只做 1 不做 2/3，Agent 会"看得见表、查不出数"，排查成本很高。请按顺序做完三步。
-
----
+先区分三个检查点。`list_tables` 和 `describe_table` 读取元数据，`tools/list` 列出已编译且有权使用的工具，实际行数据由 PostgREST 以用户身份查询。前两者成功，仍可能没有业务行权限。[SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) 固定读取 `public`，基础表需要在白名单中、开启 RLS 且对内省账号可见。`list_views` 只列白名单视图名，生成器不为视图生成 CRUD。
 
 ## 步骤 1：确认表已开启 RLS
 
-```sql
--- 查看 RLS 状态与现有策略
-select relname, relrowsecurity
-from pg_class
-where relname = 'orders';
+示例以 `orders` 为参照。已经安装 [005](migrations/005_read_only_launch.sql) 的订单表无需重复建策略。接入其他表时替换表名、策略名、属主和租户列。先审查所有 SELECT 和 ALL 策略。
 
-select policyname, cmd, roles, qual
-from pg_policies
-where tablename = 'orders';
+```sql
+select relrowsecurity from pg_class where oid = 'public.orders'::regclass;
+select policyname, permissive, cmd, roles, qual, with_check
+from pg_policies where schemaname = 'public' and tablename = 'orders';
 ```
 
-若 `relrowsecurity = false`，必须先开启并补策略。**没有策略的 RLS 会让所有用户看到 0 行。**
+以下仅适用于尚无这些策略、属主为 UUID 且 `tenant_id` 为 text 的示例表。像 005 一样，给属主一条允许策略，再用限制性策略同时约束属主和租户。仅并列两条允许策略会使属主条件单独满足时也能读取其他租户的数据。
 
 ```sql
 alter table public.orders enable row level security;
-
-create policy orders_owner_select
-    on public.orders
-    for select
-    to authenticated
-    using (auth.uid() = user_id);
-```
-
-多租户表需要同时按 `tenant_id` 收窄：
-
-```sql
-create policy orders_tenant_select
-    on public.orders
-    for select
-    to authenticated
-    using (
-        auth.uid() = user_id
-        and tenant_id = (auth.jwt() ->> 'tenant_id')
+create policy orders_owner_select on public.orders
+    for select to authenticated using ((select auth.uid()) = user_id);
+create policy orders_mcp_read_scope on public.orders as restrictive
+    for select to authenticated using (
+        (select auth.uid()) = user_id
+        and tenant_id is not distinct from nullif((select auth.jwt()) ->> 'tenant_id', '')
     );
 ```
 
-> ⚠️ **Keycloak 模式**：`auth.uid()` / `auth.jwt()` 取的是 PostgREST 透传的 JWT claims。
-> 必须先完成：① Supabase 侧信任 Keycloak JWKS；② Keycloak protocol mapper 注入
-> `role=authenticated`、`sub`、`tenant_id`。否则 RLS 永远返回 0 行。
-> 详见方案文档 5.x 鉴权章节。
-
----
+仅在行与令牌均无租户时允许无租户属主读取。若业务要求租户必填，应改为缺失即拒绝，并验证列类型。直接使用 Keycloak JWT 时，PostgREST 必须信任相应签发方、公钥和受众，数据库角色为 `authenticated`，`sub` 可解析为 UUID。第二阶段网关则使用绑定的 Supabase 身份读取数据。
 
 ## 步骤 2：授予 `authenticated` 读权限
 
@@ -74,21 +44,24 @@ grant select on public.orders to authenticated;
 grant select on public.orders to mcp_readonly;
 
 -- 显式拒绝未认证访问
-revoke all on public.orders from anon;
+revoke all on public.orders from public, anon;
 ```
 
-只读首发无需为 MCP 配置写入授权。
+只读接入不需要写权限。注意 [002](migrations/002_readonly_role.sql) 包含整个 public 的 SELECT 和默认授权，现有环境应先审查范围。example 的 [bootstrap.sql](../deploy/k3s/bootstrap.sql) 采用显式表授权。
 
 ---
 
 ## 步骤 3：登记白名单
 
+新表先按只读登记。冲突时保留既有配置，核对后再决定是否重新开放，避免意外恢复已撤下的表或关闭既有写入。
+
 ```sql
 insert into public.mcp_exposed_tables (schema_name, table_name, exposed, allow_write)
 values ('public', 'orders', true, false)
-on conflict (schema_name, table_name) do update
-set exposed = excluded.exposed,
-    allow_write = excluded.allow_write;
+on conflict (schema_name, table_name) do nothing;
+
+select exposed, allow_write from public.mcp_exposed_tables
+where schema_name='public' and table_name='orders';
 ```
 
 字段含义：
@@ -96,7 +69,7 @@ set exposed = excluded.exposed,
 | 列 | 说明 |
 | --- | --- |
 | `exposed` | `false` = 紧急下线这张表，工具侧立即不可见（无需重启、无需改代码） |
-| `allow_write` | 生成器是否产出写方法。首发 Host 不注册写工具，接入时设为 `false`。 |
+| `allow_write` | 生成时决定是否产出写方法，运行时也用于过滤目录和校验调用。只读接入设为 `false`。 |
 
 **下线一张表**：
 
@@ -133,14 +106,14 @@ comment on column public.orders.amount is '订单金额（元）';
 `list_{table}` / `get_{table}` / `count_{table}` / `export_{table}_csv`；
 新增或改表后必须重新生成并提交产物：
 
+在本机安全注入 `MCP_SCHEMA_CONNECTION_STRING`。先在隔离库修改元数据，按表生成，避免全量运行清理其他表的产物。
+
 ```bash
-dotnet run --project tools/GenericMcp.Generator -- \
-  --connection "Host=localhost;Database=postgres;Username=mcp_readonly;Password=<pwd>" \
-  --output src/GenericMcp.Tools/Generated
+dotnet run --project tools/GenericMcp.Generator -- --table orders --output src/GenericMcp.Tools/Generated
 ```
 
 生成后 `dotnet build GenericMcp.slnx` 并提交 `src/GenericMcp.Tools/Generated/` 的变化（产物纳入代码评审）。
-`get_{table}` 只在表有**单列主键**时生成；复合主键或无主键表只生成 `list_` / `count_` / `export_..._csv`。
+`get_{table}` 要求单列主键。写生成另需 `allow_write=true`，此时总会生成 insert，单列主键才生成 delete，另有非主键列才生成 update。目标库可保持只读直至发布审核通过。使用只读库重新生成 orders 会移除现有写方法，请检查差异。
 
 > 发现工具实时读 Schema，无需重新生成或重启；
 > 按表工具需要重新部署才能新增。撤白即时生效，全量生成时会清理已撤表的旧产物。
@@ -171,12 +144,11 @@ curl -s -X POST http://localhost:5180/mcp \
 | --- | --- |
 | `list_tables` | 出现新表，且 `comment` 非空 |
 | `describe_table` | 列顺序、类型、注释与数据库一致 |
-| `export_{table}_csv` | 有 CSV 表头；行数与该用户 RLS 可见行数一致 |
+| `export_{table}_csv` | 有 CSV 表头；行数受用户可见行、请求 limit 和服务端上限共同约束 |
 | `list_{table}` 等按表工具 | `tools/list` 出现 4 个按表工具（有单列主键且启用 CSV 时），查询同样受 RLS 约束（需 `Authorization: Bearer`） |
-| 换另一个用户 token | 行数不同 / 数据不同 → RLS 生效 |
+| 换另一个用户 token | 分别准备同租户不同属主、不同租户和无租户记录。用固定 ID 验证本人可读、他人返回 null，再核对列表、计数和 CSV，不能只比较行数 |
 
-> 若 `export_{table}_csv` 只输出表头、没有任何数据行，**先查 RLS 策略**，不要怀疑导出工具。
-> 用 `mcp_readonly` 直连查到数据、但用户态查不到，就是 RLS 或 `GRANT` 的问题。
+> `mcp_readonly` 只用于元数据内省，不能代表登录用户。空结果时用同一用户令牌检查身份、授权、RLS 和过滤条件。启用第二阶段聚合还要单独审查路由的精确工具清单、授权规则及委托适配器，默认不会自动添加新表。
 
 ---
 
@@ -187,10 +159,9 @@ curl -s -X POST http://localhost:5180/mcp \
 | 表在 `list_tables` 里不出现 | 未登记白名单、`exposed = false` 或 RLS 关闭 | 核对步骤 1 和步骤 3 |
 | `permission denied for table` | 缺 `grant select ... to authenticated` | 执行步骤 2 |
 | 表头有、数据 0 行 | RLS 未开启策略，或 JWT claims 不全 | 执行步骤 1；Keycloak 模式查 JWKS 信任与 mapper |
-| 表头有、数据 0 行且用 `mcp_readonly` 直连有数据 | 同上，确认为 RLS 问题 | 同上 |
 | `export_{table}_csv` 报"不在暴露白名单内" | 白名单未登记 | 执行步骤 3 |
 | 敏感表误暴露 | — | `update mcp_exposed_tables set exposed = false`，即时生效 |
-| 白名单已登记但 `tools/list` 无按表工具 | 未重新运行生成器，或工具未提交 | 执行步骤 5；生成时必须用能读到 `pg_index` 的连接（只读角色可用） |
+| 白名单已登记但 `tools/list` 无按表工具 | 未编译部署、读取开关关闭，或被网关过滤 | 执行步骤 5；生成时必须用能读到 `pg_index` 的连接（只读角色可用） |
 | 按表工具报 `缺少有效的 Authorization: Bearer 令牌` | 请求未带用户 JWT | 加 `Authorization: Bearer <用户 JWT>`；按表工具以用户身份走 PostgREST，不支持匿名 |
 
 ---
