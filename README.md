@@ -4,7 +4,13 @@
 
 **让数据访问成为公共基础设施，让业务 MCP 专注于业务规则，让 AI 通过一个入口持续获得新的业务能力。**
 
-Supabase 管理数据和权限，基于 .NET 10 的 Generic MCP 提供默认只读的通用工具，通过表白名单和用户身份限制访问。业务 MCP 复用这些工具，例如查询订单后核对金额和状态。Agent Router 在 `/mcp` 聚合工具，团队可以按需挂载新服务，按权限逐步开放。
+- **Supabase** 负责数据和权限底座。
+- **Generic MCP** 负责可复用的通用数据能力。
+- **业务 MCP** 负责独立演进的业务规则。
+- **Agent Router** 负责统一入口、工具聚合和渐进式接入。
+- **OpenTelemetry** 作为可选的观测能力，按需启用。
+
+以订单核对为例，客户端只需连接 `/mcp`。订单 MCP 调用 Generic MCP 查询订单，再核对金额和状态。Generic MCP 基于 .NET 10，默认只读，通过表白名单和用户身份限制访问。
 
 [阅读项目文章《给 AI 加一个业务工具，为什么不用再接一次数据库？》](https://supabase-mcp-story.neoncompass6.chatgpt.site/) · [查看交互式架构图](https://supabase-mcp-unified.neoncompass6.chatgpt.site/)
 
