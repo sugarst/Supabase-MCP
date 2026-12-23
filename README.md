@@ -36,6 +36,14 @@
 - WorkBuddy 5.13.2 在同一入口识别出只读用户的 7 个工具与读写用户的 9 个工具。原生旧协议写入被拒绝。由 WorkBuddy 发起、独立 MRTR 测试客户端确认的一笔合成订单成功写入。两端复查及导出分别为 1 行和 2 行。
 - 测试用户、授权、订单及确认记录已清理。实际使用写工具仍需支持 MRTR 的客户端。详见[权限与验收记录](docs/第一阶段-配置与验收.md)。
 
+## 第二阶段隔离原型
+
+2026-12-23 本地验证通过。主解决方案 222 项、订单解决方案 23 项测试均通过。两个临时 Supabase 用户通过 Agent Router 验证了 7 项通用读取工具及 1 项订单核对工具。未授予试点权限时仅能使用 7 项。现有 k3s 服务、HS256 和原始工具名保持不变。
+
+- [架构与分步计划](docs/第二阶段-架构设计与分步实施方案.md) · [复现步骤、验收证据与剩余风险](docs/第二阶段-隔离原型与验收.md)
+- [订单服务](samples/OrderMcp) 使用本地打包的 Core 0.3.0 和独立锁文件。主解决方案不包含订单项目，两套测试都要运行。
+- [审计迁移 010](docs/migrations/010_audit_events.sql) 在 009 后独立执行，仅用于本次隔离验收。默认仍使用脱敏日志。网关只开放读取，写操作及故障注入在临时 Generic 直连通道测试。
+
 ## 数据库基础配置
 
 example 完整部署使用[统一迁移入口](deploy/k3s/README.md#数据库)。以下为通用只读环境的基础步骤。
@@ -49,7 +57,7 @@ example 完整部署使用[统一迁移入口](deploy/k3s/README.md#数据库)�
 五个项目从 [Directory.Build.props](Directory.Build.props) 继承 .NET 10、可空检查、隐式 using 和依赖锁文件配置。Host 通过 Tools 引用 Core，Generator 直接引用 Core。Tests 只引用 Host 与 Generator。调整这些路径时需同时检查受传递引用影响的项目。
 
 - [Directory.Packages.props](Directory.Packages.props) 统一维护直接包版本。各项目仅声明所需包名。Core 保留独立的打包版本，不全局提升传递依赖。
-- [NuGet.Config](NuGet.Config) 在本仓库仅启用 nuget.org。后续接入内部包时需添加受信任的源和包名映射，凭据留在开发机或 CI。
+- [NuGet.Config](NuGet.Config) 在主解决方案仅启用 nuget.org。订单原型另用[专属配置](samples/OrderMcp/NuGet.Config)将 GenericMcp.Core 映射到本地候选包源。凭据留在开发机或 CI。
 - 日常验证和发布使用 `dotnet restore GenericMcp.slnx --locked-mode`。有意变更依赖时，更新中央版本或项目引用后执行 `dotnet restore GenericMcp.slnx --force-evaluate`，评审并提交受影响的 `packages.lock.json`，再做锁定还原和回归。
 - 定开 MCP 可通过发布的 Core 包复用公共能力。见[独立消费与隔离联调](docs/第一阶段-配置与验收.md#独立验证-core-包)。
 

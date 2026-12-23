@@ -61,7 +61,7 @@
     `Exp` 过期时间（Unix 秒）、`Nonce` 16 字节随机数
 - 校验顺序：格式 → 签名（`CryptographicOperations.FixedTimeEquals`）→ 解析 → 过期 → 用户 → 工具 →
   租户 → 参数哈希 → nonce 一次性消费
-- 参数摘要绑定原始签发方、主体和按生成顺序排列的参数。审计仅记录字段名。
+- 参数摘要绑定原始签发方、主体和按生成顺序排列的参数。Core 0.3.0 的守卫不采集参数。
 - **一次性消费** 由进程内缓存和数据库联合执行。扩展 Host 在写入前以当前用户调用 `mcp_consume_confirmation`，主键冲突时拒绝执行。清理窗口为 30 分钟，长于最长 15 分钟的确认有效期。所有副本使用同一个确认密钥和数据库。
 
 ## 5. 配置（`Confirmation` 配置节）
@@ -82,9 +82,9 @@
 
 ## 6. 审计
 
-- 确认通过并执行的写调用：`AuditRecord.Success=true`，`ConfirmationId` = 令牌 nonce
-- 用户取消 / 令牌无效 / 过期 / 重放 / 参数不匹配：`Success=false`，`Error` 为拒绝原因，`ConfirmationId=null`
-- 日志字段：`mcp.tool tool=... user=... tenant=... ok=... durationMs=... confirmationId=... params=...`
+- Core 0.3.0 将确认流水转为 SHA-256 摘要。日志仅记录工具、成功标记、阶段、调用 ID、trace、耗时及是否带确认。错误用类别表示，排除异常原文。
+- 可选持久化审计下，确认通过后先写 intent，再消费 nonce 并发起业务操作。无法记录意图时拒绝执行。用户取消和确认校验未通过时不产生写意图。
+- 已确认路径内抛错按 outcome_unknown 保守处理，可能包括重放被拒绝。成功后写结果失败时保持业务成功，按未闭合意图对账。见[隔离验收](第二阶段-隔离原型与验收.md)。
 
 ## 7. 数据面写操作
 
