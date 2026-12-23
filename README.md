@@ -2,7 +2,11 @@
 
 [English](README.en.md) · [Apache-2.0](LICENSE) · [参与贡献](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [第三方许可](THIRD_PARTY_NOTICES.md) · [发布检查](docs/发布检查.md)
 
-面向 Supabase 的 .NET 10 MCP 服务。默认只读，通过表白名单和用户身份限制数据访问。独立订单示例展示如何复用 Core 并通过网关调用通用工具。
+**让数据访问成为公共基础设施，让业务 MCP 专注于业务规则，让 AI 通过一个入口持续获得新的业务能力。**
+
+Supabase 管理数据和权限，基于 .NET 10 的 Generic MCP 提供默认只读的通用工具，通过表白名单和用户身份限制访问。业务 MCP 复用这些工具，例如查询订单后核对金额和状态。Agent Router 在 `/mcp` 聚合工具，团队可以按需挂载新服务，按权限逐步开放。
+
+[阅读项目文章《给 AI 加一个业务工具，为什么不用再接一次数据库？》](https://supabase-mcp-story.neoncompass6.chatgpt.site/) · [查看交互式架构图](https://supabase-mcp-unified.neoncompass6.chatgpt.site/)
 
 ## 快速开始
 

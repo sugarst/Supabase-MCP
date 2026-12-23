@@ -4,6 +4,10 @@
 
 A .NET 10 HTTP MCP server for Supabase. It exposes selected tables through typed tools and executes data requests with the authenticated user's identity. The default configuration enables discovery, reads and CSV export. The included orders example has seven read tools when the table is visible.
 
+Business MCP services reuse data access tools and own their domain rules. Agent Router makes new tools available to authorized users through a single `/mcp` endpoint.
+
+[Project article (Chinese)](https://supabase-mcp-story.neoncompass6.chatgpt.site/) · [Interactive architecture diagram (Chinese)](https://supabase-mcp-unified.neoncompass6.chatgpt.site/)
+
 ## Try it without a cluster
 
 Use a .NET 10-capable SDK and Git. Run these commands at the repository root.
