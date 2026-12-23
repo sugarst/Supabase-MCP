@@ -54,7 +54,8 @@ where issuer=:'issuer' and subject=:'subject'::uuid and role_name='writer';
 ## 发布与验证
 
 ```powershell
-dotnet publish src/GenericMcp.Host -c Release -p:UseAppHost=false -o artifacts/k3s/publish
+dotnet restore src/GenericMcp.Host --locked-mode
+dotnet publish src/GenericMcp.Host -c Release --no-restore -p:UseAppHost=false -o artifacts/k3s/publish
 docker build --platform linux/amd64 -f deploy/k3s/Runtime.Dockerfile -t generic-mcp:release artifacts/k3s/publish
 ```
 

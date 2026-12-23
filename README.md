@@ -44,6 +44,15 @@ example 完整部署使用[统一迁移入口](deploy/k3s/README.md#数据库)�
 - **已有部署**如果安装了 `004`，执行 `005` 撤销 `PUBLIC`、`anon` 和 `authenticated` 的旧 RPC 执行权。迁移检查调用者是否仍通过继承取得执行权。
 - 示例 `orders` 的读权限同时匹配用户 ID 和租户。对于带租户的行，JWT 必须带可信的 `tenant_id` 且值相符。无租户的行要求调用者没有租户，并匹配行属主。每张新增业务表都需要配置自己的授权与 RLS。其 Schema 元数据需要对 `mcp_readonly` 可见。 [迁移目录](docs/migrations) · [新增暴露表 SOP](docs/SOP-新增暴露表.md)
 
+## 构建与依赖管理
+
+五个项目从 [Directory.Build.props](Directory.Build.props) 继承 .NET 10、可空检查、隐式 using 和依赖锁文件配置。Host 通过 Tools 引用 Core，Generator 直接引用 Core。Tests 只引用 Host 与 Generator。调整这些路径时需同时检查受传递引用影响的项目。
+
+- [Directory.Packages.props](Directory.Packages.props) 统一维护直接包版本。各项目仅声明所需包名。Core 保留独立的打包版本，不全局提升传递依赖。
+- [NuGet.Config](NuGet.Config) 在本仓库仅启用 nuget.org。后续接入内部包时需添加受信任的源和包名映射，凭据留在开发机或 CI。
+- 日常验证和发布使用 `dotnet restore GenericMcp.slnx --locked-mode`。有意变更依赖时，更新中央版本或项目引用后执行 `dotnet restore GenericMcp.slnx --force-evaluate`，评审并提交受影响的 `packages.lock.json`，再做锁定还原和回归。
+- 定开 MCP 可通过发布的 Core 包复用公共能力。见[独立消费与隔离联调](docs/第一阶段-配置与验收.md#独立验证-core-包)。
+
 ## 配置与启动
 
 构建目标为 .NET 10。缺失配置和仓库占位值会导致启动失败，实际值通过环境变量或部署的配置系统注入。
@@ -68,9 +77,9 @@ example 完整部署使用[统一迁移入口](deploy/k3s/README.md#数据库)�
 每次 MCP HTTP 请求会验证一次。Auth 拒绝令牌时 Host 返回 `401`，验证端点超时或不可用时返回 `503`。此模式需要 Host 能通过受信任的 HTTPS 连接到 Supabase Auth。MCP 进程无需配置 `JWT_SECRET` 或 `service_role`。
 
 ```bash
-dotnet restore GenericMcp.slnx
-dotnet test GenericMcp.slnx
-dotnet run --project src/GenericMcp.Host --no-launch-profile --urls http://localhost:5180
+dotnet restore GenericMcp.slnx --locked-mode
+dotnet test GenericMcp.slnx -c Release --no-restore
+dotnet run --project src/GenericMcp.Host --no-restore --no-launch-profile --urls http://localhost:5180
 ```
 
 包括 `initialize` 和 `tools/list` 在内的 MCP HTTP 请求都要携带 `Authorization: Bearer <用户 JWT>`。容器镜像使用 .NET 10 多阶段构建，非 root 用户运行，监听 8080。 [Dockerfile](Dockerfile)
