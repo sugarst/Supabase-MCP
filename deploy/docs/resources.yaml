@@ -1,0 +1,115 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: generic-mcp-docs
+  namespace: supabase
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: generic-mcp-docs}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: gateway-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+      ports: [{port: 8080, protocol: TCP}]
+  egress: []
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: generic-mcp-docs
+  namespace: supabase
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  strategy:
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels: {app.kubernetes.io/name: generic-mcp-docs}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: generic-mcp-docs}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      imagePullSecrets: [{name: registry-pull}]
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: docs
+          image: registry.example.invalid/infra/generic-mcp-docs@IMAGE_DIGEST
+          ports: [{name: http, containerPort: 8080}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+          volumeMounts: [{name: tmp, mountPath: /tmp}]
+          readinessProbe:
+            httpGet: {path: /docs/pagefind/pagefind-entry.json, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /docs/, port: http}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 5m, memory: 8Mi}
+            limits: {cpu: 200m, memory: 64Mi}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 16Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: generic-mcp-docs
+  namespace: supabase
+spec:
+  selector: {app.kubernetes.io/name: generic-mcp-docs}
+  ports: [{port: 8080, targetPort: http}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: generic-mcp-docs-route-status
+  namespace: supabase
+rules:
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes/status"]
+    resourceNames: ["generic-mcp-docs"]
+    verbs: ["update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: generic-mcp-docs-route-status
+  namespace: supabase
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: generic-mcp-docs-route-status
+subjects:
+  - kind: ServiceAccount
+    name: traefik-gateway
+    namespace: gateway-system
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: generic-mcp-docs
+  namespace: supabase
+spec:
+  parentRefs:
+    - name: example-gateway
+      namespace: gateway-system
+      sectionName: generic-mcp
+  hostnames: [mcp.example.invalid]
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /docs}
+      backendRefs:
+        - name: generic-mcp-docs
+          port: 8080

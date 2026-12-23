@@ -37,3 +37,9 @@ appsettings.*.Local.json
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Starlight
+/site/node_modules/
+/site/.astro/
+/site/dist/
+/site/dist-example/

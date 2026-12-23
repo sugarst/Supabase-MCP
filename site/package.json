@@ -1,0 +1,21 @@
+{
+  "name": "generic-mcp-docs",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build --force",
+    "preview": "astro preview",
+    "test": "npm run build && node check.mjs",
+    "start": "npm run build && npm run preview"
+  },
+  "dependencies": {
+    "@astrojs/markdown-satteri": "^0.4.3",
+    "@astrojs/starlight": "^0.43.4",
+    "astro": "^7.5.3",
+    "beautiful-mermaid": "^1.1.3"
+  }
+}

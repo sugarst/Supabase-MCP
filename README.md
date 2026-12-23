@@ -139,3 +139,27 @@ psql -v ON_ERROR_STOP=1 -f tests/GenericMcp.Tests/read_only_migration_regression
 部署到预发后，分别用真实 JWT 验证两名用户的查询和导出，核对工具列表和实际数据库权限，再开放公网入口。
 
 [总体架构和分期方案](docs/通用MCP与定开MCP系统化落地方案.md)
+
+## 本地文档站
+
+使用 Node.js 22.23.4 或更高版本，在仓库根目录运行以下命令。文档站独立于 .NET 服务，无需启动数据库或配置凭据。
+
+```bash
+npm --prefix site ci
+npm --prefix site start
+```
+
+打开终端显示的本地地址（默认 `http://localhost:4321/`），按 `Ctrl+K` 或 `⌘K` 搜索。左侧目录自动收录 `docs/**/*.md` 和项目、k3s、Core、生成工具的 README。新文档放在 `docs/` 下，以 `# 标题` 开头，用二、三级标题生成页内目录。源码和迁移文件链接指向 GitHub 的 `main` 分支。
+
+- 写作时运行 `npm --prefix site run dev` 实时预览。全文搜索依赖构建生成的 Pagefind 索引，修改后重新运行 `npm --prefix site start` 验证。
+- 运行 `npm --prefix site run build` 生成 `site/dist/`，可通过静态 HTTP 服务在站点根路径提供访问。正文和搜索索引包含内网部署资料，请限制访问范围。
+
+## example 内网文档站
+
+[在线查阅](https://mcp.example.invalid:30443/docs/)使用现有内网域名和 CA。独立的 Nginx 服务只接收 `/docs` 路径，搜索在浏览器本地执行。内网能访问该网关的用户均可读取文档和索引，请勿写入凭据。
+
+发布机需要 Node.js、Docker、Python 3.10+ 和 kubectl。`MCP_K3S` 指向本机 k3s 运维目录，默认 `./.local/cluster`。使用该目录已有的 kubeconfig、CA 和 Harbor 登录文件。也可用 `MCP_HARBOR_USER` 与 `MCP_HARBOR_PASSWORD_FILE` 指定专用推送账号及密码文件。首次使用或依赖变化时执行 `npm --prefix site ci`。
+
+1. 更新 Markdown 后，在仓库根目录运行 `python deploy/docs/release.py prepare`。它读取当前工作区（包括未提交的文档），自动构建、检查链接和搜索、打包镜像并校验 Nginx，仅在本机生成候选版本。可运行 `npm --prefix site run preview -- --base /docs --outDir dist-example` 预览。
+2. 核对内容和版本号，**每次得到明确确认后**才执行 `python deploy/docs/release.py publish <版本号>`。脚本核对候选版本、检查集群目标、预检清单、推送镜像并按摘要滚动更新，随后通过 HTTPS 验证首页、搜索和原 MCP 路由。保存、提交或推送代码不会触发上线。
+3. 发布后如需回退，先核对目标集群及历史版本，再经确认执行 `kubectl --kubeconfig <配置路径> -n supabase rollout undo deployment/generic-mcp-docs`。回退只作用于文档工作负载。

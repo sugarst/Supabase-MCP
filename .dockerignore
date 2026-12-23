@@ -9,6 +9,7 @@ tests/
 samples/
 tools/
 docs/
+site/
 *.slnx
 README.md
 Dockerfile
