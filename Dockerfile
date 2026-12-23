@@ -1,14 +1,13 @@
-# syntax=docker/dockerfile:1
-
 # ---------- build ----------
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405 AS build
 WORKDIR /src
 
-# 先复制项目文件还原依赖，利用层缓存避免源码变更触发重复 restore
-COPY src/GenericMcp.Host/GenericMcp.Host.csproj src/GenericMcp.Host/
-COPY src/GenericMcp.Core/GenericMcp.Core.csproj src/GenericMcp.Core/
-COPY src/GenericMcp.Tools/GenericMcp.Tools.csproj src/GenericMcp.Tools/
-RUN dotnet restore src/GenericMcp.Host/GenericMcp.Host.csproj
+# 先按锁文件还原 Host 及其传递引用，源码变更时复用还原层。
+COPY Directory.Build.props Directory.Packages.props NuGet.Config ./
+COPY src/GenericMcp.Host/GenericMcp.Host.csproj src/GenericMcp.Host/packages.lock.json src/GenericMcp.Host/
+COPY src/GenericMcp.Core/GenericMcp.Core.csproj src/GenericMcp.Core/packages.lock.json src/GenericMcp.Core/
+COPY src/GenericMcp.Tools/GenericMcp.Tools.csproj src/GenericMcp.Tools/packages.lock.json src/GenericMcp.Tools/
+RUN dotnet restore src/GenericMcp.Host/GenericMcp.Host.csproj --locked-mode
 
 COPY src/ src/
 RUN dotnet publish src/GenericMcp.Host/GenericMcp.Host.csproj \
@@ -18,7 +17,7 @@ RUN dotnet publish src/GenericMcp.Host/GenericMcp.Host.csproj \
     /p:UseAppHost=false
 
 # ---------- runtime ----------
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16 AS final
 WORKDIR /app
 
 ENV ASPNETCORE_URLS=http://+:8080 \

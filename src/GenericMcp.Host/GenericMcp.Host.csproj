@@ -1,19 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <Nullable>enable</Nullable>
-    <ImplicitUsings>enable</ImplicitUsings>
-  </PropertyGroup>
-
   <ItemGroup>
-    <PackageReference Include="Keycloak.Admin.Sdk.Platform" Version="26.8.1.2" />
-    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
-    <PackageReference Include="Supabase" Version="8.19.0" />
+    <PackageReference Include="Keycloak.Admin.Sdk.Platform" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" />
+    <PackageReference Include="Supabase" />
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\GenericMcp.Core\GenericMcp.Core.csproj" />
     <ProjectReference Include="..\GenericMcp.Tools\GenericMcp.Tools.csproj" />
     <InternalsVisibleTo Include="GenericMcp.Tests" />
   </ItemGroup>

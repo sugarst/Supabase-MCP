@@ -1,19 +1,16 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
     <OutputType>Exe</OutputType>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="coverlet.collector" Version="10.1.1" />
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
-    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
-    <PackageReference Include="xunit.v3.mtp-off" Version="4.0.4" />
-    <PackageReference Include="xunit.runner.visualstudio" Version="4.0.2" />
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" />
+    <PackageReference Include="xunit.v3.mtp-off" />
+    <PackageReference Include="xunit.runner.visualstudio" />
   </ItemGroup>
 
   <ItemGroup>
@@ -25,9 +22,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\GenericMcp.Core\GenericMcp.Core.csproj" />
     <ProjectReference Include="..\..\src\GenericMcp.Host\GenericMcp.Host.csproj" />
-    <ProjectReference Include="..\..\src\GenericMcp.Tools\GenericMcp.Tools.csproj" />
     <ProjectReference Include="..\..\tools\GenericMcp.Generator\GenericMcp.Generator.csproj" />
   </ItemGroup>
 

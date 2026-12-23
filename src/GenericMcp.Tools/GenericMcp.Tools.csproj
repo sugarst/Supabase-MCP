@@ -5,18 +5,12 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="ModelContextProtocol.Core" Version="2.5.0" />
-    <PackageReference Include="Supabase.Postgrest" Version="8.19.0" />
+    <PackageReference Include="ModelContextProtocol.Core" />
+    <PackageReference Include="Supabase.Postgrest" />
   </ItemGroup>
 
   <ItemGroup>
     <InternalsVisibleTo Include="GenericMcp.Tests" />
   </ItemGroup>
-
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-  </PropertyGroup>
 
 </Project>
