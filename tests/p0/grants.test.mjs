@@ -13,12 +13,12 @@ Object.assign(process.env,{ISSUER:issuer,RESOURCE:resource,AUTH_URL:'https://aut
     ISOLATED_LAB:'1',GATEWAY:'http://127.0.0.1:19080',GENERIC:'http://127.0.0.1:19081'});
 let now=Math.floor(Date.now()/1000);
 Date.now=()=>now*1000;
-let active=true,tenant='original',probe,ref,lookups=0;
+let canWrite=false,active=true,tenant='original',probe,ref,lookups=0;
 const client=globalThis.fetch;
 globalThis.fetch=async(url,options)=>{
     const exp=now+50;
     if(url.endsWith('introspect'))return Response.json({active,iss:issuer,sub:subject,sid:'session',azp:'desktop',
-        scope:'generic.read order.check',aud:['exchange',resource],exp:now+300,pilot:'enabled'});
+        scope:'generic.read order.check'+(canWrite?' generic.write':''),writer:canWrite?'enabled':'disabled',aud:['exchange',resource],exp:now+300,pilot:'enabled'});
     if(url.endsWith('/token')){
         const jti=randomUUID();
         ref=createHash('sha256').update(jti).digest('hex');
@@ -48,6 +48,11 @@ async function issue(){
 const read=call('get_orders',{id});
 test('workload, subject, tool and order are fixed; concurrent redemption succeeds once',async()=>{
     assert.equal(await send('8081/link',external,{email:'test@example.invalid',password:random()}),204);
+    const write=call('generic__insert_orders',{amount:5,status:'test'});
+    assert.equal(await send('8081/mcp',external,write),403);
+    process.env.ENABLE_MRTR='true';
+    assert.equal(await send('8081/mcp',external,write),403,'scope and claim are required');
+    process.env.ENABLE_MRTR='false';
     const headers=await issue();
     assert(probe['x-generic-grant'] && probe['x-order-token']);
     assert.equal(await send('8080/mcp',{...headers,'x-order-workload':random()},read),403);
@@ -57,6 +62,34 @@ test('workload, subject, tool and order are fixed; concurrent redemption succeed
     assert.equal(lookups,0);
     const results=await Promise.all([send('8080/mcp',headers,read),send('8080/mcp',headers,read)]);
     assert.deepEqual(results.sort(),[200,403]);
+    assert.equal(lookups,1);
+});
+test('write grants require mirrored headers, bind confirmation fields and recheck live scope',async()=>{
+    process.env.ENABLE_MRTR='true';
+    canWrite=true;
+    const tool='generic__insert_orders',version='2026-07-28';
+    const headers={...external,'mcp-protocol-version':version,'mcp-method':'tools/call','mcp-name':tool};
+    const write=call(tool,{status:'test',amount:2});
+    write.params._meta={'io.modelcontextprotocol/protocolVersion':version};
+    write.params.requestState={ref:random()};
+    write.params.inputResponses={confirm:{action:'accept',content:{confirm:false}}};
+    assert.equal(await send('8081/mcp',{...headers,'mcp-name':'generic__delete_orders'},write),400);
+    assert.equal(await send('8081/mcp',headers,write),200);
+    const grant={'x-generic-grant':probe['x-generic-grant']};
+    const downstream=structuredClone(write);
+    downstream.params.name='insert_orders';
+    const changed=structuredClone(downstream);
+    changed.params.inputResponses.confirm.content.confirm=true;
+    assert.equal(await send('8080/generic',grant,changed),403);
+    changed.params=structuredClone(downstream.params);
+    changed.params.arguments.amount=3;
+    assert.equal(await send('8080/generic',grant,changed),403);
+    canWrite=false;
+    assert.equal(await send('8080/generic',grant,downstream),403);
+    canWrite=true;
+    assert.equal(await send('8080/generic',grant,downstream),403);
+    canWrite=false;
+    process.env.ENABLE_MRTR='false';
     assert.equal(lookups,1);
 });
 test('expiry, tenant changes and revocation block outstanding grants',async()=>{

@@ -4,15 +4,41 @@ import {createServer, request as httpRequest} from 'node:http';
 import {request as httpsRequest} from 'node:https';
 import {randomBytes, createHash, timingSafeEqual} from 'node:crypto';
 
-const required=k=>{if(!process.env[k])throw Error('Missing '+k);return process.env[k];};
+import {isDeepStrictEqual} from 'node:util';
+import {readFileSync} from 'node:fs';
+
+const required=k=>{
+    if(process.env.SECRETS_DIRECTORY && ['EXCHANGE_SECRET','WORKLOAD_KEY','ANON_KEY'].includes(k)){
+        const v=readFileSync(process.env.SECRETS_DIRECTORY+'/'+k,'utf8').trim();
+        if(!v)throw Error('Empty '+k);
+        return v;
+    }
+    if(!process.env[k])throw Error('Missing '+k);
+    return process.env[k];
+};
+const tls=process.env.CERTIFICATE_DIRECTORY;
+const credentials=tls?{cert:readFileSync(tls+'/tls.crt'),key:readFileSync(tls+'/tls.key')}:{};
+if(process.env.ISOLATED_LAB!=='1' && (!tls || !process.env.SECRETS_DIRECTORY))throw Error('Mounted credentials required');
+const writes=new Set(['insert_orders','update_orders','delete_orders']);
+const canWrite=c=>process.env.ENABLE_MRTR==='true' && c.pilot==='enabled' &&
+    c.writer==='enabled' && c.scope?.split(' ').includes('generic.write');
 const issuer=required('ISSUER'), resource=required('RESOURCE'), auth=required('AUTH_URL');
-const client=required('EXCHANGE_CLIENT'), secret=required('EXCHANGE_SECRET'), web=required('WEB_CLIENT');
+const client=required('EXCHANGE_CLIENT'), web=required('WEB_CLIENT');
+let secret=required('EXCHANGE_SECRET');
 const key=required('WORKLOAD_KEY'), anon=required('ANON_KEY');
 const gateway=new URL(required('GATEWAY')), generic=new URL(required('GENERIC'));
 for(const url of [issuer,resource,auth]) if(new URL(url).protocol!=='https:')throw Error('HTTPS required');
 if(process.env.ISOLATED_LAB!=='1' && [gateway,generic].some(u=>u.protocol!=='https:'))throw Error('HTTPS required');
 if(!/^[a-f0-9]{64}$/.test(key)||key===secret)throw Error('Invalid workload secret');
+if(process.env.SECRETS_DIRECTORY)process.on('SIGHUP',()=>{
+    try{
+        const candidate=required('EXCHANGE_SECRET');
+        if(candidate===key)throw Error();
+        secret=candidate;
+    }catch{console.warn('Rejected exchange credential reload');}
+});
 const reads=new Set(['list_tables','list_views','describe_table','get_orders','list_orders','count_orders','export_orders_csv']);
+const writeFields=({arguments:args,requestState,inputResponses})=>({args,requestState,inputResponses});
 const sessions=new Map(), grants=new Map();
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const now=()=>Math.floor(Date.now()/1000);
@@ -74,7 +100,7 @@ async function link(req,res,claims,id){
 }
 function forward(req,res,target,headers,data){
     const send=target.protocol==='https:'?httpsRequest:httpRequest;
-    const upstream=send(target,{method:req.method,headers,timeout:12000},r=>{
+    const upstream=send(target,{...(send===httpsRequest?credentials:{}),method:req.method,headers,timeout:12000},r=>{
         res.writeHead(r.statusCode,r.headers);
         r.pipe(res);
     });
@@ -98,11 +124,18 @@ async function entry(req,res){
     if(req.method==='POST'){
         const call=parse(data);
         const name=call.method==='tools/call'?call.params?.name:null;
+        check(name===null || typeof name==='string',400);
+        const write=name?.startsWith('generic__') && writes.has(name.slice(9));
+        if(write){
+            check(canWrite(claims));
+            check(req.headers['mcp-protocol-version']==='2026-07-28' && req.headers['mcp-method']==='tools/call'
+                && req.headers['mcp-name']===name && call.params._meta?.['io.modelcontextprotocol/protocolVersion']==='2026-07-28',400);
+        }
         check(grants.size<4096,429);
         const base={id,token,s,exp:Math.min(s.exp,now()+60)};
         const orderId=call.params?.arguments?.orderId;
         const ref=randomBytes(32).toString('hex');
-        grants.set(ref,{...base,nested:false,tool:name});
+        grants.set(ref,{...base,nested:false,tool:name,write:write?writeFields(call.params):null});
         headers['x-generic-grant']=ref;
         if(claims.scope.split(' ').includes('order.check') && claims.pilot==='enabled'){
             const exchanged=await oauth('token',{grant_type:'urn:ietf:params:oauth:grant-type:token-exchange',
@@ -141,12 +174,14 @@ async function redeem(req,res){
         if(nested)check(g.tool==='order__check_order' && params.name==='get_orders' &&
             Object.keys(params.arguments??{}).join()==='id' && typeof g.orderId==='string' &&
             params.arguments.id===g.orderId.toLowerCase());
-        else check(reads.has(params.name) && g.tool==='generic__'+params.name);
+        else check(g.tool==='generic__'+params.name && (reads.has(params.name) ||
+            (g.write && writes.has(params.name) && isDeepStrictEqual(g.write,writeFields(params)))));
         // Consume synchronously before awaiting any external dependency.
         check(grants.delete(ref));
     }else check(['server/discover','initialize','notifications/initialized','ping'].includes(method) ||
         (method==='tools/list' && !nested));
     const live=await identity(g.token);
+    if(method==='tools/call' && writes.has(params.name))check(canWrite(live));
     check(live.sub===g.s.sub && live.sid===g.s.sid && await account(g.s.data)===g.s.actor);
     check(g.exp>now() && sessions.get(g.id)===g.s);
     forward(req,res,generic,{...select(req,wire),authorization:'Bearer '+g.s.data},input);
