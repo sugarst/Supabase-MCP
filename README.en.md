@@ -25,6 +25,6 @@ For a disposable end-to-end test, use Node 24, PowerShell 7.4+ and local Docker 
 
 The direct host and the experimental gateway are separate deployment profiles. The [k3s templates](deploy/k3s/README.md) contain placeholders and enable role-controlled extensions. Review every value before deploying. Writing requires explicit confirmation and database policies. Never retry an uncertain write automatically.
 
-The [order sample](samples/OrderMcp) consumes GenericMcp.Core as a package. The main solution does not run its tests. Follow the [two-solution build](docs/第二阶段-隔离原型与验收.md) and [gateway lab](docs/第二阶段-P1工程治理与隔离验收.md) instructions. The lab uses a privileged disposable node. Production rollout and gateway desktop-client acceptance remain pending.
+The [order sample](samples/OrderMcp) consumes GenericMcp.Core as a package. The main solution does not run its tests. Follow the [two-solution build](docs/第二阶段-隔离原型与验收.md) and [gateway lab](docs/第二阶段-P1工程治理与隔离验收.md) instructions. The lab uses a privileged disposable node. The [target k3s deployment](docs/第二阶段-k3s灰度验收.md) now serves the read-only gateway at `/mcp` only. Clients need Keycloak authentication and Supabase account linking. Desktop-client acceptance remains pending.
 
 The optional documentation site builds locally with `npm --prefix site ci` and `npm --prefix site test`. See [third-party notices](THIRD_PARTY_NOTICES.md) before redistributing builds.

@@ -194,5 +194,5 @@ for(const [port,handler] of [[8080,redeem],[8081,entry]]){
             if(!res.headersSent)res.writeHead(e.status??503);
             res.end();
         });
-    }).listen(port);
+    }).listen(port, process.env.LOOPBACK_ONLY === 'true' ? '127.0.0.1' : undefined);
 }

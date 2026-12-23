@@ -15,7 +15,7 @@ dotnet test GenericMcp.slnx -c Release --no-restore
 
 首次体验推荐[隔离联调](docs/第一阶段-配置与验收.md#docker-隔离联调)。准备 PowerShell 7.4+、Node 24 和本机 Linux 容器模式 Docker Desktop。脚本自动创建临时数据库与合成用户。接入自己的 Supabase 前先审阅迁移和权限，再按下表选择路径。
 
-本仓库有两条已验证的调用路径。第一阶段的单一通用服务已在目标环境验收。第二阶段的网关、委托和订单核对已在隔离环境联调，尚未切换目标环境入口。以下现场信息取自验收记录，不能代替实时探测。
+目标 k3s 只通过 `/mcp` 提供第二阶段聚合服务。客户端需要 Keycloak 登录和 Supabase 账号绑定。详见[当前接入说明和架构图](docs/第二阶段-k3s灰度验收.md)。第一阶段的直连部署和下方角色表保留为历史参考。
 
 | 想做什么 | 阅读入口 |
 | --- | --- |
@@ -59,6 +59,10 @@ dotnet test GenericMcp.slnx -c Release --no-restore
 - MCP SDK 2.5.0，Release 全量测试 **219 项通过**。隔离环境验证 Supabase ES256、Keycloak RS256、跨副本确认与角色边界。
 - WorkBuddy 5.13.2 在同一入口识别出只读用户的 7 个工具与读写用户的 9 个工具。原生旧协议写入被拒绝。由 WorkBuddy 发起、独立 MRTR 测试客户端确认的一笔合成订单成功写入。两端复查及导出分别为 1 行和 2 行。
 - 测试用户、授权、订单及确认记录已清理。实际使用写工具仍需支持 MRTR 的客户端。详见[权限与验收记录](docs/第一阶段-配置与验收.md)。
+
+## 第二阶段统一入口
+
+2026-12-23 目标 k3s 的 `/mcp` 已切至第二阶段，原直连服务下线，`/pilot/mcp` 返回 404。网关按权限提供 7 个通用读工具和 1 个订单核对工具。Order 通过内部委托调用 Generic，未开放独立订单入口。
 
 ## 第二阶段 P1 隔离验收
 
@@ -117,7 +121,13 @@ Gateway API Standard 已收敛为 **v1.6.3**。本轮在临时 k3s 验证 Secret
 | `Mcp__PathBase` | 可选单段路径前缀。统一部署留空，保留 `/mcp` 和 `/healthz` |
 | `Supabase__UsePostgrestSidecar` | 默认关闭。仅在 Pod 内已部署独立 PostgREST 时开启，数据请求使用 `127.0.0.1:3000` |
 
-可选的 `SecretsDirectory` 指向已挂载的密钥目录，文件名用双下划线分层，例如 `Confirmation__Secret`。文件配置在默认配置源之后加载，启动后不自动重读。`Telemetry__Enabled=true` 开启 Core 的工具级 OTLP 跟踪与指标。Generic 默认只记录脱敏日志，持久审计需独立配置。详见[隔离验证](docs/第二阶段-P1工程治理与隔离验收.md)。
+可选的 `SecretsDirectory` 指向已挂载的密钥目录，文件名用双下划线分层，例如 `Confirmation__Secret`。文件配置在默认配置源之后加载，启动后不自动重读。
+
+### 可选的 OpenTelemetry
+
+Generic 和 Order 默认均为 `Telemetry__Enabled=false`，不注册 OTLP 追踪和指标导出器，无需部署采集器。接入已有平台时，给两个服务设置 `Telemetry__Enabled=true` 和 `OTEL_EXPORTER_OTLP_ENDPOINT`，例如 `http://collector:4317`。开关在进程启动时读取。数据库审计和应用日志独立配置。
+
+第二阶段 k3s 可通过[统一开关脚本](deploy/k3s/Set-McpTelemetry.ps1)预检和应用配置，见[操作说明](docs/第二阶段-k3s灰度验收.md#可选的-opentelemetry)。
 
 `/mcp` 的调用者必须持有有效的用户 JWT，且数据库角色为 `authenticated`。Keycloak 模式须在目标 Supabase 环境验证同一枚令牌能够被 PostgREST 接受，且示例策略使用的 `sub` 能映射到 UUID 用户 ID。独立的 `/healthz` 端点报告进程状态和当前启用功能。
 
