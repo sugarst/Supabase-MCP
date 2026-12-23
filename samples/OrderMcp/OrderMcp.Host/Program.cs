@@ -35,7 +35,21 @@ builder.Services.AddSingleton<IAuditSink>(sp => new OrderAuditSink(sp.GetRequire
     sp.GetRequiredService<LoggingAuditSink>(), auditKey));
 builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
 builder.Services.AddSingleton<ToolGuard>();
-builder.Services.AddHttpClient<GenericOrdersClient>(http => http.BaseAddress = endpoint)
+var exchangeClient = config["Delegation:ExchangeClient"];
+var workloadKey = config["Delegation:WorkloadKey"];
+if (exchangeClient != null || workloadKey != null)
+{
+    if (string.IsNullOrWhiteSpace(exchangeClient) || workloadKey is not { Length: 64 }
+        || !workloadKey.All(char.IsAsciiHexDigit) || workloadKey == auditKey)
+        throw new InvalidOperationException("Configure an exchange client and an independent workload credential.");
+}
+else if (!builder.Environment.IsDevelopment())
+    throw new InvalidOperationException("Token exchange is required outside Development.");
+builder.Services.AddHttpClient<GenericOrdersClient>(http =>
+    {
+        http.BaseAddress = endpoint;
+        if (workloadKey != null) http.DefaultRequestHeaders.Add("X-Order-Workload", workloadKey);
+    })
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
 builder.Services.AddMcpServer().WithHttpTransport(o => o.Stateless = true)
     .WithTools<OrderTools>()
@@ -60,14 +74,13 @@ app.Use(async (context, next) =>
         {
             var user = await context.RequestServices.GetRequiredService<IAuthProvider>()
                 .ValidateAsync(header[7..].Trim(), context.RequestAborted);
-            if (!user.HasScope("order.check") || !Guid.TryParse(user.UserId, out var subject) ||
-                subject == Guid.Empty || user.Claims.FindAll("order_grant").ToArray() is not [{ Value.Length: 64 } grant] ||
-                !grant.Value.All(char.IsAsciiHexDigit))
+            var bound = OrderGrant.Bind(user, exchangeClient);
+            if (bound is null)
             {
                 context.Response.StatusCode = 403;
                 return;
             }
-            context.Items[typeof(AuthenticatedPrincipal)] = user;
+            context.Items[typeof(AuthenticatedPrincipal)] = bound;
         }
         catch (UnauthorizedAccessException) { context.Response.StatusCode = 401; return; }
         catch (HttpRequestException) { context.Response.StatusCode = 503; return; }
