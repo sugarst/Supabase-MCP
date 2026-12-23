@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 
 const root='artifacts/phase2/';
 const file=path=>readFileSync(path,'utf8');
+const lab=process.env.MCP_LAB;
+if(lab)assert(/^mcp-p0-[a-f0-9]{8}$/.test(lab));
 const id='order-test-'+randomBytes(5).toString('hex');
 const random=()=>randomBytes(32).toString('hex');
 const password=random(), auditPassword=random(), secret=random(), ingress=random();
@@ -56,7 +58,7 @@ const anon=anonPayload+'.'+createHmac('sha256',secret).update(anonPayload).diges
 const url='https://api/auth/v1';
 const certificate=['--mount','type=volume,src='+id+',dst=/cert,volume-subpath=cert,readonly'];
 const conn=(username,pw)=>'Host=db;Database=postgres;Username='+username+';Password='+pw+';SSL Mode=Disable';
-for(const [binary,hash] of Object.entries({
+if(!lab)for(const [binary,hash] of Object.entries({
     'aigw-linux-amd64':'280b44c60dde886b34cf8350c0e364e4907669deabdf1c041352a1ee9f967fdd',
     envoy:'1d64506e25c1844f146162ddb2ece7010fa4e784faddb40a079021491f1f03cc'
 })) assert.equal(createHash('sha256').update(readFileSync(root+binary)).digest('hex'),hash);
@@ -65,9 +67,17 @@ assert(!process.env.DOCKER_HOST,'unset DOCKER_HOST to use local Docker Desktop')
 const build=(file,dir)=>docker(['build','-q','--platform','linux/amd64','--network','none','-f',file,root+dir]);
 const genericImage=build('deploy/k3s/Runtime.Dockerfile','generic');
 const orderImage=build('samples/OrderMcp/Runtime.Dockerfile','order');
+if(lab){
+    const info=JSON.parse(docker(['inspect',lab]))[0];
+    assert.deepEqual(Object.keys(info.NetworkSettings.Networks),[lab]);
+    assert(JSON.parse(docker(['network','inspect',lab]))[0].Internal);
+}
 docker(['network','create','--internal',id]);
 try {
     docker(['volume','create',id]);
+    const workload=random(), exchange=random();
+    if(lab)start('kc','quay.io/keycloak/keycloak:26.8.1',{KC_BOOTSTRAP_ADMIN_USERNAME:'admin',
+        KC_BOOTSTRAP_ADMIN_PASSWORD:password,KC_HOSTNAME:'https://api',KC_HTTP_ENABLED:'true'},[],['start-dev']);
     start('client',inspector,{},['--entrypoint','node'],['-e','setInterval(()=>{},60000)']);
     start('db','postgres:17-alpine',{POSTGRES_PASSWORD:password});
     await ready(()=>exec('db',['psql','-h','127.0.0.1','-U','postgres','-XAtq','-c','select 1'],undefined,{PGPASSWORD:password}));
@@ -110,9 +120,14 @@ try {
     const writer=users[0];
     const grant="insert into mcp_private.tool_roles values ('"+url+"','"+writer.sub+"','writer');";
     sql(grant);
-    start('broker.test',inspector,{SESSIONS:json(users),PUBLIC_KEYS:publicKeys},
+    if(lab)start('broker.test',inspector,{ISSUER:'https://api/realms/mcp',RESOURCE:'https://gateway.test/mcp',
+        AUTH_URL:url,EXCHANGE_CLIENT:'exchange',WEB_CLIENT:'desktop',EXCHANGE_SECRET:exchange,
+        WORKLOAD_KEY:workload,ANON_KEY:anon,GATEWAY:'http://lab:30080/mcp',GENERIC:'http://generic:8080/mcp',
+        ISOLATED_LAB:'1',NODE_EXTRA_CA_CERTS:'/cert'},['--entrypoint','node',...certificate,
+        ...mount('src/GenericMcp.Delegation/server.mjs','/adapter.mjs')],['/adapter.mjs']);
+    else start('broker.test',inspector,{SESSIONS:json(users),PUBLIC_KEYS:publicKeys},
         ['--entrypoint','node',...mount('tests/phase2/broker.mjs','/broker.mjs')],['/broker.mjs']);
-    start('api','nginx:1.30.9-alpine',{},['-v',id+':/tls:ro',...mount('tests/phase2/nginx.conf','/etc/nginx/conf.d/default.conf')]);
+    start('api','nginx:1.30.9-alpine',{},['-v',id+':/tls:ro',...mount(lab?'tests/p0/nginx.conf':'tests/phase2/nginx.conf','/etc/nginx/conf.d/default.conf')]);
     const base={SSL_CERT_FILE:'/cert',DOTNET_ENVIRONMENT:'Development',Logging__LogLevel__Default:'Warning',
         Logging__LogLevel__GenericMcp:'Information'};
     start('generic',genericImage,{...base,Auth__Supabase__Issuer:url,Auth__Supabase__TokenValidation:'AuthServer',
@@ -121,9 +136,16 @@ try {
         ASPNETCORE_URLS:'http://+:8080;http://+:8082',Audit__OrderIngressKey:ingress,Audit__Required:'true',Audit__ConnectionString:conn('mcp_audit_login',auditPassword),Audit__CorrelationKey:random()},
         certificate);
     start('order.test',orderImage,{...base,Audit__OrderIngressKey:ingress,Delegation__Issuer:'https://api/issuer',Delegation__JwksUrl:'https://api/jwks',
-        Delegation__Endpoint:'https://api/mcp'},certificate);
+        ...(lab?{Delegation__Issuer:'https://api/realms/mcp',Delegation__JwksUrl:'https://api/realms/mcp/protocol/openid-connect/certs',
+            Delegation__WorkloadKey:workload,Delegation__ExchangeClient:'exchange'}:{}),Delegation__Endpoint:'https://api/mcp'},certificate);
     await ready(()=>request('http://generic:8080/healthz'));
     await ready(()=>request('http://order.test:8080/healthz'));
+    if(lab){
+        // Only the two backends share a network with the cluster node.
+        for(const alias of ['broker.test','order.test'])docker(['network','connect',lab,name(alias)]);
+        const {verifyLab}=await import('../p0/suite.mjs');
+        await verifyLab({lab,users,client,request,ready,docker,name,sql,password,exchange,exec,file});
+    }else{
     start('gateway',runtime,{PUBLIC_KEYS:publicKeys,AIGW_MCP_SESSION_ENCRYPTION_SEED:random(),AIGW_FILE_ID_ENCRYPTION_SEED:random()},
         [...mount(root+'aigw-linux-amd64','/bin-aigw'),...mount(root+'envoy','/bin-envoy'),
         ...mount('tests/phase2/route.yaml','/route.yaml'),...mount('tests/phase2/gateway.sh','/gateway.sh')],
@@ -189,11 +211,12 @@ try {
     docker(['restart','-t','2',name('gateway')]);
     await ready(()=>client("if((await fetch('http://edge:8080/mcp',{method:'POST'})).status!==401)throw Error('gateway restart')"));
     console.log(client(file('tests/phase2/client.mjs'),{ACTORS:json(external),RECONNECT:'1'}));
+    }
 } catch(error) {
     console.error(redact(error.message));
-    for(const alias of ['gateway','broker.test','order.test','generic','auth','rest']) {
+    for(const alias of (lab?['broker.test','order.test','generic']:['gateway','broker.test','order.test','generic','auth','rest'])) {
         try {console.error(alias,redact(docker(['logs','--tail','35',name(alias)])).split('\n')
-            .filter(l=>/denied|Exception|ERROR|error|fail|startup|listening|invalid|warn|ready|refused/i.test(l)).slice(-7).join('\n').slice(-850));} catch {}
+            .filter(l=>/rejected|denied|Exception|ERROR|error|fail|startup|listening|invalid|warn|ready|refused/i.test(l)).slice(-7).join('\n').slice(-850));} catch {}
     }
     process.exitCode=1;
 } finally {

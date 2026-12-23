@@ -3,7 +3,7 @@ import {Client} from '@modelcontextprotocol/sdk/client/index.js';
 import {StreamableHTTPClientTransport} from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 
 const actors=JSON.parse(process.env.ACTORS);
-const endpoint='http://edge:8080/mcp';
+const endpoint=process.env.PILOT??'http://edge:8080/mcp';
 const headers=(actor,access=actor.access)=>({Authorization:'Bearer '+access});
 async function status(url,headers){
     return (await fetch(url,{method:'POST',headers:{...headers,'content-type':'application/json',
