@@ -6,6 +6,7 @@
 .workbuddy/
 artifacts/
 tests/
+samples/
 tools/
 docs/
 *.slnx

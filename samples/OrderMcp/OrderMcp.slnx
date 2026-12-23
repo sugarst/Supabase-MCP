@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="OrderMcp.Host/OrderMcp.Host.csproj" />
+  <Project Path="OrderMcp.Tests/OrderMcp.Tests.csproj" />
+</Solution>
