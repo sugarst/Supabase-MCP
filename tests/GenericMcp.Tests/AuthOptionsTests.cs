@@ -143,7 +143,7 @@ public class AuthOptionsTests
     [Fact]
     public void SupabaseOptions_AcceptsPublishableKey()
     {
-        new SupabaseOptions { Url = "https://ref.supabase.co", AnonKey = "sb_publishable_test-key_123" }.Validate();
+        new SupabaseOptions { Url = "https://ref.supabase.co", AnonKey = "sb_publishable_" + Guid.NewGuid().ToString("N") }.Validate();
     }
 
     [Theory]

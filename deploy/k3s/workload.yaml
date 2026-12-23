@@ -62,7 +62,7 @@ spec:
             - name: DOTNET_EnableDiagnostics
               value: "0"
             - name: SSL_CERT_FILE
-              value: /etc/generic-mcp/ca/example-ca.crt
+              value: /etc/generic-mcp/ca/root-ca.crt
             - name: Auth__Mode
               value: Supabase
             - name: Auth__Supabase__TokenValidation

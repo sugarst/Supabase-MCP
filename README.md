@@ -1,6 +1,21 @@
 # GenericMcp — Supabase 通用 MCP
 
-本仓库有两条已验证的调用路径。第一阶段的单一通用服务已在 example 验收。第二阶段的网关、委托和订单核对已在隔离环境联调，尚未切换 example 入口。以下现场信息取自验收记录，不能代替实时探测。
+[English](README.en.md) · [Apache-2.0](LICENSE) · [参与贡献](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [第三方许可](THIRD_PARTY_NOTICES.md) · [发布检查](docs/发布检查.md)
+
+面向 Supabase 的 .NET 10 MCP 服务。默认只读，通过表白名单和用户身份限制数据访问。独立订单示例展示如何复用 Core 并通过网关调用通用工具。
+
+## 快速开始
+
+使用支持 .NET 10 的 SDK 和 Git。在仓库根目录运行下面的命令即可验证主解决方案，无需连接业务数据库。
+
+```bash
+dotnet restore GenericMcp.slnx --locked-mode
+dotnet test GenericMcp.slnx -c Release --no-restore
+```
+
+首次体验推荐[隔离联调](docs/第一阶段-配置与验收.md#docker-隔离联调)。准备 PowerShell 7.4+、Node 24 和本机 Linux 容器模式 Docker Desktop。脚本自动创建临时数据库与合成用户。接入自己的 Supabase 前先审阅迁移和权限，再按下表选择路径。
+
+本仓库有两条已验证的调用路径。第一阶段的单一通用服务已在目标环境验收。第二阶段的网关、委托和订单核对已在隔离环境联调，尚未切换目标环境入口。以下现场信息取自验收记录，不能代替实时探测。
 
 | 想做什么 | 阅读入口 |
 | --- | --- |
@@ -23,7 +38,7 @@
 
 ## 统一入口与工具权限
 
-**2026-12-23，example k3s 已收敛为一个通用 MCP 服务。** 使用 [统一入口 /mcp](https://mcp.example.invalid:30443/mcp) 和 [健康检查 /healthz](https://mcp.example.invalid:30443/healthz)。内网客户端需将 `mcp.example.invalid` 解析到 `192.0.2.10` 并信任内网 CA。原 Supabase HS256 和 `AuthServer` 配置不变。旧扩展入口已下线，返回 404。
+历史验收使用单一 `/mcp` 入口、`/healthz` 健康检查和 Supabase HS256 + AuthServer。已下线的旧扩展路径返回 404。文中的 `example.invalid` 域名与 `192.0.2.0/24` 地址仅作示例。
 
 同一 Deployment 运行 MCP Host 和只监听回环地址的 PostgREST，Pod 为 2/2。两条 PostgreSQL 连接均验证 TLS，订单和角色统一在原 `postgres` 数据库。项目公共 REST 不能直接增删改这些订单。见 [k3s 部署、授权与回退](deploy/k3s/README.md)。
 
@@ -51,7 +66,7 @@ Gateway API Standard 已收敛为 **v1.6.3**。本轮在临时 k3s 验证 Secret
 
 - 通用 223 项、订单 28 项、断网边界 3 组全部通过。两名合成用户使用真实登录凭据完成 SDK 验收。按本轮范围跳过 WorkBuddy。
 - 468 次短时计时调用全部通过。网关列表 P95 最大增量 229 ms，订单核对 P95 最高 465 ms。停用适配器后客户端改连预置只读实例耗时 4.743 秒。
-- example、原 `/mcp` 与 HS256 配置保持不变。详见 [P1 证据、限制与复现步骤](docs/第二阶段-P1工程治理与隔离验收.md)、[审计迁移 011](docs/migrations/011_audit_lifecycle.sql) 和 [隔离集群脚本](tests/p0/Run-Lab.ps1)。
+- 目标环境的原 `/mcp` 与 HS256 配置保持不变。详见 [P1 证据、限制与复现步骤](docs/第二阶段-P1工程治理与隔离验收.md)、[审计迁移 011](docs/migrations/011_audit_lifecycle.sql) 和 [隔离集群脚本](tests/p0/Run-Lab.ps1)。
 
 ## 第二阶段 P0 隔离验收（历史基线）
 
@@ -59,19 +74,19 @@ Gateway API Standard 已收敛为 **v1.6.3**。本轮在临时 k3s 验证 Secret
 
 - [验收证据与复现命令](docs/第二阶段-P0控制面与身份委托验收.md) · [临时集群脚本](tests/p0/Run-Lab.ps1) · [身份委托适配器](src/GenericMcp.Delegation/server.mjs)
 - .NET 主项目 222 项、订单项目 28 项、Node 断网边界测试 2 组均通过。非 Development 的 Order 服务需要交换客户端和独立工作负载凭据。原 Standalone 脚本保留用于回归。
-- 现有 example k3s、HS256 和原 /mcp 均未变更。测试集群使用独立网络与模拟旁路，网关仍限只读。
+- 现有目标环境 k3s、HS256 和原 /mcp 均未变更。测试集群使用独立网络与模拟旁路，网关仍限只读。
 
 ## 第二阶段首批隔离原型（历史基线）
 
 2026-12-23 本地验证通过。主解决方案 222 项、订单解决方案 23 项测试均通过。两个临时 Supabase 用户通过 Agent Router 验证了 7 项通用读取工具及 1 项订单核对工具。未授予试点权限时仅能使用 7 项。现有 k3s 服务、HS256 和原始工具名保持不变。
 
 - [架构与分步计划](docs/第二阶段-架构设计与分步实施方案.md) · [复现步骤、验收证据与剩余风险](docs/第二阶段-隔离原型与验收.md)
-- [订单服务](samples/OrderMcp) 使用本地打包的 Core 0.3.0 和独立锁文件。主解决方案不包含订单项目，两套测试都要运行。
+- [订单服务](samples/OrderMcp) 使用本地打包的 Core 0.3.1 和独立锁文件。主解决方案不包含订单项目，两套测试都要运行。
 - [审计迁移 010](docs/migrations/010_audit_events.sql) 在 009 后独立执行，仅用于本次隔离验收。默认仍使用脱敏日志。网关只开放读取，写操作及故障注入在临时 Generic 直连通道测试。
 
 ## 数据库基础配置
 
-第一阶段 example 部署使用[统一迁移入口](deploy/k3s/README.md#数据库)。以下为通用只读环境的基础步骤。
+第一阶段目标环境部署使用[统一迁移入口](deploy/k3s/README.md#数据库)。以下为通用只读环境的基础步骤。
 
 - **新部署**依次执行 `001_exposed_tables.sql`、`002_readonly_role.sql`、`003_rls_policies.sql` 和 `005_read_only_launch.sql`。先创建实际业务表，按实际数据模型调整示例 `orders` 迁移。生产环境跳过本地种子 `000` 和旧自由 SQL 函数 `004`。
 - **已有部署**如果安装了 `004`，执行 `005` 撤销 `PUBLIC`、`anon` 和 `authenticated` 的旧 RPC 执行权。迁移检查调用者是否仍通过继承取得执行权。
@@ -80,7 +95,7 @@ Gateway API Standard 已收敛为 **v1.6.3**。本轮在临时 k3s 验证 Secret
 
 ## 构建与依赖管理
 
-主解决方案的五个项目从 [Directory.Build.props](Directory.Build.props) 继承 .NET 10、可空检查、隐式 using 和依赖锁文件配置。Host 通过 Tools 引用 Core，Generator 直接引用 Core。Tests 只引用 Host 与 Generator。独立的 [OrderMcp.slnx](samples/OrderMcp/OrderMcp.slnx) 另有 Host 与 Tests 两个项目。订单 Host 通过本地 NuGet 源消费 Core 0.3.0。`dotnet test GenericMcp.slnx` 不含订单测试或 Node 回归。
+主解决方案的五个项目从 [Directory.Build.props](Directory.Build.props) 继承 .NET 10、可空检查、隐式 using 和依赖锁文件配置。Host 通过 Tools 引用 Core，Generator 直接引用 Core。Tests 只引用 Host 与 Generator。独立的 [OrderMcp.slnx](samples/OrderMcp/OrderMcp.slnx) 另有 Host 与 Tests 两个项目。订单 Host 通过本地 NuGet 源消费 Core 0.3.1。`dotnet test GenericMcp.slnx` 不含订单测试或 Node 回归。
 
 - [Directory.Packages.props](Directory.Packages.props) 统一维护直接包版本。各项目仅声明所需包名。Core 保留独立的打包版本，不全局提升传递依赖。
 - [NuGet.Config](NuGet.Config) 在主解决方案仅启用 nuget.org。订单原型另用[专属配置](samples/OrderMcp/NuGet.Config)将 GenericMcp.Core 映射到本地候选包源。凭据留在开发机或 CI。
@@ -152,14 +167,13 @@ npm --prefix site start
 打开终端显示的本地地址（默认 `http://localhost:4321/`），按 `Ctrl+K` 或 `⌘K` 搜索。左侧目录自动收录 `docs/**/*.md` 和项目、k3s、Core、生成工具的 README。新文档放在 `docs/` 下，以 `# 标题` 开头，用二、三级标题生成页内目录。源码和迁移文件链接指向 GitHub 的 `main` 分支。
 
 - 写作时运行 `npm --prefix site run dev` 实时预览。全文搜索依赖构建生成的 Pagefind 索引，修改后重新运行 `npm --prefix site start` 验证。
-- 运行 `npm --prefix site run build` 生成 `site/dist/`，可通过静态 HTTP 服务在站点根路径提供访问。正文和搜索索引包含内网部署资料，请限制访问范围。
+- 运行 `npm --prefix site run build` 生成 `site/dist/`，可通过静态 HTTP 服务在站点根路径提供访问。发布前同时复核正文、静态资源和搜索索引。
 
-## example 内网文档站
+## 在自己的网关发布文档
 
-[在线查阅](https://mcp.example.invalid:30443/docs/)使用现有内网域名和 CA。独立的 Nginx 服务只接收 `/docs` 路径，搜索在浏览器本地执行。内网能访问该网关的用户均可读取文档和索引，请勿写入凭据。
+站点位于 `/docs/`，与 MCP 共用域名。页面和搜索索引可能向所有可达用户开放。只发布已脱敏的内容。提交或推送 Git 不触发部署。
 
-发布机需要 Node.js、Docker、Python 3.10+ 和 kubectl。`MCP_K3S` 指向本机 k3s 运维目录，默认 `./.local/cluster`。使用该目录已有的 kubeconfig、CA 和 Harbor 登录文件。也可用 `MCP_HARBOR_USER` 与 `MCP_HARBOR_PASSWORD_FILE` 指定专用推送账号及密码文件。首次使用或依赖变化时执行 `npm --prefix site ci`。
-
-1. 更新 Markdown 后，在仓库根目录运行 `python deploy/docs/release.py prepare`。它读取当前工作区（包括未提交的文档），自动构建、检查链接和搜索、打包镜像并校验 Nginx，仅在本机生成候选版本。可运行 `npm --prefix site run preview -- --base /docs --outDir dist-example` 预览。
-2. 核对内容和版本号，**每次得到明确确认后**才执行 `python deploy/docs/release.py publish <版本号>`。脚本核对候选版本、检查集群目标、预检清单、推送镜像并按摘要滚动更新，随后通过 HTTPS 验证首页、搜索和原 MCP 路由。保存、提交或推送代码不会触发上线。
-3. 发布后如需回退，先核对目标集群及历史版本，再经确认执行 `kubectl --kubeconfig <配置路径> -n supabase rollout undo deployment/generic-mcp-docs`。回退只作用于文档工作负载。
+1. 使用 Node 24、Docker、Python 3.11+。运行 `npm --prefix site ci`。设置 `MCP_DOCS_ORIGIN` 为 HTTPS 源地址（仅域名及可选端口），`MCP_REGISTRY` 为 Harbor 主机及可选端口。准备可发布版本前还须设置 `MCP_EXPECTED_API`，未设置时只可本地构建。按需在 [清单](deploy/docs/resources.yaml) 调整命名空间、Gateway、镜像拉取 Secret，Harbor 项目为 `infra`。
+2. 运行 `python deploy/docs/release.py prepare`。它检查本地工作区、站点、索引和 Nginx 镜像，输出候选版本。使用 `npm --prefix site run preview -- --base /docs --outDir dist-gateway` 预览。`watch` 只准备本地候选。
+3. 仅在部署机上设置 `MCP_KUBECONFIG`、`MCP_EXPECTED_API`（完整 Kubernetes HTTPS API 地址）、`MCP_HARBOR_USER`、`MCP_HARBOR_PASSWORD_FILE`、`MCP_HARBOR_CA` 和 `MCP_GATEWAY_CA`。文件放在仓库外，使用最小权限。确保域名能解析。每次明确批准目标和版本后才运行 `python deploy/docs/release.py publish <版本号>`。脚本检查目标、预检清单、按摘要部署并验证 HTTPS。改变目标需重新准备。
+4. 回退前核对上下文和历史版本。经批准后执行 `kubectl --kubeconfig <配置路径> -n supabase rollout undo deployment/generic-mcp-docs`，只回退文档工作负载。

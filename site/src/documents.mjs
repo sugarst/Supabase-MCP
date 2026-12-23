@@ -1,9 +1,13 @@
 export const repository = 'https://github.com/sugarst/Supabase-MCP';
-export const base = process.env.MCP_DOCS === '1' ? '/docs' : '';
-export const output = base ? 'dist-example' : 'dist';
+export const base = process.env.MCP_DOCS_GATEWAY === '1' ? '/docs' : '';
+export const output = base ? 'dist-gateway' : 'dist';
 
 export const readmes = {
   'README.md': 'index',
+  'README.en.md': 'english',
+  'CONTRIBUTING.md': 'contributing',
+  'SECURITY.md': 'security',
+  'THIRD_PARTY_NOTICES.md': 'licenses',
   'deploy/k3s/README.md': 'deployment',
   'src/GenericMcp.Core/README.md': 'core',
   'src/GenericMcp.Tools/Generated/README.md': 'generated',

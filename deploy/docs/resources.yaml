@@ -42,7 +42,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: docs
-          image: registry.example.invalid/infra/generic-mcp-docs@IMAGE_DIGEST
+          image: REGISTRY_HOST/infra/generic-mcp-docs@IMAGE_DIGEST
           ports: [{name: http, containerPort: 8080}]
           securityContext:
             allowPrivilegeEscalation: false
@@ -106,7 +106,7 @@ spec:
     - name: example-gateway
       namespace: gateway-system
       sectionName: generic-mcp
-  hostnames: [mcp.example.invalid]
+  hostnames: [DOCS_HOST]
   rules:
     - matches:
         - path: {type: PathPrefix, value: /docs}

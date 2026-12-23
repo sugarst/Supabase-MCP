@@ -1,6 +1,6 @@
 <Project>
   <Import Project="../../Directory.Packages.props" />
   <ItemGroup>
-    <PackageVersion Include="GenericMcp.Core" Version="0.3.0" />
+    <PackageVersion Include="GenericMcp.Core" Version="0.3.1" />
   </ItemGroup>
 </Project>

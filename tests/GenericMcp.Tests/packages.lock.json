@@ -491,7 +491,7 @@
       "genericmcp.generator": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Core": "[0.3.0, )"
+          "GenericMcp.Core": "[0.3.1, )"
         }
       },
       "genericmcp.host": {
@@ -508,7 +508,7 @@
       "genericmcp.tools": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Core": "[0.3.0, )",
+          "GenericMcp.Core": "[0.3.1, )",
           "ModelContextProtocol.Core": "[2.5.0, )",
           "Supabase.Postgrest": "[8.19.0, )"
         }

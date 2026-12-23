@@ -1,15 +1,17 @@
-# example K3s 部署
+# 目标环境 K3s 部署
 
-MCP 部署在 Traefik 已监听的 `supabase` 命名空间，入口是 `https://mcp.example.invalid:30443/mcp`。客户端需将该域名解析到 `192.0.2.10`，并信任现有内网 CA。服务通过 `AuthServer` 模式使用集群现有的 Supabase HS256 用户令牌。
+**示例模板，替换占位值后才能部署。** 域名、网关名称、证书与 Secret 名称、镜像地址及摘要、HostAliases、出口 CIDR 和端口须与目标环境一致。使用已验证的真实镜像摘要替换两个全零摘要。若使用现有 Secret，请核对连接串中的 CA 文件名与挂载一致。不要把渲染结果提交到 Git。
 
-> **部署范围**　此目录维护第一阶段单一 Generic Host。Kustomize 固定的镜像摘要与当前工作树是两个独立版本。此清单不安装第二阶段的 GatewayClass、MCPRoute、Order、委托适配器或采集器，不创建审计登录，也不执行 010、011。第二阶段请按[隔离验收手册](../../docs/第二阶段-P1工程治理与隔离验收.md)复现。
+示例中 MCP 部署在 Traefik 已监听的 `supabase` 命名空间，入口是 `https://mcp.example.invalid:30443/mcp`。客户端需将该域名解析到 `192.0.2.10`，并信任现有内网 CA。服务通过 `AuthServer` 模式使用集群现有的 Supabase HS256 用户令牌。
+
+> **部署范围**　此目录维护第一阶段单一 Generic Host。示例中的全零摘要不对应任何发布镜像。此清单不安装第二阶段的 GatewayClass、MCPRoute、Order、委托适配器或采集器，不创建审计登录，也不执行 010、011。第二阶段请按[隔离验收手册](../../docs/第二阶段-P1工程治理与隔离验收.md)复现。
 
 ## 部署资源
 
-- [Kustomization](kustomization.yaml) 固定私有 Harbor 的 Linux/amd64 镜像摘要，管理工作负载、Service、HTTPRoute 和 NetworkPolicy。
+- [Kustomization](kustomization.yaml) 使用示例镜像与占位摘要，管理工作负载、Service、HTTPRoute 和 NetworkPolicy。
 - [Gateway listener](gateway-listener.json) 是现有 `gateway-system/example-gateway` 的独立 HTTPS listener。逐项添加或核对该 listener，保留 Gateway 的现有监听器。入口证书由 `gateway-system/generic-mcp-tls` 提供。
-- `supabase/generic-mcp-ca` ConfigMap 的 `example-ca.crt` 是内网 CA 公钥证书。镜像使用现有 `supabase/registry-pull` 拉取。
-- `supabase/generic-mcp-runtime` Secret 仅需要 `Supabase__AnonKey` 和 `Database__ReadOnlyConnectionString`。连接使用 `supabase-db.supabase.svc.cluster.local:5432`、`mcp_readonly` 和 `SSL Mode=VerifyFull`，根证书路径为 `/etc/generic-mcp/ca/example-ca.crt`。
+- `supabase/generic-mcp-ca` ConfigMap 的 `root-ca.crt` 是内网 CA 公钥证书。镜像使用现有 `supabase/registry-pull` 拉取。
+- `supabase/generic-mcp-runtime` Secret 仅需要 `Supabase__AnonKey` 和 `Database__ReadOnlyConnectionString`。连接使用 `supabase-db.supabase.svc.cluster.local:5432`、`mcp_readonly` 和 `SSL Mode=VerifyFull`，根证书路径为 `/etc/generic-mcp/ca/root-ca.crt`。
 - `generic-mcp-data` 是专用运行时 Secret。Host 只取 `confirmation`，Pod 内的 PostgREST 只取 `postgrest` 连接串和 `sb-rest` 中已有的 HS256 验签密钥。Host 不持有签名密钥或服务角色密钥。
 - [工作负载清单](workload.yaml) 打开 Extended、RunSql、Crud.Write，配置私有桶和只读函数，关闭 AdminTools。是否能调用还取决于角色、白名单和数据库策略。同一个 Pod 只有一个 MCP 进程。PostgREST 的数据端口为 `127.0.0.1:3000`，探针端口 3001 不由 Service 发布。Service 只发布 8080。HTTPRoute 仅匹配 MCP 域名，未知路径交给 Host 返回 404，避免旧客户端请求落到共享网关的通配站点。
 
@@ -47,7 +49,7 @@ delete from mcp_private.tool_roles
 where issuer=:'issuer' and subject=:'subject'::uuid and role_name='writer';
 ```
 
-本集群的 issuer 是 `https://supabase.example.invalid:30443`，不带尾斜杠。角色与工具映射见[项目说明](../../README.md#统一入口与工具权限)。每名用户可分配多行。移除授权后用相同令牌重新列出工具，验证直接调用也被拒绝。删除或迁移业务用户时同步清理其已分配角色。
+示例 issuer 为 `https://supabase.example.invalid:30443`，不带尾斜杠。角色与工具映射见[项目说明](../../README.md#统一入口与工具权限)。每名用户可分配多行。移除授权后用相同令牌重新列出工具，验证直接调用也被拒绝。删除或迁移业务用户时同步清理其已分配角色。
 
 `mcp_readonly` 承担白名单、授权映射和元数据读取。为内省授予的业务表 SELECT 仍受 RLS 约束，不能用于代查用户数据。专用 PostgREST 以 `mcp_gateway` 登录，在每次请求中切换为 `authenticated`，沿用原用户令牌。009 对订单 DML、结构化查询与确认 RPC 额外限制会话登录身份和角色。公共 REST 登录不满足条件。仅暴露 `public`，禁止把 `mcp_private` 加入 PostgREST 数据架构。
 
@@ -74,4 +76,4 @@ kubectl --kubeconfig $kubeconfig -n supabase rollout status deployment/generic-m
 
 1. 紧急停写时在 `postgres` 执行 `update public.mcp_exposed_tables set allow_write=false where schema_name='public' and table_name='orders';`，然后关闭 `Features__Crud__Write` 并重新应用清单。旧工具调用也应被拒绝。
 2. 如需全部回到只读，设置 `Features__Extended=false` 后发布。保留数据库限制性策略，核对普通用户及原管理员均仅见基础读工具。若需回滚镜像，配合停写使用已验证的只读版本，保留统一域名的路由保护。
-3. 原扩展实例和专属 Secret 已移除。旧库 `mcp_extended` 保留空表，写白名单已关闭，`authenticator` 和 `mcp_readonly` 的旧库连接授权已撤销。不要将回退操作指向旧库。
+3. 原扩展实例和专属 Secret 已移除。原扩展库已停用，写白名单已关闭，`authenticator` 和 `mcp_readonly` 的旧库连接授权已撤销。不要将回退操作指向旧库。

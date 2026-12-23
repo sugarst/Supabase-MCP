@@ -2,17 +2,17 @@ import assert from 'node:assert/strict';
 import { globSync, readFileSync } from 'node:fs';
 import { get } from 'node:https';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createInstance } from '../../site/dist-example/pagefind/pagefind.js';
+import { createInstance } from '../../site/dist-gateway/pagefind/pagefind.js';
 
-const origin = 'https://mcp.example.invalid:30443';
+const origin = process.env.MCP_DOCS_ORIGIN;
 const ca = readFileSync(process.argv[2]);
 
-// Pin the LAN address but still validate the Gateway's hostname and CA.
+// Resolve the configured origin via DNS and verify TLS.
 globalThis.fetch = async input => {
   const url = new URL(input, origin);
   assert.equal(url.origin, origin);
   return new Promise((resolve, reject) => {
-    const req = get(url, { ca, family: 4, lookup: (_, opts, cb) => cb(null, '192.0.2.10', 4) }, res => {
+    const req = get(url, { ca }, res => {
       const chunks = [];
       res.on('data', chunk => chunks.push(chunk));
       res.on('error', reject);
@@ -24,7 +24,7 @@ globalThis.fetch = async input => {
 };
 
 // Gateway configuration can propagate after the workload becomes ready.
-const local = file => readFileSync(new URL('../../site/dist-example/' + file, import.meta.url));
+const local = file => readFileSync(new URL('../../site/dist-gateway/' + file, import.meta.url));
 for (let retry = 0; ; retry++) {
   const home = await fetch('/docs/');
   if (home.ok && local('index.html').equals(Buffer.from(await home.arrayBuffer()))) break;
@@ -33,7 +33,7 @@ for (let retry = 0; ; retry++) {
 }
 const meta = await fetch('/docs/pagefind/pagefind-entry.json');
 assert(local('pagefind/pagefind-entry.json').equals(Buffer.from(await meta.arrayBuffer())));
-const pages = globSync('**/index.html', { cwd: new URL('../../site/dist-example/', import.meta.url) });
+const pages = globSync('**/index.html', { cwd: new URL('../../site/dist-gateway/', import.meta.url) });
 for (const file of pages) {
   const path = file.replaceAll('\\', '/');
   const response = await fetch('/docs/' + path.slice(0, -'index.html'.length));

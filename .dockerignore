@@ -14,3 +14,14 @@ site/
 README.md
 Dockerfile
 .dockerignore
+
+**/.local/
+**/.env*
+**/*.pem
+**/*.key
+**/*.pfx
+**/*.p12
+**/kubeconfig*
+**/*.kubeconfig
+**/appsettings.*Local.json
+**/TestResults/

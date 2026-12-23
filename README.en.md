@@ -1,0 +1,30 @@
+# Supabase-MCP
+
+[中文说明](README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Apache-2.0](LICENSE)
+
+A .NET 10 HTTP MCP server for Supabase. It exposes selected tables through typed tools and executes data requests with the authenticated user's identity. The default configuration enables discovery, reads and CSV export. The included orders example has seven read tools when the table is visible.
+
+## Try it without a cluster
+
+Use a .NET 10-capable SDK and Git. Run these commands at the repository root.
+
+```sh
+dotnet restore GenericMcp.slnx --locked-mode
+dotnet test GenericMcp.slnx -c Release --no-restore
+```
+
+For a disposable end-to-end test, use Node 24, PowerShell 7.4+ and local Docker Desktop in Linux container mode. The [phase one walkthrough](docs/第一阶段-配置与验收.md) builds the host and generator and runs `node tests/phase1/run.mjs` with synthetic users. No existing Supabase credentials are needed.
+
+## Connect a Supabase project
+
+1. Use a dedicated development project. Review SQL permissions before applying [migrations](docs/migrations). For the orders example, prepare the table with an owner and tenant column, review 001, 002, 003 and 005, skip 004, and keep writes disabled. Never seed an existing database with 000. Custom tables require [generation and rebuilding](docs/SOP-新增暴露表.md).
+2. Inject `Supabase__Url`, `Supabase__AnonKey`, `Database__ReadOnlyConnectionString` and `Auth__Supabase__Issuer` via a secret manager or the process environment. Use the HTTPS project URL, a publishable/anon key, a TLS metadata login and the exact issuer. Set `Auth__Supabase__JwksUrl` for JWKS, or `Auth__Supabase__TokenValidation=AuthServer` for legacy HS256. Never give the host a signing secret.
+3. Run `dotnet run --project src/GenericMcp.Host --no-launch-profile --urls http://localhost:5180`. Check `/healthz`. An unauthenticated `/mcp` request should return 401. Use an MCP client with a user bearer token to initialize and list tools. Verify owner and tenant isolation with two users. Use HTTPS for remote access.
+
+## Architecture and limitations
+
+The direct host and the experimental gateway are separate deployment profiles. The [k3s templates](deploy/k3s/README.md) contain placeholders and enable role-controlled extensions. Review every value before deploying. Writing requires explicit confirmation and database policies. Never retry an uncertain write automatically.
+
+The [order sample](samples/OrderMcp) consumes GenericMcp.Core as a package. The main solution does not run its tests. Follow the [two-solution build](docs/第二阶段-隔离原型与验收.md) and [gateway lab](docs/第二阶段-P1工程治理与隔离验收.md) instructions. The lab uses a privileged disposable node. Production rollout and gateway desktop-client acceptance remain pending.
+
+The optional documentation site builds locally with `npm --prefix site ci` and `npm --prefix site test`. See [third-party notices](THIRD_PARTY_NOTICES.md) before redistributing builds.

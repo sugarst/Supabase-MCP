@@ -24,7 +24,7 @@ namespace GenericMcp.Tests;
 /// </summary>
 public class MrtrHttpIntegrationTests
 {
-    private const string Secret = "integration-secret-0123456789abcdef0123456789abcdef";
+    private static readonly string Secret = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
     private static readonly Guid OrderId = Guid.Parse("11111111-1111-1111-1111-111111111111");
 
     private sealed class FixedPrincipalAccessor : ICurrentPrincipalAccessor

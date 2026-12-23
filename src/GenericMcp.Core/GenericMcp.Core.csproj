@@ -3,13 +3,13 @@
   <PropertyGroup>
     <!-- 打包：供定开 MCP Server 复用（鉴权 / 只读守卫 / Schema 内省 / 限流 / 审计 / CSV 导出） -->
     <IsPackable>true</IsPackable>
+    <RepositoryUrl>https://github.com/sugarst/Supabase-MCP</RepositoryUrl>
     <PackageId>GenericMcp.Core</PackageId>
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
     <Authors>GenericMcp</Authors>
     <Description>通用 MCP 的核心能力库：双模式鉴权（Supabase Auth / Keycloak OIDC）、只读 SQL 守卫、Schema 内省、工具限流与审计、CSV 导出。定开 MCP Server 可直接引用，无需重复实现这些基础能力。</Description>
     <PackageTags>mcp;model-context-protocol;supabase;keycloak;postgresql</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
@@ -18,6 +18,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <None Include="../../NOTICE" Pack="true" PackagePath="" />
     <None Include="README.md" Pack="true" PackagePath="\" />
     <InternalsVisibleTo Include="GenericMcp.Tests" />
   </ItemGroup>

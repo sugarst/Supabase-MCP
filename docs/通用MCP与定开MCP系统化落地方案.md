@@ -2,13 +2,13 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 文档基线 | `3fe7525`，保留第一阶段修订历史 |
+| 文档基线 | 以当前源代码为准 |
 | 适用范围 | 通用 MCP、订单定开服务、隔离网关和后续发布计划 |
 | 技术基线 | .NET 10、MCP SDK 2.5.0、Supabase 8.19.0、OpenTelemetry 1.21.0 |
 
 ## 0. 实施状态
 
-目标仍是一个通用 MCP、一个聚合入口和多个可独立交付的定开 MCP。当前已实现一个定开服务，负责核对订单。**第一阶段的 example 部署、第二阶段的独立网关夹具和临时 k3s 验收是三种不同环境。**
+目标仍是一个通用 MCP、一个聚合入口和多个可独立交付的定开 MCP。当前已实现一个定开服务，负责核对订单。**第一阶段的目标环境部署、第二阶段的独立网关夹具和临时 k3s 验收是三种不同环境。**
 
 | 环境 | 身份与入口 | 已验证的能力 | 证据 |
 | --- | --- | --- | --- |
@@ -16,7 +16,7 @@
 | 第二阶段 Standalone | 临时 edge 和 broker 预绑定身份，`aigw run` 聚合 | 双用户 7/8 项目录，直连写入与审计故障注入 | [原型与复现步骤](第二阶段-隔离原型与验收.md) |
 | 第二阶段临时 k3s | `/pilot/link` 绑定账号，`/pilot/mcp` 调用。真实 Keycloak 授权码、PKCE、换票与 Supabase 用户会话 | 默认聚合只读。显式开启写验证后，带网关会话的 MRTR 通过。未做第二阶段 WorkBuddy 验收 | [P0 委托](第二阶段-P0控制面与身份委托验收.md) · [P1 治理与验收](第二阶段-P1工程治理与隔离验收.md) |
 
-[架构与分步计划](第二阶段-架构设计与分步实施方案.md)中的 P0–P8 是工作步骤。文件名中的 P0、P1 表示验收批次，不能据此认定同名步骤或整阶段已全部完成。当前尚未进入 example 试点或正式切流。
+[架构与分步计划](第二阶段-架构设计与分步实施方案.md)中的 P0–P8 是工作步骤。文件名中的 P0、P1 表示验收批次，不能据此认定同名步骤或整阶段已全部完成。当前尚未进入目标环境试点或正式切流。
 
 ## 1. 职责和工程边界
 
@@ -35,7 +35,7 @@
 
 ```mermaid
 flowchart TB
-    subgraph A["第一阶段 · example 部署记录"]
+    subgraph A["第一阶段 · 目标环境部署记录"]
         AC["用户 JWT"] --> AT["Traefik /mcp"] --> AH["Generic Host"]
         AH --> AA["Supabase Auth /user"]
         AH --> AP["回环 PostgREST"] --> AD["PostgreSQL · RLS"]
@@ -56,7 +56,7 @@ flowchart TB
     end
 ```
 
-图中两套 Generic 分属不同环境。第一阶段的独立扩展实例已下线。第二阶段故障演练使用的临时只读回退容器没有部署到 example。Generic 和 Order 的 HTTP 传输为无状态模式，网关客户端会话、内存中的账号绑定和跨副本确认流水各有独立生命周期。
+图中两套 Generic 分属不同环境。第一阶段的独立扩展实例已下线。第二阶段故障演练使用的临时只读回退容器没有部署到目标环境。Generic 和 Order 的 HTTP 传输为无状态模式，网关客户端会话、内存中的账号绑定和跨副本确认流水各有独立生命周期。
 
 ## 3. 通用工具与权限
 
@@ -70,7 +70,7 @@ flowchart TB
 | 单表查询和通用导出 | `run_sql`、`export_table_csv` | analyst 或 admin，RunSql。导出另需 ExportCsv |
 | 写入 | `insert_orders`、`update_orders`、`delete_orders` | Crud.Write、allow_write、角色、确认和数据库策略。writer 仅新增和更新，admin 可删除 |
 | 集成 | `list_buckets`、`list_files`、`invoke_function` | integrations 或 admin，分别配置 StorageBuckets、ReadOnlyFunctions |
-| 用户目录 | `auth_list_users` | admin、AdminTools、DirectorySubjects 与独立管理凭据。example 清单关闭 |
+| 用户目录 | `auth_list_users` | admin、AdminTools、DirectorySubjects 与独立管理凭据。目标环境清单关闭 |
 
 `read_only=true` 限制为基础能力。角色取自 `mcp_private.tool_roles`，按可信 `iss` 和 UUID `sub` 查找，支持叠加。每次列目录和调用分别检查，不信任客户端缓存。Realtime 和 OpsTools 虽有配置字段，当前 Host 没有注册对应工具。
 
@@ -78,7 +78,7 @@ flowchart TB
 
 ## 4. 工程与生成器
 
-[主解决方案](../GenericMcp.slnx) 有五个项目。Host → Tools → Core，Generator → Core，Tests 引用 Host 和 Generator。订单解决方案另含两个项目，通过本地候选源消费 `GenericMcp.Core 0.3.0`。依赖版本以[中央配置](../Directory.Packages.props)、[订单版本配置](../samples/OrderMcp/Directory.Packages.props)和各项目锁文件为准。只运行主解决方案不会测试订单项目。
+[主解决方案](../GenericMcp.slnx) 有五个项目。Host → Tools → Core，Generator → Core，Tests 引用 Host 和 Generator。订单解决方案另含两个项目，通过本地候选源消费 `GenericMcp.Core 0.3.1`。依赖版本以[中央配置](../Directory.Packages.props)、[订单版本配置](../samples/OrderMcp/Directory.Packages.props)和各项目锁文件为准。只运行主解决方案不会测试订单项目。
 
 - 生成器只处理 public 中登记、可内省且开启 RLS 的基础表。数据库注释既可用于发现，也会进入生成代码。视图只能通过 `list_views` 枚举。
 - 使用 `MCP_SCHEMA_CONNECTION_STRING` 注入内省连接。`--table orders` 为增量更新，省略筛选时会清理不再生成的旧文件。生成读写代码请用独立的审核库，避免为了生成而开放目标库写入。
@@ -134,14 +134,14 @@ flowchart TB
 | 使用场景 | 脚本与边界 |
 | --- | --- |
 | 新建默认只读环境 | 先准备业务表与 Supabase 身份函数，审查后执行 001、002、003、005。000 仅用于临时库，004 仅用于旧版撤权回归 |
-| example 第一阶段统一部署 | 见[部署指南](../deploy/k3s/README.md#数据库)。受控 bootstrap 与 005 后使用 provision.py 展开 006、007、009。009 依赖专用 mcp_gateway 登录。升级不可重放。008 仅为 Storage 示例 |
+| 目标环境第一阶段统一部署 | 见[部署指南](../deploy/k3s/README.md#数据库)。受控 bootstrap 与 005 后使用 provision.py 展开 006、007、009。009 依赖专用 mcp_gateway 登录。升级不可重放。008 仅为 Storage 示例 |
 | 第二阶段审计 | 009 后另行安装 [010](migrations/010_audit_events.sql)，只授予专用登录追加权限。[011](migrations/011_audit_lifecycle.sql) 分离读取与归档权限。归档需显式调用，保留未闭合或结果不确定的写入 |
 
 默认使用脱敏日志。启用数据库审计、跟踪与指标的条件分别配置。隔离环境验证了 Secret 加密、换票密钥轮换、边界 mTLS、策略拒绝、双服务 trace 与停采恢复。仍需评审代理内部明文段、长期凭据托管、告警送达和共享集群策略。具体配置、数据及限制见 [P1 工程治理与隔离验收](第二阶段-P1工程治理与隔离验收.md)。
 
 ## 10. 历史规划与修订记录
 
-[原始 v1.9 方案与 WBS](https://github.com/sugarst/Supabase-MCP/blob/3fe752591e70fc7559b4aabd9232c6f3be31ce81/docs/通用MCP与定开MCP系统化落地方案.md)保留早期备选架构和示意代码。以下记录按当时状态保留，迁移、配置与复现请使用上文引用的现行脚本。
+以下记录按当时状态保留，迁移、配置与复现请使用上文引用的现行脚本。
 
 | 版本 | 日期 | 变更 |
 | --- | --- | --- |
@@ -153,5 +153,5 @@ flowchart TB
 | v1.5 | 2026-12-22 | ⑧ 收口 Supabase 官方包使用：`auth_list_users` 的 Supabase 模式改用 `Supabase.Gotrue.AdminClient.ListUsersAsync`；移除未使用的 `Supabase.Extensions.DependencyInjection`，改由 ASP.NET Core `IHttpClientFactory` 命名客户端（`mcp-supabase` / `mcp-admin`）注入 SDK `HttpClient` 选项实现连接池化（按用户 JWT 每请求构造客户端，不适用 `AddSupabase` 的 scoped 固定 Key 注册） |
 | v1.6 | 2026-12-22 | ⑨ Keycloak 管理侧收口：`auth_list_users` 的 Keycloak 模式改用 `Keycloak.Admin.Sdk`（`ClientCredentialsTokenProvider` + `KeycloakAdminClient.Users.GetUsersAsync`），删除未使用的 `IKeycloakAdminGateway`；新增 `Dockerfile` + `.dockerignore`（sdk:10.0 → aspnet:10.0 多阶段、非 root `app` 用户、端口 8080） |
 | v1.7 | 2026-12-22 | 双鉴权与 RLS、结构化查询、私有 Storage、只读函数和用户目录通过隔离验收。写工具使用跨副本确认流水。 |
-| v1.8 | 2026-12-22 | MCP SDK 升级至 2.5.0。example k3s 增加独立扩展入口与独立订单库，保留原只读实例和 HS256 签名配置。WorkBuddy 5.13.2 完成 W5 双用户验收，服务端审计核对通过。 |
+| v1.8 | 2026-12-22 | MCP SDK 升级至 2.5.0。目标环境 k3s 增加独立扩展入口与独立订单库，保留原只读实例和 HS256 签名配置。WorkBuddy 5.13.2 完成 W5 双用户验收，服务端审计核对通过。 |
 | v1.9 | 2026-12-23 | 原库统一授权，Host 和数据库同时校验角色。WorkBuddy 分别验证只读和读写用户，临时适配器验证写入确认。扩展实例已下线。 |

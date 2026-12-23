@@ -1,0 +1,14 @@
+# 参与贡献
+
+欢迎提交可复现的问题、文档修订和小范围 PR。安全问题请走[私下报告流程](SECURITY.md)。请只贡献有权提交的内容。除非事先明确说明并另行协商，提交供项目合入的贡献按 [Apache-2.0](LICENSE) 提供。引入第三方代码时附来源、版本、原始声明和许可。
+
+## 开发与验证
+
+1. 从 main 创建分支。使用支持 net10.0 的 SDK，在仓库根目录执行 `dotnet restore GenericMcp.slnx --locked-mode` 和 `dotnet test GenericMcp.slnx -c Release --no-restore`。依赖变更同时审查中央版本和锁文件。
+2. 涉及 Core、Order 或网关时按[独立解决方案构建](docs/第二阶段-隔离原型与验收.md#4-在本机复现)测试两套解决方案。新增表按 [SOP](docs/SOP-新增暴露表.md) 修改生成器并重新生成。数据库变更使用增量 SQL，说明权限、回退和对既有数据的影响。
+3. 权限相关修改要覆盖跨用户、跨租户、撤权和缓存工具直调。写入还需覆盖取消、重放及结果不确定。仅使用合成数据和隔离环境。[临时 k3s](docs/第二阶段-P1工程治理与隔离验收.md)需要本机 Docker 特权节点，不在共享运行器执行不受信任的 PR。
+4. 文档站使用 Node 24。运行 `npm --prefix site ci` 和 `npm --prefix site test`。涉及部署脚本时再运行 `python -m unittest discover -s tests/governance`。依赖变化时按[第三方审查](THIRD_PARTY_NOTICES.md)更新清单。
+
+## 提交前
+
+审查 `git diff --cached` 和 `git diff --cached --check`。运行 `gitleaks git --staged --redact` 和 `python tools/review-history.py --locations`，人工复核提示。不要提交访问凭据、真实环境标识、日志、镜像归档、构建产物和 kubeconfig。PR 中写清验证范围、结果和未执行项。

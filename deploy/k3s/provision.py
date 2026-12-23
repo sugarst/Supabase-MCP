@@ -1,4 +1,4 @@
-"""Bootstrap the unified runtime against the original example database after 005."""
+"""Bootstrap the unified runtime against the target database after 005."""
 import argparse
 import base64
 import json
@@ -10,7 +10,7 @@ import subprocess
 HERE = Path(__file__).resolve().parent
 SECRET = "generic-mcp-data"
 SUFFIX = ("@supabase-db.supabase.svc.cluster.local:5432/postgres"
-          "?sslmode=verify-full&sslrootcert=/etc/generic-mcp/ca/example-ca.crt")
+          "?sslmode=verify-full&sslrootcert=/etc/generic-mcp/ca/root-ca.crt")
 
 
 def run(*args, body=None, sensitive=False):

@@ -9,7 +9,7 @@ import { readmes, slug } from './documents.mjs';
 // Keep the project overview and milestones in reading order.
 const sections = [
   '通用MCP', '第一阶段', 'SOP', 'MRTR', '外挂',
-  '第二阶段-架构', '第二阶段-隔离', '第二阶段-P0', '第二阶段-P1',
+  '第二阶段-架构', '第二阶段-隔离', '第二阶段-P0', '第二阶段-P1', '发布检查',
 ];
 
 export const collections = {

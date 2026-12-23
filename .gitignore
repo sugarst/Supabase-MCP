@@ -42,4 +42,13 @@ desktop.ini
 /site/node_modules/
 /site/.astro/
 /site/dist/
-/site/dist-example/
+/site/dist-*/
+
+# Private operator files
+.local/
+**/kubeconfig*
+*.kubeconfig
+*.pem
+*.jks
+*.kube.yaml
+*.secret.yaml

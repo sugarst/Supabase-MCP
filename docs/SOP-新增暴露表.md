@@ -47,7 +47,7 @@ grant select on public.orders to mcp_readonly;
 revoke all on public.orders from public, anon;
 ```
 
-只读接入不需要写权限。注意 [002](migrations/002_readonly_role.sql) 包含整个 public 的 SELECT 和默认授权，现有环境应先审查范围。example 的 [bootstrap.sql](../deploy/k3s/bootstrap.sql) 采用显式表授权。
+只读接入不需要写权限。注意 [002](migrations/002_readonly_role.sql) 包含整个 public 的 SELECT 和默认授权，现有环境应先审查范围。目标环境的 [bootstrap.sql](../deploy/k3s/bootstrap.sql) 采用显式表授权。
 
 ---
 

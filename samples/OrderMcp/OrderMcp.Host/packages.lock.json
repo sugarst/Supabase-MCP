@@ -4,9 +4,9 @@
     "net10.0": {
       "GenericMcp.Core": {
         "type": "Direct",
-        "requested": "[0.3.0, )",
-        "resolved": "0.3.0",
-        "contentHash": "haIbL/4U6hqPgN21ZRzlGH9MHJWX6wiEGpeOzRiQOSaJKgcV88XxOLKpyw5Y6VlCWK1bwmiV+vlirJR9ZkGKWg==",
+        "requested": "[0.3.1, )",
+        "resolved": "0.3.1",
+        "contentHash": "kXIn4fAGQ+W/IAafwtZekdx0ZhNdcDwqYmSSCHWxy/HZF9fSjluiJMctb2/emw+ZL7mfhZQgVJo0jFUOVqY4HA==",
         "dependencies": {
           "Microsoft.Bcl.Cryptography": "10.0.16",
           "Microsoft.IdentityModel.JsonWebTokens": "8.25.0",
