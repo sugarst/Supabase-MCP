@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+  ASTRO_TELEMETRY_DISABLED: '1'
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Test main solution and pack Core
+        run: |
+          dotnet restore GenericMcp.slnx --locked-mode
+          dotnet test GenericMcp.slnx -c Release --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
+          dotnet pack src/GenericMcp.Core -c Release --no-build --no-restore -o artifacts/phase2/feed
+      - name: Restore order sample from local package
+        shell: pwsh
+        run: ./tests/phase2/Restore-Order.ps1
+      - name: Test independent order solution and check license inventory
+        run: |
+          dotnet test samples/OrderMcp/OrderMcp.slnx -c Release --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
+          python3 tools/licenses.py > "$RUNNER_TEMP/licenses.csv"
+          diff -u third-party.csv "$RUNNER_TEMP/licenses.csv"
+      - name: Test delegation and release safeguards
+        run: |
+          node --test --test-force-exit tests/p0/grants.test.mjs
+          python3 -m unittest discover -s tests/governance -v
+      - name: Build and check documentation at both base paths
+        run: |
+          npm --prefix site ci --no-audit --no-fund
+          npm --prefix site test
+          MCP_DOCS_GATEWAY=1 npm --prefix site test
+      - name: Check tracked files
+        run: git diff --exit-code --stat
+
+  secrets:
+    name: secret-scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the entire source tree and incoming changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          archive="$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL --retry 3 https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz -o "$archive"
+          echo "9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c  $archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" dir --redact=100 --no-banner .
+          if [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            "$RUNNER_TEMP/gitleaks" git --redact=100 --no-banner --log-opts="$BASE_SHA..HEAD" .
+          fi

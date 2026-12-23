@@ -9,6 +9,15 @@
 3. 权限相关修改要覆盖跨用户、跨租户、撤权和缓存工具直调。写入还需覆盖取消、重放及结果不确定。仅使用合成数据和隔离环境。[临时 k3s](docs/第二阶段-P1工程治理与隔离验收.md)需要本机 Docker 特权节点，不在共享运行器执行不受信任的 PR。
 4. 文档站使用 Node 24。运行 `npm --prefix site ci` 和 `npm --prefix site test`。涉及部署脚本时再运行 `python -m unittest discover -s tests/governance`。依赖变化时按[第三方审查](THIRD_PARTY_NOTICES.md)更新清单。
 
+## 持续集成
+
+向 main 推送或提交 PR 时，GitHub Actions 自动执行两项检查。也可从 Actions 页面手动运行。
+
+- `verify` 在 Ubuntu 上锁定还原并测试两个 .NET 解决方案，使用本次打包的 Core，核对依赖许可清单，执行 Node 委托测试和 Python 发布保护测试，验证文档站根路径与 `/docs` 的链接及搜索。
+- `secret-scan` 对当前源码和可用的增量提交执行脱敏凭据扫描。首次导入或缺少基准提交时只扫描当前源码。正式发布前仍按[发布检查](docs/发布检查.md)复核完整历史。
+
+工作流只有仓库读取权限，不使用部署凭据。特权 k3s 联调和真实客户端验收在受控环境单独完成。请通过 PR 合并，勿把旧克隆的分支或标签直接推回远端。
+
 ## 提交前
 
 审查 `git diff --cached` 和 `git diff --cached --check`。运行 `gitleaks git --staged --redact` 和 `python tools/review-history.py --locations`，人工复核提示。不要提交访问凭据、真实环境标识、日志、镜像归档、构建产物和 kubeconfig。PR 中写清验证范围、结果和未执行项。
