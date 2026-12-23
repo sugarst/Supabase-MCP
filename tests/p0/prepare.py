@@ -21,8 +21,6 @@ files = {
     'traefik.tgz': ('https://traefik.github.io/charts/traefik/traefik-43.3.0.tgz','a63ec2d7ab0668a5b1b40271e7e9cf33ff873ab67f3f32f708ccf1165cf84ef0'),
     'envoy-gateway-crds.yaml': (eg+'envoy-gateway-crds.yaml','c3cdee42c9224968d2d3174da16cdb3260711b15355be651fe7b25031e4006b5'),
     'install.yaml': (eg+'install.yaml','f87f4d59b983aa760da52a2a0002c612028106fe69beefdf3d30cfb03905944e'),
-    'v1.5.1.yaml': (api+'v1.5.1/standard-install.yaml','751002b3b91a87f7ae3bd2517c79a47a8d7ed6702901808a1cf9bd97d284f9b8'),
-    'v1.6.1.yaml': (api+'v1.6.1/standard-install.yaml','24d931f22abd8e40c973264319ead7cfa09d0fb7716b7ab1ee2ff174cb063a73'),
     'v1.6.3.yaml': (api+'v1.6.3/standard-install.yaml','356c2b8e286a964dc20995435659ad1095386329974793af10bbfe3eff977fe5'),
     'ai-gateway-helm-v1.3.0.tgz': (router+'ai-gateway-helm-v1.3.0.tgz','9d6eb13de016ca51b4dd924ee9802ea64c278ebf7354823f6ff6e9789aa061aa'),
     'ai-gateway-crds-helm-v1.3.0.tgz': (router+'ai-gateway-crds-helm-v1.3.0.tgz','e8d185bb732a179e6ba6e9e61cd9c5cae766d7ea828b7c330785ec3b113a5951')

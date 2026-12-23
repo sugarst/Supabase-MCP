@@ -17,25 +17,26 @@ const scope=name=>({name,protocol:'openid-connect',attributes:{'include.in.token
 const base={protocol:'openid-connect',defaultClientScopes:[],optionalClientScopes:[],fullScopeAllowed:false};
 function configuration(password,exchange){
     return {realm:'mcp',enabled:true,sslRequired:'none',accessTokenLifespan:600,
-        clientScopes:['generic.read','order.check'].map(scope),
+        clientScopes:['generic.read','order.check','generic.write'].map(scope),
         clients:[
             {...base,clientId:'desktop',publicClient:true,directAccessGrantsEnabled:false,
                 standardFlowEnabled:true,redirectUris:['https://desktop.test/callback'],
                 attributes:{'pkce.code.challenge.method':'S256'},
-                defaultClientScopes:['generic.read'],optionalClientScopes:['order.check'],
+                defaultClientScopes:['generic.read'],optionalClientScopes:['order.check','generic.write'],
                 protocolMappers:[subject,audience('https://gateway.test/mcp',true),audience('exchange'),
+                    mapper('writer','oidc-usermodel-attribute-mapper',{'user.attribute':'writer','claim.name':'writer','jsonType.label':'String'}),
                     mapper('pilot','oidc-usermodel-attribute-mapper',{'user.attribute':'pilot','claim.name':'pilot','jsonType.label':'String'})]},
             {...base,clientId:'exchange',secret:exchange,attributes:{'standard.token.exchange.enabled':'true',
                 'access.token.lifespan':'55'},optionalClientScopes:['order.check'],
                 protocolMappers:[subject,audience('order-mcp')]},
             {...base,clientId:'order-mcp',bearerOnly:true},
             {...base,clientId:'wrong',publicClient:true,directAccessGrantsEnabled:true}],
-        users:['employee-a','employee-b'].map(username=>({username,enabled:true,attributes:{pilot:['enabled']},
+        users:['employee-a','employee-b'].map(username=>({username,enabled:true,attributes:{pilot:['enabled'],writer:[username==='employee-a'?'enabled':'disabled']},
             email:username+'@example.org',firstName:username,lastName:'Test',emailVerified:true,
             credentials:[{type:'password',value:password,temporary:false}]}))};
 }
 
-export async function verifyLab({lab,users,client,request,ready,docker,name,sql,password,exchange,exec,file}){
+export async function verifyLab({lab,users,client,request,ready,docker,name,sql,password,exchange,exec,file,tls,writer,grant,workload,publishExchange}){
     await ready(()=>request(kc+'/realms/master'));
     // The master admin token can expire during a cold proxy rollout. Authorize
     // bootstrap, key rotation and logout independently, never extend the lab TTL.
@@ -55,13 +56,13 @@ export async function verifyLab({lab,users,client,request,ready,docker,name,sql,
     const ip=alias=>JSON.parse(docker(['inspect',name(alias)]))[0].NetworkSettings.Networks[lab].IPAddress;
     const probe=action=>{
         const p=spawnSync(process.env.LAB_PYTHON??'python',['tests/p0/routes.py',action],{encoding:'utf8',
-            input:JSON.stringify({keys,generic:ip('broker.test'),order:ip('order.test')}),timeout:210000});
+            input:JSON.stringify({keys,adapter:ip('broker.test'),backend:ip('api'),tls,writes:process.env.MCP_MRTR==='1'}),timeout:210000});
         if(p.status!==0)throw Error(p.stderr?.slice(-600)??'cluster probe failed');
         console.log(p.stdout.trim());
     };
     probe('setup');
     probe('verify');
-    const pem=exec('api',['cat','/tls/cert']);
+    const pem=exec('api',['cat','/tls/ca.crt']);
     exec('client',['sh','-c','cat >/tmp/ca'],pem);
     const login=(username,scope='order.check',client_id='desktop')=>client_id==='desktop'
         ? client(file('tests/p0/login.mjs'),{NODE_EXTRA_CA_CERTS:'/tmp/ca',USER:username,PASSWORD:password,SCOPE:scope})
@@ -103,6 +104,22 @@ export async function verifyLab({lab,users,client,request,ready,docker,name,sql,
     assert.equal(sql("select count(distinct a.trace_id) from mcp_private.audit_events a join mcp_private.audit_events b using(trace_id) "+
         "where a.service='order' and a.outcome='ok' and b.tool='get_orders';"),'12');
     console.log('PASS overlapping RSA rotation, old and new sessions, 12 correlated reads');
+    // Rotate the actual confidential client. Reject the retired credential before activation.
+    const current=JSON.parse(request(adminUrl+'/clients?clientId=exchange',{headers:{authorization:'Bearer '+getAdmin()}}))[0];
+    const nextSecret=JSON.parse(request(adminUrl+'/clients/'+current.id+'/client-secret',post({},getAdmin()))).value;
+    assert(nextSecret && nextSecret!==exchange);
+    const probeCredential=`const r=await fetch(process.env.PILOT,{method:'POST',
+        headers:{authorization:'Bearer '+JSON.parse(process.env.ACTORS)[0].access,'content-type':'application/json',
+            accept:'application/json, text/event-stream'},
+        body:JSON.stringify({jsonrpc:'2.0',id:1,method:'initialize',params:{protocolVersion:'2025-11-25',
+            capabilities:{},clientInfo:{name:'rotation',version:'1'}}})});
+        console.log(r.status);`;
+    assert.equal(run(probeCredential),'403');
+    publishExchange(nextSecret);
+    await ready(()=>assert.equal(run(probeCredential),'200'));
+    console.log('PASS prior exchange credential rejected and replacement activated');
+    const {production}=await import('../p1/suite.mjs');
+    await production({actors,run,login,sql,client,request,ready,docker,name,exec,file,writer,grant,password,workload,exchange:nextSecret});
     run(`const a=JSON.parse(process.env.ACTORS)[0];
         const headers={authorization:'Bearer '+a.access};
         if((await fetch('https://api/pilot/link',{method:'DELETE',headers})).status!==204)throw Error('unlink');
@@ -112,10 +129,13 @@ export async function verifyLab({lab,users,client,request,ready,docker,name,sql,
     run(`const headers={authorization:'Bearer '+JSON.parse(process.env.ACTORS)[1].access};
         if((await fetch(process.env.PILOT,{method:'POST',headers})).status!==403)throw Error('revoked access');`);
     console.log('PASS unlink and Keycloak session revocation');
+    const outage=Date.now();
     docker(['stop','-t','1',name('broker.test')]);
     run(`const r=await fetch(process.env.PILOT,{method:'POST',headers:{
             authorization:'Bearer '+JSON.parse(process.env.ACTORS)[0].restricted}});
         if(![502,503,504].includes(r.status))throw Error('adapter outage '+r.status);`);
+    client(file('tests/p1/load.mjs'),{DATA:writer.data,ORDER:writer.order,MODE:'rollback'});
+    console.log('PASS legacy read-only fallback with new HS256 session, ms',Date.now()-outage);
     docker(['start',name('broker.test')]);
     await ready(()=>run(`const r=await fetch(process.env.PILOT,{method:'POST',headers:{
             authorization:'Bearer '+JSON.parse(process.env.ACTORS)[0].restricted}});

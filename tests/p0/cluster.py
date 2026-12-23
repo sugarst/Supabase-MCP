@@ -33,7 +33,7 @@ def verify_node():
     k('wait','node/mcp-lab','--for=condition=Ready','--timeout=60s')
 
 def install():
-    apply((root/'v1.6.1.yaml').read_text(encoding='utf8'))
+    apply((root/'v1.6.3.yaml').read_text(encoding='utf8'))
     apply((root/'envoy-gateway-crds.yaml').read_text(encoding='utf8'))
     ar=Path('artifacts/phase2')
     apply(chart('ar-crds',ar/'ai-gateway-crds-helm-v1.3.0.tgz','--include-crds'))
@@ -60,5 +60,4 @@ def install():
 if __name__=='__main__':
     verify_node()
     if sys.argv[1]=='install': install()
-    elif sys.argv[1]=='upgrade': apply((root/'v1.6.3.yaml').read_text(encoding='utf8'))
     else: raise ValueError('unknown action')

@@ -10,7 +10,7 @@ const verifier=randomBytes(48).toString('base64url');
 const state=randomBytes(24).toString('hex');
 const params=new URLSearchParams({client_id:'desktop',response_type:'code',redirect_uri:redirect,state,
     code_challenge:createHash('sha256').update(verifier).digest('base64url'),code_challenge_method:'S256',
-    scope:SCOPE?'openid order.check':'openid'});
+    scope:SCOPE?'openid '+SCOPE:'openid'});
 const page=await fetch(oidc+'/auth?'+params,{redirect:'manual'});
 assert.equal(page.status,200,'authorization request');
 const form=(await page.text()).match(/<form[^>]*action="([^"]+)"/i);

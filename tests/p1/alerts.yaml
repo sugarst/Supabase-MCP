@@ -1,0 +1,23 @@
+# VictoriaMetrics / vmalert. Load into the isolated monitoring tenant only.
+groups:
+  - name: mcp
+    interval: 15s
+    rules:
+      - alert: McpCollectorUnavailable
+        expr: (up{job="mcp"} == 0) or absent(up{job="mcp"})
+        for: 1m
+        labels: {severity: warning}
+      - alert: McpToolFailures
+        expr: |
+          (sum by(service_name) (increase(mcp_tool_duration_milliseconds_count{outcome=~"failed|unavailable|outcome_unknown"}[5m]))
+          / sum by(service_name) (increase(mcp_tool_duration_milliseconds_count[5m])) > 0.01)
+          and (sum by(service_name) (increase(mcp_tool_duration_milliseconds_count[5m])) >= 100)
+        for: 5m
+        labels: {severity: critical}
+      - alert: McpAuditDeliveryFailed
+        expr: sum(increase(mcp_audit_failures_total[5m])) > 0
+        labels: {severity: critical}
+      - alert: OrderCheckSlow
+        expr: histogram_quantile(0.95, sum by(le) (rate(mcp_tool_duration_milliseconds_bucket{tool="check_order"}[5m]))) > 2000
+        for: 5m
+        labels: {severity: warning}

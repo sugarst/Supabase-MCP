@@ -14,6 +14,7 @@ const random=()=>randomBytes(32).toString('hex');
 const password=random(), auditPassword=random(), secret=random(), ingress=random();
 const runtime='mcr.microsoft.com/dotnet/aspnet:10.0.16';
 const inspector='ghcr.io/modelcontextprotocol/inspector@sha256:d4fda7b69cb8ae4cd9d3ac5b24bea59defc0555b59f90c9b5197c92968f65af1';
+let owned=false;
 const json=JSON.stringify, containers=[];
 const name=alias=>id+'-'+alias;
 const redact=s=>s.replaceAll(password,'***').replaceAll(auditPassword,'***').replaceAll(secret,'***')
@@ -21,7 +22,7 @@ const redact=s=>s.replaceAll(password,'***').replaceAll(auditPassword,'***').rep
 const flags=env=>Object.keys(env).flatMap(k=>['-e',k]);
 const mount=(path,to)=>['--mount','type=bind,src='+resolve(path)+',dst='+to+',readonly'];
 function docker(args,input,env={}) {
-    const p=spawnSync('docker',args,{input,encoding:'utf8',timeout:100000,env:{...process.env,...env}});
+    const p=spawnSync('docker',['--context','desktop-linux',...args],{input,encoding:'utf8',timeout:100000,env:{...process.env,...env}});
     if(p.status!==0) throw Error(redact((p.stderr||p.error?.message||'docker error').slice(-1300)));
     return (p.stdout+(args[0]==='logs'?p.stderr:'')).trim();
 }
@@ -36,8 +37,8 @@ const request=(url,options={})=>client(
     'const r=await fetch(process.env.URL,JSON.parse(process.env.OPTIONS));if(!r.ok)throw Error("HTTP "+r.status);console.log(await r.text())',
     {URL:url,OPTIONS:json(options)});
 async function ready(check){
-    for(let i=0;i<36;i++) {
-        try {check();return;} catch(e){if(i===35)throw e;}
+    for(let i=0;i<18;i++) {
+        try {check();return;} catch(e){if(i===17)throw e;}
         const exited=docker(['ps','-a','--filter','network='+id,'--filter','status=exited','--format','{{.Names}}']);
         if(exited)throw Error('Stopped: '+exited);
         await new Promise(r=>setTimeout(r,500));
@@ -74,10 +75,37 @@ if(lab){
 }
 docker(['network','create','--internal',id]);
 try {
-    docker(['volume','create',id]);
+    docker(['volume','create',...(lab?['--driver','local','--opt','type=tmpfs','--opt','device=tmpfs','--opt','o=size=8m']:[]),id]);
+    const kube=(args,input)=>docker(['exec','-i',lab,'kubectl',...args],input);
+    const space='mcp-boundary';
+    const mounted=(role,to='/identity')=>['--mount','type=volume,src='+id+',dst='+to+',volume-subpath='+role+',readonly'];
+    const material=role=>Object.fromEntries(['ca.crt','tls.crt','tls.key'].map(k=>[k,exec('pki',['cat','/pki/'+role+'/'+k])+'\n']));
+    function provision(role,values){
+        const path='/pki/'+role;
+        const keys={...material(role),...values};
+        const object={apiVersion:'v1',kind:'Secret',metadata:{name:role,namespace:space},immutable:true,stringData:keys};
+        // Only the test harness bridges the encrypted lab store to the private Docker tmpfs.
+        kube(['create','-f','-'],json(object));
+        const stored=JSON.parse(kube(['get','secret',role,'-n',space,'-o','json'])).data;
+        for(const k of Object.keys(values)){
+            assert.match(k,/^[A-Za-z_]+$/);
+            exec('pki',['sh','-ec','umask 077; cat > "$1"','sh',path+'/'+k],Buffer.from(stored[k],'base64').toString());
+        }
+        exec('pki',['sh','-ec','chown -R 1654:1654 "$1"; chmod 700 "$1"','sh',path]);
+    }
+    if(lab){
+        kube(['create','namespace',space]);
+        owned=true;
+        start('pki','mcr.microsoft.com/dotnet/sdk:10.0.405',{},['-v',id+':/pki'],['sleep','infinity']);
+        exec('pki',['sh','-es'],file('tests/p1/pki.sh'));
+        start('otel','otel/opentelemetry-collector-contrib:0.148.0',{},mount('tests/p1/otel.yaml','/config.yaml'),['--config=/config.yaml']);
+        start('metrics','victoriametrics/victoria-metrics:v1.158.0',{},[],['-retentionPeriod=1d','-memory.allowedBytes=100MB']);
+        start('vmagent','victoriametrics/vmagent:v1.158.0',{},mount('tests/p1/scrape.yaml','/scrape.yaml'),
+            ['-promscrape.config=/scrape.yaml','-remoteWrite.url=http://metrics:8428/api/v1/write','-memory.allowedBytes=64MB']);
+    }
     const workload=random(), exchange=random();
     if(lab)start('kc','quay.io/keycloak/keycloak:26.8.1',{KC_BOOTSTRAP_ADMIN_USERNAME:'admin',
-        KC_BOOTSTRAP_ADMIN_PASSWORD:password,KC_HOSTNAME:'https://api',KC_HTTP_ENABLED:'true'},[],['start-dev']);
+        JAVA_OPTS_KC_HEAP:'-Xms64m -Xmx320m',KC_BOOTSTRAP_ADMIN_PASSWORD:password,KC_HOSTNAME:'https://api',KC_HTTP_ENABLED:'true'},[],['start-dev']);
     start('client',inspector,{},['--entrypoint','node'],['-e','setInterval(()=>{},60000)']);
     start('db','postgres:17-alpine',{POSTGRES_PASSWORD:password});
     await ready(()=>exec('db',['psql','-h','127.0.0.1','-U','postgres','-XAtq','-c','select 1'],undefined,{PGPASSWORD:password}));
@@ -91,6 +119,9 @@ try {
     sql(migration.replace(/commit;\s*$/i,'rollback;'));
     assert.equal(sql("select to_regclass('mcp_private.audit_events') is null and to_regrole('mcp_audit_writer') is null;"),'t');
     sql(migration);
+    sql(file('docs/migrations/011_audit_lifecycle.sql'));
+    assert.deepEqual(sql(file('tests/p1/archive.sql')).split(/\r?\n/),['2','0','2','1','1','f']);
+    console.log('PASS archive idempotent, separate roles, open/uncertain calls retained');
     sql("create role mcp_audit_login login password '"+auditPassword+"'; grant mcp_audit_writer to mcp_audit_login;"+
         "update public.mcp_exposed_tables set allow_write=true where table_name='orders';");
     assert.equal(sql("select has_table_privilege('mcp_audit_login','mcp_private.audit_events','SELECT,UPDATE,DELETE,TRUNCATE') "+
@@ -103,7 +134,7 @@ try {
         GOTRUE_JWT_DEFAULT_GROUP_NAME:'authenticated',GOTRUE_EXTERNAL_EMAIL_ENABLED:'true',GOTRUE_MAILER_AUTOCONFIRM:'true'});
     start('rest','public.ecr.aws/supabase/postgrest:v16.8',{PGRST_DB_URI:'postgres://mcp_gateway:'+password+'@db:5432/postgres',
         PGRST_JWT_SECRET:secret,PGRST_JWT_AUD:'authenticated',PGRST_DB_SCHEMAS:'public'});
-    docker(['run','--rm','--network','none','-v',id+':/tls','mcr.microsoft.com/dotnet/sdk:10.0.405',
+    if(!lab)docker(['run','--rm','--network','none','-v',id+':/tls','mcr.microsoft.com/dotnet/sdk:10.0.405',
         'openssl','req','-x509','-newkey','rsa:2048','-nodes','-subj','/CN=api','-addext','subjectAltName=DNS:api',
         '-days','1','-keyout','/tls/key','-out','/tls/cert']);
     await ready(()=>request('http://auth:9999/health'));
@@ -120,31 +151,53 @@ try {
     const writer=users[0];
     const grant="insert into mcp_private.tool_roles values ('"+url+"','"+writer.sub+"','writer');";
     sql(grant);
-    if(lab)start('broker.test',inspector,{ISSUER:'https://api/realms/mcp',RESOURCE:'https://gateway.test/mcp',
-        AUTH_URL:url,EXCHANGE_CLIENT:'exchange',WEB_CLIENT:'desktop',EXCHANGE_SECRET:exchange,
-        WORKLOAD_KEY:workload,ANON_KEY:anon,GATEWAY:'http://lab:30080/mcp',GENERIC:'http://generic:8080/mcp',
-        ISOLATED_LAB:'1',NODE_EXTRA_CA_CERTS:'/cert'},['--entrypoint','node',...certificate,
-        ...mount('src/GenericMcp.Delegation/server.mjs','/adapter.mjs')],['/adapter.mjs']);
-    else start('broker.test',inspector,{SESSIONS:json(users),PUBLIC_KEYS:publicKeys},
+    const genericKeys={Supabase__AnonKey:anon,Database__ReadOnlyConnectionString:conn('mcp_readonly',password),
+        Confirmation__Secret:random(),Audit__OrderIngressKey:ingress,Audit__ConnectionString:conn('mcp_audit_login',auditPassword),
+        Audit__CorrelationKey:random()};
+    if(lab){
+        provision('adapter',{EXCHANGE_SECRET:exchange,WORKLOAD_KEY:workload,ANON_KEY:anon});
+        provision('generic',genericKeys);
+        provision('order',{Audit__OrderIngressKey:ingress,Delegation__WorkloadKey:workload});
+        start('broker.test',inspector,{ISSUER:'https://api/realms/mcp',RESOURCE:'https://gateway.test/mcp',
+            AUTH_URL:url,EXCHANGE_CLIENT:'exchange',WEB_CLIENT:'desktop',ENABLE_MRTR:String(process.env.MCP_MRTR==='1'),
+            GATEWAY:'https://lab:30443/mcp',GENERIC:'https://api:4443/data',NODE_EXTRA_CA_CERTS:'/identity/ca.crt',
+            SECRETS_DIRECTORY:'/identity',CERTIFICATE_DIRECTORY:'/identity'},['--entrypoint','node','--user','1654',
+            ...mounted('adapter'),...mount('src/GenericMcp.Delegation/server.mjs','/adapter.mjs')],['/adapter.mjs']);
+    }else start('broker.test',inspector,{SESSIONS:json(users),PUBLIC_KEYS:publicKeys},
         ['--entrypoint','node',...mount('tests/phase2/broker.mjs','/broker.mjs')],['/broker.mjs']);
-    start('api','nginx:1.30.9-alpine',{},['-v',id+':/tls:ro',...mount(lab?'tests/p0/nginx.conf':'tests/phase2/nginx.conf','/etc/nginx/conf.d/default.conf')]);
     const base={SSL_CERT_FILE:'/cert',DOTNET_ENVIRONMENT:'Development',Logging__LogLevel__Default:'Warning',
-        Logging__LogLevel__GenericMcp:'Information'};
+        Logging__LogLevel__GenericMcp:'Information',...(lab?{SecretsDirectory:'/identity',SSL_CERT_FILE:'/identity/ca.crt',
+            RateLimit__PermitsPerMinute:'1500',DOTNET_PROCESSOR_COUNT:'2',Telemetry__Enabled:'true',OTEL_EXPORTER_OTLP_ENDPOINT:'http://otel:4317',OTEL_METRIC_EXPORT_INTERVAL:'1000',
+            OTEL_TRACES_SAMPLER:'always_on',OTEL_BSP_MAX_QUEUE_SIZE:'512',OTEL_BSP_MAX_EXPORT_BATCH_SIZE:'128',OTEL_BSP_SCHEDULE_DELAY:'500'}:{})};
     start('generic',genericImage,{...base,Auth__Supabase__Issuer:url,Auth__Supabase__TokenValidation:'AuthServer',
-        Supabase__Url:'https://api',Supabase__AnonKey:anon,Features__Extended:'true',Features__Crud__Write:'true',
-        Database__ReadOnlyConnectionString:conn('mcp_readonly',password),Confirmation__Secret:random(),
-        ASPNETCORE_URLS:'http://+:8080;http://+:8082',Audit__OrderIngressKey:ingress,Audit__Required:'true',Audit__ConnectionString:conn('mcp_audit_login',auditPassword),Audit__CorrelationKey:random()},
-        certificate);
-    start('order.test',orderImage,{...base,Audit__OrderIngressKey:ingress,Delegation__Issuer:'https://api/issuer',Delegation__JwksUrl:'https://api/jwks',
+        Supabase__Url:'https://api',Features__Extended:'true',Features__Crud__Write:'true',
+        ASPNETCORE_URLS:'http://+:8080;http://+:8082',Audit__Required:'true',...(lab?{}:genericKeys)},
+        lab?mounted('generic'):certificate);
+    start('order.test',orderImage,{...base,Delegation__Issuer:'https://api/issuer',Delegation__JwksUrl:'https://api/jwks',
         ...(lab?{Delegation__Issuer:'https://api/realms/mcp',Delegation__JwksUrl:'https://api/realms/mcp/protocol/openid-connect/certs',
-            Delegation__WorkloadKey:workload,Delegation__ExchangeClient:'exchange'}:{}),Delegation__Endpoint:'https://api/mcp'},certificate);
+            Delegation__CertificateDirectory:'/identity',Delegation__ExchangeClient:'exchange',Delegation__Endpoint:'https://api:4443/mcp'}:
+            {Audit__OrderIngressKey:ingress,Delegation__Endpoint:'https://api/mcp'})},lab?mounted('order'):certificate);
+    start('api','nginx:1.30.9-alpine',{},[...(lab?mounted('api','/tls'):['-v',id+':/tls:ro']),
+        ...mount(lab?'tests/p0/nginx.conf':'tests/phase2/nginx.conf','/etc/nginx/conf.d/default.conf')]);
     await ready(()=>request('http://generic:8080/healthz'));
     await ready(()=>request('http://order.test:8080/healthz'));
     if(lab){
-        // Only the two backends share a network with the cluster node.
-        for(const alias of ['broker.test','order.test'])docker(['network','connect',lab,name(alias)]);
+        start('fallback',genericImage,{...base,Auth__Supabase__Issuer:url,Auth__Supabase__TokenValidation:'AuthServer',
+            Supabase__Url:'https://api',Features__Extended:'false',Features__Crud__Write:'false',
+            ASPNETCORE_URLS:'http://+:8080;http://+:8082',Audit__Required:'true'},mounted('generic'));
+        // Only the TLS entry points share a network with the cluster node.
+        for(const alias of ['broker.test','api'])docker(['network','connect',lab,name(alias)]);
+        const publishExchange=value=>{
+            const replacement={apiVersion:'v1',kind:'Secret',metadata:{name:'exchange-v2',namespace:space},
+                immutable:true,stringData:{EXCHANGE_SECRET:value}};
+            kube(['create','-f','-'],json(replacement));
+            const stored=JSON.parse(kube(['get','secret','exchange-v2','-n',space,'-o','json'])).data;
+            exec('pki',['sh','-ec','cd /pki/adapter; umask 077; cat > next; chown 1654:1654 next; mv next EXCHANGE_SECRET'],
+                Buffer.from(stored.EXCHANGE_SECRET,'base64').toString());
+            docker(['kill','--signal=HUP',name('broker.test')]);
+        };
         const {verifyLab}=await import('../p0/suite.mjs');
-        await verifyLab({lab,users,client,request,ready,docker,name,sql,password,exchange,exec,file});
+        await verifyLab({lab,users,client,request,ready,docker,name,sql,password,exchange,exec,file,tls:material('relay'),writer,grant,workload,publishExchange});
     }else{
     start('gateway',runtime,{PUBLIC_KEYS:publicKeys,AIGW_MCP_SESSION_ENCRYPTION_SEED:random(),AIGW_FILE_ID_ENCRYPTION_SEED:random()},
         [...mount(root+'aigw-linux-amd64','/bin-aigw'),...mount(root+'envoy','/bin-envoy'),
@@ -213,14 +266,15 @@ try {
     console.log(client(file('tests/phase2/client.mjs'),{ACTORS:json(external),RECONNECT:'1'}));
     }
 } catch(error) {
-    console.error(redact(error.message));
-    for(const alias of (lab?['broker.test','order.test','generic']:['gateway','broker.test','order.test','generic','auth','rest'])) {
+    console.error(redact(error.message).slice(0,600));
+    for(const alias of (lab?['broker.test','order.test','generic','api']:['gateway','broker.test','order.test','generic','auth','rest'])) {
         try {console.error(alias,redact(docker(['logs','--tail','35',name(alias)])).split('\n')
-            .filter(l=>/rejected|denied|Exception|ERROR|error|fail|startup|listening|invalid|warn|ready|refused/i.test(l)).slice(-7).join('\n').slice(-850));} catch {}
+            .filter(l=>/rejected|denied|Exception|ERROR|error|fail|startup|listening|invalid|warn|ready|refused/i.test(l)).slice(-3).join('\n').slice(-850));} catch {}
     }
     process.exitCode=1;
 } finally {
-    for(const args of [...containers.reverse().map(c=>['rm','-fv',c]),['network','rm',id],['volume','rm',id]]){
+    if(owned)try{docker(['exec',lab,'kubectl','delete','namespace','mcp-boundary','--wait=false']);}catch{process.exitCode=1;}
+    for(const args of [...(containers.length?[['rm','-fv',...containers.reverse()]]:[]),['network','rm',id],['volume','rm',id]]){
         try{docker(args);} catch(e){console.error('Cleanup failed for '+id,redact(e.message));process.exitCode=1;}
     }
 }

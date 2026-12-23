@@ -44,7 +44,12 @@ for(const [i,actor] of (process.env.RECONNECT?[]:actors).entries()){
     assert.deepEqual((await check({...args,expectedAmount:'0.00'})).differences,['amount']);
     assert.equal((await check({...args,orderId:actors[1-i].order})).result,'not_found_or_not_visible');
     await denied(c,'order__check_order',{...args,userId:'unexpected'});
-    await denied(c,'generic__insert_orders',{status:'forbidden'});
+    if(process.env.PILOT){
+        const deniedWrite=await fetch(endpoint,{method:'POST',headers:{...headers(actor),
+            'Mcp-Session-Id':transport.sessionId,'content-type':'application/json',accept:'application/json, text/event-stream'},
+            body:JSON.stringify({jsonrpc:'2.0',id:15,method:'tools/call',params:{name:'generic__insert_orders',arguments:{status:'forbidden'}}})});
+        assert.equal(deniedWrite.status,403);
+    }else await denied(c,'generic__insert_orders',{status:'forbidden'});
     assert(transport.sessionId);
     const statusCode=await status(endpoint,{...headers(actors[1-i]),'Mcp-Session-Id':transport.sessionId});
     assert([400,401,403,404].includes(statusCode),'session reuse returned '+statusCode);

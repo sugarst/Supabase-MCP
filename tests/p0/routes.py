@@ -1,6 +1,6 @@
 """Bind both controllers to independent GatewayClasses. No host kubectl."""
 from cluster import apply, verify_node, k, json, yaml, time, Path, sys
-import ipaddress
+import boundary
 
 ns = 'envoy-gateway-system'
 api='gateway.networking.k8s.io/v1'
@@ -11,16 +11,23 @@ def send(docs):
     apply(yaml.safe_dump_all(docs))
 
 def setup(data):
+    ip=boundary.install(data)
     docs=list(yaml.safe_load_all(Path('tests/phase2/route.yaml').read_text(encoding='utf8')))
     for d in docs:
         if d['kind']=='Backend':
-            ip=ipaddress.ip_address(data[d['metadata']['name']])
-            if not ip.is_private or ip.is_loopback: raise ValueError('non-lab backend')
-            d['spec']['endpoints']=[{'ip':{'address':str(ip),'port':8080}}]
+            d['spec']['endpoints']=[{'ip':{'address':ip,'port':8181}}]
         if d['kind']=='ConfigMap':
             d['data']['jwks']=json.dumps(data['keys'],separators=(',',':'))
         if d['kind']=='MCPRoute':
             oauth=d['spec']['securityPolicy']['oauth']
+            if data['writes']:
+                tools=['insert_orders','update_orders','delete_orders']
+                d['spec']['backendRefs'][0]['toolSelector']['include'].extend(tools)
+                oauth['protectedResourceMetadata']['scopesSupported'].append('generic.write')
+                d['spec']['securityPolicy']['authorization']['rules'].append({
+                    'action':'Allow','source':{'jwt':{'scopes':['generic.write']}},
+                    'target':{'tools':[{'backend':'generic','tool':t} for t in tools]},
+                    'cel':'request.auth.jwt.claims["pilot"] == "enabled" && request.auth.jwt.claims["writer"] == "enabled"'})
             oauth['issuer']='https://api/realms/mcp'
         if d['kind']=='EnvoyProxy':
             d['spec']={'provider':{'type':'Kubernetes','kubernetes':{
@@ -40,7 +47,10 @@ def setup(data):
         'backendRefs':[{'name':svc['metadata']['name'],'port':1975}]}]},ns)])
 
 def verify():
-    print('Gateway API', json.loads(k('get','crd','gateways.gateway.networking.k8s.io','-o','json'))['metadata']['annotations']['gateway.networking.k8s.io/bundle-version'])
+    versions={c['metadata']['annotations'].get('gateway.networking.k8s.io/bundle-version') for c in
+        json.loads(k('get','crd','-o','json'))['items'] if c['spec']['group']=='gateway.networking.k8s.io'}
+    if versions!={'v1.6.3'}: raise RuntimeError(str(versions))
+    print('Gateway API',versions)
     for name in ('traefik-gateway','aigw-run'):
         k('wait','gatewayclass/'+name,'--for=condition=Accepted','--timeout=60s')
     for name,space in [('outer',ns),('aigw-run','default')]:
@@ -75,6 +85,7 @@ def verify():
         if not needed.issubset({c['type'] for c in conditions if c['status']=='True'}): raise ValueError(name)
         print(name, 'OK')
     print(k('get','gateway','-A'))
+    boundary.verify()
 
 
 verify_node()
