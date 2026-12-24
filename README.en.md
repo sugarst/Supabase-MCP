@@ -23,7 +23,7 @@ dotnet restore GenericMcp.slnx --locked-mode
 dotnet test GenericMcp.slnx -c Release --no-restore
 ```
 
-For a disposable end-to-end test, use Node 24, PowerShell 7.4+ and local Docker Desktop in Linux container mode. The [phase one walkthrough](docs/第一阶段-配置与验收.md) builds the host and generator and runs `node tests/phase1/run.mjs` with synthetic users. No existing Supabase credentials are needed.
+The phase two candidate uses .NET 10 delegation and PostgreSQL for shared identity state. See the [isolated k3s walkthrough](docs/第二阶段增强-k3s隔离验证与交付.md) and [30-minute performance report](docs/第二阶段增强-30分钟压测报告.md). Tests used two synthetic users and a disposable database without local Docker. The 8-hour and 24-hour soaks remain outstanding. The live endpoint and HS256 configuration are unchanged.
 
 ## Connect a Supabase project
 
