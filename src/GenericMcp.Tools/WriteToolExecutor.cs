@@ -96,6 +96,30 @@ public sealed class WriteToolExecutor(
             subject = principal.Claims.FindFirst("sub")?.Value,
             arguments
         });
+        var atomic = features.Value.Extended && features.Value.AtomicOrderWrites && tableName == "orders";
+        var versioned = atomic && toolName is "update_orders" or "delete_orders";
+        var revision = "";
+        if (versioned)
+        {
+            if (requestState == null)
+            {
+                var rpc = gateway ?? throw new InvalidOperationException("未注册订单版本查询。");
+                var raw = await rpc.RpcAsync("mcp_order_revision",
+                    new Dictionary<string, object> { ["p_id"] = arguments["id"]! }, principal.RawToken, ct);
+                using var row = JsonDocument.Parse(raw);
+                revision = row.RootElement.GetProperty("revision").GetString() ?? "";
+            }
+            else
+            {
+                var separator = requestState.IndexOf(':');
+                if (separator is < 1 or > 10) throw new InvalidOperationException("缺少订单版本。");
+                revision = requestState[..separator];
+                requestState = requestState[(separator + 1)..];
+            }
+            if (!uint.TryParse(revision, NumberStyles.None, CultureInfo.InvariantCulture, out _))
+                throw new InvalidOperationException("订单版本无效。");
+            parameters = JsonSerializer.Serialize(new { parameters, revision });
+        }
         var auditFields = string.Join(",", arguments.Where(pair => pair.Value is not null).Select(pair => pair.Key));
 
         if (requestState is null)
@@ -124,7 +148,7 @@ public sealed class WriteToolExecutor(
 
             throw new InputRequiredException(
                 new Dictionary<string, InputRequest> { [ElicitationKey] = request },
-                token);
+                versioned ? revision + ":" + token : token);
         }
 
         var elicitation = ReadElicitation(inputResponses);
@@ -158,6 +182,17 @@ public sealed class WriteToolExecutor(
                 if (features.Value.Extended)
                 {
                     var rpc = gateway ?? throw new InvalidOperationException("未注册共享确认流水存储。");
+                    if (atomic && accepted)
+                    {
+                        // One transaction, including the receipt. Never retry with the legacy DML on RPC errors.
+                        return await rpc.RpcAsync("mcp_apply_order", new Dictionary<string, object>
+                        {
+                            ["p_nonce"] = verdict.ConfirmationId!,
+                            ["p_tool"] = toolName,
+                            ["p_args"] = JsonSerializer.Serialize(arguments),
+                            ["p_revision"] = revision
+                        }, principal.RawToken, innerCt);
+                    }
                     var consumed = await rpc.RpcAsync("mcp_consume_confirmation",
                         new Dictionary<string, object> { ["p_nonce"] = verdict.ConfirmationId! },
                         principal.RawToken, innerCt);
