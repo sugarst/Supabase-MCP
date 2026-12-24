@@ -38,7 +38,7 @@ public sealed class ReadOnlyHttpIntegrationTests
         var schema = new ToggleSchema { Writable = true };
         var features = new FeatureOptions
         {
-            Extended = true, AdminTools = true, DirectorySubjects = [DirectoryId], RunSql = true,
+            Extended = true, AtomicOrderWrites = true, AdminTools = true, DirectorySubjects = [DirectoryId], RunSql = true,
             StorageBuckets = ["mcp-demo"], Crud = new() { Write = true }
         };
         var builder = WebApplication.CreateBuilder();
@@ -65,6 +65,7 @@ public sealed class ReadOnlyHttpIntegrationTests
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         var tools = await ListAsync(http, ct);
         Assert.Equal(writes, tools.Contains("insert_orders"));
+        Assert.Equal(writes, tools.Contains("get_order_operation"));
         Assert.Equal(directory, tools.Contains("auth_list_users"));
         Assert.Equal((effective & 12) != 0, tools.Contains("list_files"));
         Assert.DoesNotContain("invoke_function", tools);
@@ -75,7 +76,7 @@ public sealed class ReadOnlyHttpIntegrationTests
         grants.Current = ToolRoles.Reader;
         Assert.Equal(7, (await ListAsync(http, ct)).Length);
         foreach (var name in new[] { "insert_orders", "update_orders", "delete_orders", "run_sql",
-                     "export_table_csv", "list_files", "auth_list_users", "INSERT_ORDERS" })
+                     "get_order_operation", "export_table_csv", "list_files", "auth_list_users", "INSERT_ORDERS" })
         {
             using var response = await RequestAsync(http, "tools/call", ct, new { name, arguments = new { } });
             using var result = await ParseAsync(response, ct);
@@ -90,6 +91,7 @@ public sealed class ReadOnlyHttpIntegrationTests
         Assert.DoesNotContain("insert_orders", tools);
         Assert.DoesNotContain("delete_orders", tools);
         Assert.DoesNotContain("update_orders", tools);
+        Assert.DoesNotContain("get_order_operation", tools);
     }
 
     [Theory]

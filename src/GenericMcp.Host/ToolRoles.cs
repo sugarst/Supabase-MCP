@@ -70,6 +70,8 @@ internal static class ToolAuthorization
         var admin = roles.HasFlag(ToolRoles.Admin);
         if (generated)
         {
+            if (name == "get_order_operation") return features.AtomicOrderWrites && features.Crud.Write &&
+                (admin || roles.HasFlag(ToolRoles.Writer));
             if (name == "delete_" + table.Name) return admin;
             return (name == "insert_" + table.Name || name == "update_" + table.Name)
                 && (admin || roles.HasFlag(ToolRoles.Writer));

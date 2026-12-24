@@ -412,6 +412,23 @@ public class WriteToolExecutorTests
         Assert.Equal(1, gateway.Writes);
     }
 
+    [Fact]
+    public async Task AtomicWrite_ReferenceIsAvailableBeforeConfirmationAndMatchesAudit()
+    {
+        var h = Create(gateway: new VersionedGateway());
+        h.Features.Extended = h.Features.AtomicOrderWrites = true;
+        var ct = TestContext.Current.CancellationToken;
+        var ex = await Assert.ThrowsAsync<InputRequiredException>(() => h.Executor.ExecuteCoreAsync(
+            true, null, null, Principal(), "orders", "delete_orders", Args(OrderId),
+            _ => throw new InvalidOperationException(), ct));
+        var message = Assert.Single(ex.Result.InputRequests!).Value.ElicitationParams!.Message;
+        var reference = System.Text.RegularExpressions.Regex.Match(message, "操作号 ([A-F0-9]{64})").Groups[1].Value;
+        Assert.Equal(64, reference.Length);
+        await h.Executor.ExecuteCoreAsync(true, ex.Result.RequestState, Accept(), Principal(), "orders", "delete_orders",
+            Args(OrderId), _ => throw new InvalidOperationException(), ct);
+        Assert.Contains(h.Audit.Records, r => r.Success && r.ConfirmationId == reference);
+    }
+
     private static async Task<string> FirstRoundToken(Harness h, Dictionary<string, object?>? arguments = null)
     {
         var ex = await Assert.ThrowsAsync<InputRequiredException>(() => h.Executor.ExecuteCoreAsync(
