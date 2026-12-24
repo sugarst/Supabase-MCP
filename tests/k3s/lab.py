@@ -2012,7 +2012,8 @@ if action=="canary": key_canary()
 def refresh_interruptions():
     from concurrent.futures import ThreadPoolExecutor
     def lifetime(seconds):
-        k("set","env","deploy/api","-c","auth","GOTRUE_JWT_EXP="+str(seconds))
+        expiration = f"GOTRUE_JWT_EXP={seconds}"
+        k("set", "env", "deploy/api", "-c", "auth", expiration)
         k("rollout","status","deploy/api","--timeout=90s")
         for _ in range(28):
             time.sleep(2)

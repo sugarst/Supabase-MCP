@@ -1,0 +1,2 @@
+# Historical false positive: kubectl container "auth" followed by the GOTRUE_JWT_EXP variable name.
+fedb755b331cfc90400a04e0ba501809cd8e2a67:tests/k3s/lab.py:generic-api-key:2000
