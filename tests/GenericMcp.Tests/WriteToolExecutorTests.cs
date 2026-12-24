@@ -61,7 +61,8 @@ public class WriteToolExecutorTests
         public required FakeTimeProvider Time { get; init; }
     }
 
-    private static Harness Create(bool allowWrite = true, bool writeEnabled = true, bool exists = true)
+    private static Harness Create(bool allowWrite = true, bool writeEnabled = true, bool exists = true,
+        IPostgrestGateway? gateway = null)
     {
         var audit = new CollectingAuditSink();
         var features = new FeatureOptions();
@@ -75,7 +76,7 @@ public class WriteToolExecutorTests
         return new Harness
         {
             Executor = new WriteToolExecutor(
-                confirmation, guard, new FakeIntrospector(allowWrite, exists), Options.Create(features)),
+                confirmation, guard, new FakeIntrospector(allowWrite, exists), Options.Create(features), gateway),
             Audit = audit,
             Features = features,
             Time = time,
@@ -371,6 +372,44 @@ public class WriteToolExecutorTests
 
         Assert.Contains(expected, ex.Message, StringComparison.Ordinal);
         Assert.Empty(h.Audit.Records);
+    }
+
+    private sealed class VersionedGateway : IPostgrestGateway
+    {
+        public int Writes { get; private set; }
+
+        public Task<string> RpcAsync(string functionName, IReadOnlyDictionary<string, object> parameters,
+            string userJwt, CancellationToken ct = default)
+        {
+            Assert.Equal("jwt-token", userJwt);
+            if (functionName == "mcp_order_revision")
+            {
+                Assert.Equal(OrderId, parameters["p_id"]);
+                return Task.FromResult("""{"revision":"812"}""");
+            }
+            Assert.Equal("mcp_apply_order", functionName);
+            Assert.Equal("812", parameters["p_revision"]);
+            Assert.NotNull(parameters["p_nonce"]);
+            Writes++;
+            return Task.FromResult("committed");
+        }
+    }
+
+    [Fact]
+    public async Task AtomicWrite_BindsOriginalRowRevision_AndNeverFallsBackToLegacyWrite()
+    {
+        var gateway = new VersionedGateway();
+        var h = Create(gateway: gateway);
+        h.Features.Extended = h.Features.AtomicOrderWrites = true;
+        var state = await FirstRoundToken(h);
+        Assert.StartsWith("812:", state, StringComparison.Ordinal);
+        Task<string> Submit(string token) => h.Executor.ExecuteCoreAsync(true, token, Accept(),
+            Principal(), "orders", "delete_orders", Args(OrderId),
+            _ => throw new InvalidOperationException("unexpected fallback"), TestContext.Current.CancellationToken);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Submit("813" + state[3..]));
+        Assert.Equal(0, gateway.Writes);
+        Assert.Equal("committed", await Submit(state));
+        Assert.Equal(1, gateway.Writes);
     }
 
     private static async Task<string> FirstRoundToken(Harness h, Dictionary<string, object?>? arguments = null)

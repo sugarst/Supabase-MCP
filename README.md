@@ -23,7 +23,7 @@ dotnet restore GenericMcp.slnx --locked-mode
 dotnet test GenericMcp.slnx -c Release --no-restore
 ```
 
-首次体验推荐[隔离联调](docs/第一阶段-配置与验收.md#docker-隔离联调)。准备 PowerShell 7.4+、Node 24 和本机 Linux 容器模式 Docker Desktop。脚本自动创建临时数据库与合成用户。接入自己的 Supabase 前先审阅迁移和权限，再按下表选择路径。
+第二阶段候选版采用 .NET 10 身份委托和 PostgreSQL 共享状态。已在[独立 k3s 命名空间](docs/第二阶段增强-k3s隔离验证与交付.md)完成双用户联调与[30 分钟压测](docs/第二阶段增强-30分钟压测报告.md)，仅使用合成数据，无需本地 Docker。8 小时及 24 小时长稳未完成。正式入口和 HS256 配置保持不变。接入自己的 Supabase 前先审阅迁移和权限。
 
 目标 k3s 只通过 `/mcp` 提供第二阶段聚合服务。客户端需要 Keycloak 登录和 Supabase 账号绑定。详见[当前接入说明和架构图](docs/第二阶段-k3s灰度验收.md)。第一阶段的直连部署和下方角色表保留为历史参考。
 

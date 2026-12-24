@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "GenericMcp.Delegation.Host": {
+      "commandName": "Project",
+      "launchBrowser": true,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      },
+      "applicationUrl": "https://localhost:54825;http://localhost:54826"
+    }
+  }
+}

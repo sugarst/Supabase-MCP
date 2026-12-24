@@ -1,0 +1,28 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - delegation.yaml
+  - generic.yaml
+  - order.yaml
+  - gateway.yaml
+  - policies.yaml
+  - cleanup.yaml
+configMapGenerator:
+  - name: generic-edge
+    files: [nginx.conf, locations.conf=generic.conf]
+  - name: order-edge
+    files: [nginx.conf, locations.conf=order.conf]
+  - name: gateway-edge
+    files: [nginx.conf, locations.conf=gateway.conf]
+  - name: routes
+    files: [route.yaml]
+  - name: delegation-settings
+    literals:
+      - CERTIFICATE_DIRECTORY=/tls
+      - GATEWAY=https://gateway:8443/mcp
+      - GENERIC=https://generic:8443/mcp
+      - ENABLE_MRTR=false
+      - RENEW_SESSIONS=false
+      - PERMITS_PER_MINUTE=60
+    files:
+      - RULES=rules.json

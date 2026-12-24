@@ -1,0 +1,70 @@
+# Enable only in an overlay with an approved PostgreSQL egress rule, CA and maintenance login.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: delegation-cleanup
+spec:
+  schedule: "*/2 * * * *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 50
+      backoffLimit: 1
+      template:
+        metadata:
+          labels: {app: delegation-cleanup}
+        spec:
+          automountServiceAccountToken: false
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1654
+            fsGroup: 1654
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: maintenance
+              image: registry.example.invalid/mcp/psql:candidate
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities: {drop: ["ALL"]}
+              # Let DNS and new Pod network policies converge. Do not retry the SQL itself.
+              command:
+                - sh
+                - -ec
+                - |
+                  for i in 1 2 3 4 5 6 7 8; do
+                    pg_isready -q -t 2 && break
+                    sleep 2
+                  done
+                  exec psql -X -q -v ON_ERROR_STOP=1 -c 'SELECT mcp_identity.cleanup()'
+              envFrom:
+                - secretRef: {name: maintenance-env}
+              env:
+                - {name: PGSSLMODE, value: verify-full}
+                - {name: PGSSLROOTCERT, value: /db/ca.crt}
+                - {name: PGCONNECT_TIMEOUT, value: "5"}
+              resources:
+                requests: {cpu: 10m, memory: 16Mi}
+                limits: {cpu: 100m, memory: 64Mi}
+              volumeMounts:
+                - {name: ca, mountPath: /db, readOnly: true}
+          volumes:
+            - name: ca
+              configMap: {name: identity-db-ca}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: delegation-cleanup
+spec:
+  podSelector: {matchLabels: {app: delegation-cleanup}}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}
+          podSelector: {matchLabels: {k8s-app: kube-dns}}
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]

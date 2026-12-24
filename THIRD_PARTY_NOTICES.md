@@ -8,7 +8,7 @@ Apache-2.0 适用于本项目自有代码及文档。依赖、镜像和商标归
 
 | 范围 | 发现 | 处理 |
 | --- | --- | --- |
-| NuGet 88 组 | MIT 64（含一项许可 URL）、Apache-2.0 20、BSD-3-Clause 3、PostgreSQL 1 | MCP SDK、Keycloak Admin SDK 和 OpenTelemetry 使用 Apache-2.0，Supabase 客户端为 MIT，Npgsql 使用 PostgreSQL。保留适用声明 |
+| NuGet 100 组 | MIT 76（含一项许可 URL）、Apache-2.0 20、BSD-3-Clause 3、PostgreSQL 1 | MCP SDK、Keycloak Admin SDK 和 OpenTelemetry 使用 Apache-2.0，Supabase 客户端为 MIT，Npgsql 使用 PostgreSQL。保留适用声明 |
 | npm 367 组 | 包含 MIT、Apache-2.0、ISC、BSD、BlueOak、CC0、0BSD 等声明 | 仅从锁文件还原。静态站点可能包含浏览器端脚本、字体、搜索资源，发布时检查实际产物 |
 | 有额外条件的 npm 包 | lightningcss 系列 12 项 MPL-2.0，elkjs 1 项 EPL-2.0，sharp 平台与 libvips 14 项含 LGPL-3.0-or-later | 保留各自条款。避免直接发布 node_modules。若交付这些组件或修改版，按实际链接与分发方式审查源码获取、修改声明及可重新链接要求。参见 [MPL](https://www.mozilla.org/MPL/2.0/)、[EPL](https://www.eclipse.org/legal/epl-2.0/)、[LGPL](https://www.gnu.org/licenses/lgpl-3.0.html) |
 

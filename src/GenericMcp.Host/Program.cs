@@ -95,6 +95,8 @@ if (auditConnection is not null || auditKey is not null || builder.Configuration
 }
 else
     builder.Services.AddSingleton<IAuditSink>(sp => sp.GetRequiredService<LoggingAuditSink>());
+if (features.AtomicOrderWrites && string.IsNullOrWhiteSpace(auditConnection))
+    throw new InvalidOperationException("原子写入需要持久化审计。");
 builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
 builder.Services.AddSingleton<ToolGuard>();
 builder.Services.AddSingleton<ISchemaIntrospector, SchemaIntrospector>();

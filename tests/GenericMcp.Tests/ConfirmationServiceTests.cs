@@ -79,6 +79,17 @@ public class ConfirmationServiceTests
     }
 
     [Fact]
+    public void Validate_NonCanonicalSignature_DoesNotConsumeOriginal()
+    {
+        var (service, _) = Create();
+        var token = service.CreateToken("user-1", "delete_orders", "{}", "tenant-a");
+
+        var padded = service.ValidateAndConsume(token + "=", "user-1", "delete_orders", "{}", "tenant-a");
+        Assert.False(padded.IsValid);
+        Assert.True(service.ValidateAndConsume(token, "user-1", "delete_orders", "{}", "tenant-a").IsValid);
+    }
+
+    [Fact]
     public void Validate_TamperedPayload_Rejected()
     {
         var (service, _) = Create();

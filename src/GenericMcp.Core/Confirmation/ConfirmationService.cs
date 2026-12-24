@@ -152,7 +152,9 @@ public sealed class ConfirmationService : IConfirmationService
         }
 
         var expectedSignature = Sign(payloadSegment);
+        // Require the exact unpadded Base64Url form emitted by CreateToken.
         if (signature.Length != expectedSignature.Length
+            || !string.Equals(signatureSegment, ToBase64Url(signature), StringComparison.Ordinal)
             || !CryptographicOperations.FixedTimeEquals(signature, expectedSignature))
         {
             return ConfirmationValidation.Invalid("确认令牌签名无效");

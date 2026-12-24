@@ -1,0 +1,10 @@
+[
+  {
+    "service": "order",
+    "audience": "order-mcp",
+    "tool": "order__check_order",
+    "scope": "order.check",
+    "from": "orderId",
+    "target": "get_orders"
+  }
+]
