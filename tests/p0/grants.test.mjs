@@ -11,13 +11,15 @@ const issuer='https://identity.invalid',resource='https://mcp.invalid/mcp';
 Object.assign(process.env,{ISSUER:issuer,RESOURCE:resource,AUTH_URL:'https://auth.invalid',
     WEB_CLIENT:'desktop',EXCHANGE_CLIENT:'exchange',EXCHANGE_SECRET:random(),WORKLOAD_KEY:key,ANON_KEY:random(),
     ISOLATED_LAB:'1',GATEWAY:'http://127.0.0.1:19080',GENERIC:'http://127.0.0.1:19081'});
+const other=random();
 let now=Math.floor(Date.now()/1000);
 Date.now=()=>now*1000;
 let canWrite=false,active=true,tenant='original',probe,ref,lookups=0;
 const client=globalThis.fetch;
 globalThis.fetch=async(url,options)=>{
     const exp=now+50;
-    if(url.endsWith('introspect'))return Response.json({active,iss:issuer,sub:subject,sid:'session',azp:'desktop',
+    if(url.endsWith('introspect'))return Response.json({active:active && options.body.get('token')!=='invalid',
+        iss:issuer,sub:options.body.get('token')===other?'other':subject,sid:'session',azp:'desktop',
         scope:'generic.read order.check'+(canWrite?' generic.write':''),writer:canWrite?'enabled':'disabled',aud:['exchange',resource],exp:now+300,pilot:'enabled'});
     if(url.endsWith('/token')){
         const jti=randomUUID();
@@ -29,7 +31,15 @@ globalThis.fetch=async(url,options)=>{
     if(url.endsWith('?grant_type=password'))return Response.json({access_token:data,expires_at:now+300});
     throw Error('unexpected dependency');
 };
-createServer((req,res)=>{probe=req.headers;res.end();}).listen(19080,'127.0.0.1');
+createServer((req,res)=>{
+    probe=req.headers;
+    if(req.headers['mcp-session-id']==='delay')setTimeout(()=>res.end(),80);
+    else if(req.headers.accept==='text/event-stream'){
+        res.writeHead(200,{'content-type':'text/event-stream'});
+        res.write('event: message\n');
+        setImmediate(()=>res.end('data: {"jsonrpc":"2.0","id":1,"result":{}}\n\n'));
+    }else res.end();
+}).listen(19080,'127.0.0.1');
 createServer((req,res)=>{
     assert(req.headers.authorization==='Bearer '+data);
     assert(!req.headers['x-order-workload'] && !req.headers['x-order-grant']);
@@ -44,9 +54,16 @@ const external={authorization:'Bearer '+bearer};
 test('shared HTTP entry contract',async()=>{
     await verifyEntry(assert,async(path,body,opts={})=>{
         const res=await client('http://127.0.0.1:8081'+path,{method:opts.method??'POST',
-            headers:{'content-type':'application/json',...(!opts.anonymous?external:{}),...opts.headers},
-            body:body && JSON.stringify(body)});
-        await res.arrayBuffer();
+            signal:opts.signal,headers:{'content-type':'application/json',...(!opts.anonymous?external:{}),
+              ...(opts.invalidToken?{authorization:'Bearer invalid'}:{}),
+              ...(opts.other?{authorization:'Bearer '+other}:{}),
+              ...(opts.stream?{accept:'text/event-stream'}:{}),
+              ...(opts.signal?{'mcp-session-id':'delay'}:{}),...opts.headers},
+            body:opts.raw??(body && JSON.stringify(body))});
+        if(opts.stream){
+            assert.equal(res.headers.get('content-type'),'text/event-stream');
+            assert.match(await res.text(),/data: .*"result"/);
+        }else await res.arrayBuffer();
         return res.status;
     },{email:'user@example.invalid',password:random()});
 });

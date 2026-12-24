@@ -72,7 +72,10 @@ internal sealed class State(NpgsqlDataSource db)
     internal async Task<T?> Execute<T>(string op, object payload, CancellationToken ct)
     {
         using var timing = new Instrumentation.Timing("store." + op);
-        await using var cmd = db.CreateCommand("select mcp_identity.apply($1,$2)::text");
+        // 017 understands key checks but cannot serve the authorized_session operation from 020.
+        await using var cmd = db.CreateCommand(op == "keys"
+            ? "select mcp_identity.apply($1,$2)::text where to_regclass('mcp_identity.read_revocations') is not null"
+            : "select mcp_identity.apply($1,$2)::text");
         cmd.Parameters.AddWithValue(op);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(payload, JsonSerializerOptions.Web));
         var result = await cmd.ExecuteScalarAsync(ct);
@@ -84,5 +87,5 @@ internal sealed class State(NpgsqlDataSource db)
         Rejected.Require(await Try(op, payload, ct), code);
 
     internal async Task<Session> Get(Login user, CancellationToken ct) =>
-        await Execute<Session>("session", new { user.Principal, login = user.LoginKey }, ct) ?? throw new Rejected();
+        await Execute<Session>("authorized_session", new { user.Principal, login = user.LoginKey }, ct) ?? throw new Rejected();
 }

@@ -19,6 +19,24 @@ namespace GenericMcp.Tests;
 public sealed class ReadOnlyHttpIntegrationTests
 {
     [Theory]
+    [InlineData("review", "schema", true)]
+    [InlineData("generic", "schema", false)]
+    [InlineData("review", "../orders", false)]
+    public async Task InvalidScopedAuditRegistrationFailsBeforeStartup(string service, string tool, bool reuse)
+    {
+        var builder = WebApplication.CreateBuilder();
+        var key = new string('a', 64);
+        builder.Configuration["Audit:OrderIngressKey"] = key;
+        builder.Configuration[$"Audit:Workloads:{service}:Tools:{tool}:Key"] =
+            reuse ? key.ToUpperInvariant() : new string('b', 64);
+        await using var app = builder.Build();
+        var sink = new LoggingAuditSink(
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<LoggingAuditSink>.Instance);
+        var error = Assert.Throws<InvalidOperationException>(() => app.UseWorkloadAudit(sink));
+        Assert.Contains("Invalid audit workload", error.Message);
+    }
+
+    [Theory]
     [InlineData("user", 0)]
     [InlineData("reader", 8)]
     [InlineData("user", 1)]

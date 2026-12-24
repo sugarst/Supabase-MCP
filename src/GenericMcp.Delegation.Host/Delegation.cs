@@ -145,7 +145,9 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
             await Save(reference, identity.Now + 60, null);
             target.Headers.Add("X-Generic-Grant", reference);
         }
-        foreach (var rule in cfg.Rules.Where(r => r.Allows(user) && (name == null || r.Tool == name)))
+        // Discovery forwards one ticket per service. Calls always use the exact tool's policy.
+        foreach (var rule in cfg.Rules.Where(r => r.Allows(user) && (name == null || r.Tool == name))
+                     .DistinctBy(r => r.Service))
         {
             var ticket = await identity.Exchange(user, token, rule, ct);
             await Save(ticket.Reference, ticket.Exp, rule);
@@ -158,14 +160,15 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
     {
         Require(!req.Headers.ContainsKey("authorization") && !cfg.Rules.Any(r => req.Headers.ContainsKey($"X-{r.Service}-Token")));
         var nested = req.Path == "/mcp";
-        var rule = nested ? cfg.Rules.SingleOrDefault(r => r.Service == peer) ?? throw new Rejected() : null;
-        Require(nested || peer == "gateway");
-        var service = rule?.Service ?? "generic";
+        Require(nested ? cfg.Rules.Any(r => r.Service == peer) : peer == "gateway");
+        var service = nested ? peer : "generic";
         var reference = req.Headers[$"X-{service}-Grant"].ToString();
         Require(reference.Length == 64 && reference.All(char.IsAsciiHexDigit));
         var digest = Vault.Hash(reference);
         var row = await state.Execute<Receipt>("peek", new { digest }, ct) ?? throw new Rejected();
         var g = vault.Open<Grant>("grant/" + digest, row.Sealed);
+        var rule = nested ? cfg.Rules.SingleOrDefault(r => r.Service == peer && r.Version == g.Policy)
+            ?? throw new Rejected() : null;
         Require(g.Policy == rule?.Version && g.Session == row.Id);
         var method = body.Need("method");
         var parameters = body.Field("params");

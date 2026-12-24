@@ -20,11 +20,32 @@ Supabase 继续负责 Auth、数据和行权限。委托只使用 Auth API 和�
 - `DELETE /session` 结束当前委托登录。`DELETE /link` 在当前登录已关联且有效时删除整个绑定，级联清除该绑定的所有登录、凭据及委托。两个接口均幂等。它们不会退出上游 IdP。客户端应在退出上游前操作，并明确提示全端解绑的影响。
 - 模板 `RENEW_SESSIONS=false`，默认登录最多 300 秒，受两端令牌有效期限制。实验开启续期，同一签发者、主体、sid、客户端及资源才可继续，最长 8 小时、空闲 30 分钟，新 sid 重新登录。凭据临近到期时领取独占刷新权，按版本写回。刷新权悬挂超过 30 秒后再次访问会清除该登录，需要重新认证，禁止重复提交旧刷新令牌。
 - 内省要求活动状态、签发者、客户端、有效期、资源与交换客户端受众、`generic.read`。业务调用还需试点标志和独立 scope。调用阶段只为目标服务换票，初始化和发现保留目录所需授权。按请求保存最长 60 秒的加密委托，外部令牌随委托密文保存。数据库只用摘要查找。实际工具调用先原子消费，提交后复核内省、用户、会话、凭据版本与过期时间。失败后不重放。每个主体默认每分钟 60 次工具调用，实验为 300 次，429 单列。
-- [接入规则](../deploy/k3s/phase2/rules.json)仅支持每个服务一个固定工具和一个 UUID 参数映射到 `get_orders(id)`。拒绝未知字段、重复服务、额外下游参数及任意目标。接入还需同步登记受众、scope、网关目录与路由、证书、工作负载密钥和网络规则。策略摘要随授权验证。移除时先撤销授权、更新全部委托副本和网关目录，再移除服务及凭据。避免策略收紧期间同时放行旧副本。
+- [接入规则](../deploy/k3s/phase2/rules.json)按完整工具名唯一登记。同一服务可登记多个工具，使用同一工作负载密钥。目录发现每个服务只发一个票据，调用时按工具精确选取 scope 和策略。兑换时核对工作负载、用户、授权内的策略版本、指定目标和唯一参数。策略变更后旧授权失效。
+
+### 增加独立业务工具
+
+以下示例为隔离验收的第二个工作负载。正式模板默认只开放订单。新接入方需要自己的服务、证书、受众与权限配置，不能使用 Order 的证书或密钥。
+
+```json
+[
+  {"service":"review","audience":"review-mcp","tool":"review__visible","scope":"review.read","from":"item","target":"get_orders"},
+  {"service":"review","audience":"review-mcp","tool":"review__schema","scope":"review.read","from":"resource","target":"describe_table","table":"lab_inventory"}
+]
+```
+
+1. 把获批规则追加到 `RULES`，保留原有规则。`get_<表名>` 只接收原请求对应的非空 UUID 主键 `id`，明确拒绝 `get_order_operation`。`describe_table` 必须指定单一 `table`，原始参数和实际 `tableName` 均须一致。Generic 仍执行自己的目录、表列白名单和 RLS。新表的按主键查询还需要 Generic 已生成并部署对应的只读工具。仅配置规则不会生成工具。
+2. 在 IdP 配置 `review-mcp` 和 `review.read`，为委托配置独立 `REVIEW_WORKLOAD_KEY`。在网关按服务配置后端、目录、试点条件和 scope，仅把 `X-Review-Token` 作为该后端的 Authorization。网络策略仅放行网关到业务端、业务端到 IdP、委托兑换端和 Generic 审计端。检查 TLS 两端身份。
+3. 先运行 021，由受信迁移账户登记 `insert into mcp_private.audit_workloads(service,tool) values ('review','visible'),('review','schema');`。配置 `Audit__Workloads__review__Tool=visible` 与独立 `Audit__Workloads__review__Key` 对应 `/internal/review-audit`。其他工具使用 `Audit__Workloads__review__Tools__schema__Key` 对应 `/internal/review-audit/schema`，每个工具单独生成 32 字节密钥，使用 64 位十六进制字符串。旧 `Audit__OrderIngressKey` 保留。代理仅放行获批路径，逐条校验客户端证书 `CN=review`，按原路径转给 HTTPS 8082。凭据从 Secret 挂载。
+4. 业务侧按 [ReadAuditResult](../src/GenericMcp.Core/Auditing/AuditSink.cs) 上报 JSON。接收端通过已登记路径和凭据确定服务及工具。禁止在事件中提交服务名、工具名、令牌、参数或原始主体。按本次 trace 核对两侧结果，分别核验调用号与主体。
+5. 撤下工具时先阻断新授权和入口，等待受影响的委托和网关副本全部切换，核实旧副本不再就绪且 EndpointSlice 仅含新副本。用未过期票据确认明确拒绝，连接错误不能计作通过。再移除审计登记、代理放行、专用密钥与网络权限。整个服务下线时一并移除信任根及受众。保留历史审计，复测旧授权拒绝、原有工具可用。回退应用时保留 021，不能在同一服务仍有多条登记时恢复单列主键。
 
 ## 迁移与发布准备
 
-已有基础权限和 009、010、011 的环境，由受信迁移账户按顺序执行 [012](migrations/012_identity_bindings.sql)、[013](migrations/013_delegation_sessions.sql)、[014](migrations/014_delegation_grants.sql)、[015](migrations/015_delegation_lifecycle.sql)、[017](migrations/017_binding_recovery.sql)、[018](migrations/018_workload_audit.sql)，各一次。已有 015 的环境从 017 开始。只读不需要 016 和 019。需要写入的项目另行核对[可选迁移与回执](MRTR-写操作确认流程.md)，按 016、019 的顺序执行尚未应用的版本。真实 Supabase 禁止执行实验种子、创建合成角色或覆盖已有用户。
+已有基础权限和 009、010、011 的环境，由受信迁移账户按顺序执行 [012](migrations/012_identity_bindings.sql)、[013](migrations/013_delegation_sessions.sql)、[014](migrations/014_delegation_grants.sql)、[015](migrations/015_delegation_lifecycle.sql)、[017](migrations/017_binding_recovery.sql)、[018](migrations/018_workload_audit.sql)、[020](migrations/020_identity_upgrade.sql)、[021](migrations/021_workload_tools.sql)，各一次。021 将业务登记主键改为服务与工具的组合，沿用 018 的逐对登记检查，并移除 010 在活动表与归档表上的订单专用约束。已有 015 的环境从 017 开始。只读不需要 016 和 019。需要写入的项目另行核对[可选迁移与回执](MRTR-写操作确认流程.md)，按 016、019 的顺序执行尚未应用的版本。真实 Supabase 禁止执行实验种子、创建合成角色或覆盖已有用户。
+
+升级到使用 `authorized_session` 的版本前，先停止受影响的委托写入，备份身份库，确认没有运行中的刷新，再执行 020。仅 017/018 无法处理新会话查询，新版就绪探针会拒绝流量。020 保留有效会话，清除旧版无开始时间的刷新会话及其凭据、委托，记录 `refresh_abandoned`。在无有效会话的隔离库中，以运行时身份执行 `select mcp_identity.apply('keys','{"ids":[]}');` 应为真，`select to_regclass('mcp_identity.read_revocations');` 应非空。带存量会话时用已预载密钥的副本检查 `/healthz` 返回 204，并用真实登录复查目录、撤销及恢复。
+
+本地暂停读取由受信管理员按外部主体的 `principal` 登记到 `mcp_identity.read_revocations`。新请求、签发和兑换末次检查均拒绝，退出与解绑仍可用。删除该主体的暂停记录允许尚有效的会话恢复。不要给运行时账号直接读写表权限。审计归档角色可手动调用 `mcp_identity.purge_binding_events()`，每批最多清理 500 条超过 180 天的事件。应用回退保留增量表，旧版不检查 `authorized_session`，存在暂停记录时须先阻断入口，禁止直接还原旧版流量。
 
 1. `mcp_identity` 不加入 PostgREST 暴露列表。分别给独立登录授予 `mcp_delegation_runtime` 和 `mcp_delegation_maintenance`，前者仅执行 `apply`，后者仅执行 `cleanup`。身份登录不需要业务数据权限。应用连接强制 `SSL Mode=VerifyFull`，连接池每副本最多 8。维护函数分批清除过期会话、委托和旧计数，持久绑定保留。
 2. [Kustomize 基础清单](../deploy/k3s/phase2/kustomization.yaml)不创建公网路由。使用环境 overlay 替换占位镜像为可用的非 root 固定摘要，更新 `route.yaml` 的 issuer、resource 和公有 JWKS。该文件给独立路由器读取，禁止作为集群 CRD 应用。补充当前命名空间可信 `app=entry` 入口和到指定数据库、IdP、Auth、可选 OTLP 的最小出站规则。模板只放行内部依赖及 DNS，缺少 overlay 时外部依赖不可达。
@@ -42,7 +63,7 @@ Supabase 继续负责 Auth、数据和行权限。委托只使用 Auth API 和�
 
 ## 隔离环境复现
 
-在仓库根目录使用 .NET 10、Node 24、Python 3.12（PyYAML、cryptography）、kubectl 及单文件 `KUBECONFIG`。确保目标集群执行 NetworkPolicy、有独立命名空间和临时配额，能调度 950m CPU 请求与 3300 MiB 内存请求。脚本限制 19 个 Pod，内存上限合计 5800 MiB。禁止以 Python 优化模式运行，以免跳过断言。
+在仓库根目录使用 .NET 10、Node 24、Python 3.12 或 3.13（PyYAML、cryptography）、kubectl 及单文件 `KUBECONFIG`。确保目标集群执行 NetworkPolicy、有独立命名空间和临时配额，能调度 950m CPU 请求与 3300 MiB 内存请求。脚本限制 19 个 Pod，内存上限合计 5800 MiB。禁止以 Python 优化模式运行，以免跳过断言。
 
 [实验脚本](../tests/k3s/lab.py)使用现有批准的镜像，无本地 Docker、宿主机挂载、对外监听或镜像推送。先在被忽略的 `artifacts/p2lab/images.json` 准备下列键到镜像引用的 JSON 字典，不得包含密码。实际部署时优先固定摘要。
 
@@ -66,16 +87,24 @@ python tests/k3s/lab.py prepare
 | 顺序 | `python tests/k3s/lab.py <动作>` | 验证内容 |
 | --- | --- | --- |
 | 1 | `provision`，`status` | 创建临时数据库、测试 realm 和客户端，等数据库初始化完成、Keycloak 就绪。PG 使用 emptyDir，Keycloak 使用开发模式，不能用于生产 |
-| 2 | `database`，`probe` | 仅在新库执行一次基础迁移和身份迁移，启动 HS256 Auth。等两个探测地址均返回 200 |
+| 2 | `migration-test`，`database`，`probe` | 先在无 Service 的临时 PostgreSQL Pod 演练迁移、权限和归档并清理。仅在新库执行一次基础迁移和身份迁移，启动 HS256 Auth。等两个探测地址均返回 200 |
 | 3 | `apps`，`status`，`restrict`，`boundaries`，`preview` | 等各容器就绪，限制网络，验证端口拒绝、共享计数、清理权限与 Kustomize 服务端 dry-run |
 | 4 | `contracts`，`exercise`，`cross`，`recover`，`handoff`，`order-rollout` | 共享 HTTP 契约、合成双用户 PKCE、跨副本、重启、网关定向切换、订单独立滚动及回退 |
-| 5 | `refresh`，`tenants`，`recovery`，`live-auth`，`sessions`，`quota`，`withdraw`，`faults`，`auth-down`，`order-down`，`maintenance` | 先解除前序绑定。覆盖续期、身份恢复、撤权、租户隔离、跨副本配额、撤表、状态库及依赖故障、隔离告警和清理 |
-| 6 | `write-setup`，`writes`，`write-failures`，`write-handoff`，`readonly`，`exercise` | 独立写入验收。用 finally 保证执行 `readonly`，移除确认密钥和授权后复查目录与调用 |
+| 5 | `refresh`，`tenants`，`recovery`，`identity-upgrade`，`reader`，`parity`，`canary`，`interrupt`，`live-auth`，`sessions`，`quota`，`withdraw`，`order-errors`，`faults`，`auth-timeout`，`auth-down`，`order-down`，`maintenance` | 先解除前序绑定。覆盖续期、身份恢复、撤权、租户隔离、跨副本配额、撤表、状态库及依赖故障、隔离告警和清理 |
+| 6 | `write-suite` | 独立写入验收。依次执行开关、三种写操作、两轮间失败、跨副本丢响应，在 finally 恢复只读并核对确认密钥已移除，随后复查目录与调用。执行机意外中断时单独执行 `readonly` 和 `exercise` |
 | 7 | `inspector` | 先按下节安装客户端。验证精确目录、本人订单、CSV 和试点核对。功能验收无需执行压测 |
-| 8 | `review-realm`，`probe`，`review-on`，`review`，`review-off`，`exercise` | 重建临时 realm 后等待探测均为 200，再接入第二个合成 MCP。移除服务和策略后复测原有目录 |
-| 9 | `keys`，`preview`，`release`，`defaults`，`destroy <本次命名空间名>` | 密钥预载与回退、模板预检、隔离覆盖配置下部署并整栈回退、恢复短会话只读默认值并复测。确认名称和 UID 后清理 |
+| 8 | `review-realm`，`probe`，`review-on`，`review`，`review-revoke`，`review`，`review-retire`，`review-off`，`exercise` | 重建临时 realm 后等待探测均为 200，再接入第二个合成 MCP。移除服务和策略后复测原有目录 |
+| 9 | `keys`，`preview`，`cold-release`，`release`，`defaults`，`destroy <本次命名空间名>` | 密钥预载与回退、模板预检、隔离覆盖配置下部署并整栈回退、恢复短会话只读默认值并复测。确认名称和 UID 后清理 |
 
-### 压测与客户端准备
+仅在可中断的实验命名空间执行 `cold-release`。它记录四个应用的副本数，缩到零并确认旧 Pod 全部退出，随后从渲染产物新建四个临时 Deployment。保留原 Service、数据库、Auth、Keycloak、网络策略、证书与测试镜像。验证双用户、跨副本和网络后，删除本次创建的临时 Deployment，恢复原副本数，重建客户端会话并验证非预期路径。若执行机中断，先核实命名空间 UID，检查带 `trial=cold` 的四个临时对象，清理本次对象后按演练前记录恢复副本。常规 `release` 逐个替换原 Deployment 并按逆序还原。两者均禁止在真实业务命名空间执行。
+
+已有实验库已运行 020 且未运行 021 时，先执行 `upgrade-audit`，再重新发布两个 DLL 目录并运行 `upgrade`、`upgrade-generic`。不要在存量库重复执行 `database`。已有 review realm 且已撤下服务时，用 `review-certs` 重新签发测试凭据，随后运行 `review-on`。每次 `review` 用同一票据、两个副本和 100 条完成 TLS 握手的连接同步发送请求，只验证一次消费。再次运行可以检查旧日志不会满足本次断言。执行 `review-revoke` 时保持实验库仅有本次测试登录，确保没有其他用例改动授权或 Auth 夹具。`review-retire` 在保留工作负载证书的情况下撤下规则，使用仍有效的旧授权与缓存工具名复测拒绝，再删除审计登记并用原密钥验证拒绝。无论结果如何，都应执行 `review-off` 清理信任和测试资源。
+
+`parity` 使用临时回环客户端对照七项读取，结束后移除客户端。该步骤不运行基准。`interrupt` 通过仅监听 Pod 回环地址的 Auth 转发夹具模拟丢响应及刷新副本退出，恢复有效期后继续。故障夹具、合成业务和测试密钥均不得进入正式模板。
+
+验收脚本将订单核对、第二业务服务和写入对账的本轮关联编号与事件分类追加到忽略目录 `artifacts/p2lab/functional-audit.jsonl`。每行包含动作、UTC 时间及本批事件。成功判定来自本轮实际返回的 trace 或操作号与数据库精确关联。文件仅用于复核，不作为后续运行的通过条件。日志不保存原始令牌、参数、确认凭据或主体标识。
+
+### 客户端准备
 
 将 Inspector CLI 安装在忽略目录，使用本地回环隧道连接隔离的委托服务。测试脚本通过标准输入向客户端进程传递合成用户令牌，保留 TLS 对端名与 CA 校验。需要临时的 `pods/portforward` 权限。
 

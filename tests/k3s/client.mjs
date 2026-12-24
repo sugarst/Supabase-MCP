@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict';
 const base = 'https://delegation:8081';
 const json = {'content-type':'application/json'};
-async function send(user, path, body, method='POST', extra={}) {
+async function send(user, path, body, method='POST', extra={},signal=AbortSignal.timeout(22000),raw) {
     return fetch(base+path, {method, headers:{...json,authorization:'Bearer '+user.token,
-        accept:'application/json, text/event-stream', ...extra},body:body && JSON.stringify(body),
-        redirect:'error',signal:AbortSignal.timeout(22000)});
+        accept:'application/json, text/event-stream', ...extra},body:raw??(body && JSON.stringify(body)),
+        redirect:'error',signal});
 }
 let id=0;
 async function rpc(u,method,params={}) {
@@ -55,20 +55,13 @@ for (const u of input.users) {
     console.log('PASS exact catalog and all seven reads');
     const args={orderId:u.order,expectedStatus:'paid'};
     if(u.pilot) {
-        for(const [p,outcome] of [[{...args,expectedAmount:'10.00'},'match'],
-            [{...args,expectedStatus:'cancelled',expectedAmount:'12.00'},'mismatch'],
-            [{...args,orderId:other.order},'not_found_or_not_visible'],
-            [{...args,orderId:crypto.randomUUID()},'not_found_or_not_visible']]){
-            const value=await tool(u,'order__check_order',p);
-            assert.equal(value.result,outcome);
-            assert(/^[0-9a-f]{32}$/.test(value.traceId));
-            console.log('TRACE '+value.traceId);
-        }
-        console.log('PASS order match and mismatch');
+        const traces=await verifyOrders(assert,p=>tool(u,'order__check_order',p),u.order,other.order);
+        for(const trace of traces)console.log('TRACE '+trace);
+        console.log('PASS independent amount and status matrix');
     }
     for(const name of ['generic__insert_orders','generic__update_orders','generic__delete_orders',
         'generic__get_order_operation','generic__run_sql','generic__list_files','generic__invoke_function',
-        'generic__auth_list_users','review__visible',...(!u.pilot?['order__check_order']:[])]) {
+        'generic__auth_list_users','review__visible','review__schema',...(!u.pilot?['order__check_order']:[])]) {
         const r=await send(u,'/mcp',{jsonrpc:'2.0',id:++id,method:'tools/call',params:{name,arguments:args}});
         assert.equal(r.status,403);
     }

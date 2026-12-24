@@ -9,10 +9,22 @@ export async function verifyEntry(assert, request, credentials) {
     await expect(401,'/mcp',init,{anonymous:true});
     await expect(404,'/extended/mcp',init);
     await expect(403,'/mcp',init);
+    await expect(403,'/mcp',init,{invalidToken:true});
     await expect(400,'/link',{});
+    await expect(400,'/link',credentials,{headers:{'content-type':'text/plain'}});
     await expect(204,'/link',credentials);
     try {
         await expect(409,'/link',credentials);
+        await expect(403,'/mcp',init,{other:true});
+        await expect(400,'/mcp',init,{raw:'{"method":'});
+        await expect(200,'/mcp',init,{stream:true});
+        // Abort a real HTTP request, then check that the login is still usable.
+        const cancelled=new AbortController();
+        const inFlight=request('/mcp',init,{signal:cancelled.signal});
+        setTimeout(()=>cancelled.abort(),5);
+        await assert.rejects(inFlight,{name:'AbortError'});
+        await expect(200,'/mcp',init);
+        await assert.rejects(request('/mcp',init,{signal:AbortSignal.timeout(1)}),{name:'TimeoutError'});
         await expect(200,'/mcp',init);
         await expect(400,'/mcp',init,{headers:{'x-generic-grant':'invalid'}});
         await expect(413,'/mcp',{...init,pad:'a'.repeat(65536)});
@@ -21,5 +33,7 @@ export async function verifyEntry(assert, request, credentials) {
     } finally {
         await expect(204,'/link',null,{method:'DELETE'});
     }
+    await expect(403,'/mcp',init);
+    await expect(204,'/link',null,{method:'DELETE'});
     await expect(403,'/mcp',init);
 }
