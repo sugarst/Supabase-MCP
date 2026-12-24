@@ -119,7 +119,18 @@ curl -s -X POST http://localhost:5180/mcp -H 'Content-Type: application/json' \
   -d "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"delete_orders\",\"arguments\":{\"id\":\"11111111-1111-1111-1111-111111111111\"},\"requestState\":\"S\",\"inputResponses\":{\"confirm\":{\"action\":\"accept\",\"content\":{\"confirm\":true}}},$META}}"
 ```
 
-## 9. 已知边界
+## 9. 可选的原子写入和操作回执
+
+默认只读。已有 009、010 和订单写入基础迁移的环境，在单独审批后先应用 [016](migrations/optional/016_atomic_order_writes.sql)，再应用 [019](migrations/optional/019_order_receipt.sql)。第二阶段还需完成[身份和审计迁移](第二阶段增强-k3s隔离验证与交付.md)。需要持久审计、确认密钥、表级允许写、工具 RBAC、`Features__Crud__Write` 和 `Features__AtomicOrderWrites`。通过网关访问时还需 `ENABLE_MRTR`、工具目录与授权规则、试点写入身份和 `generic.write`。普通读者不能查询回执。
+
+1. 在第一轮确认文本中取得 64 位大写十六进制操作号并保留到对账结束。它由本次确认的 nonce 派生，不能替代签名状态或用户确认。
+2. 确认消费、数据变更和回执写入在同一事务内。更新和删除还会核对第一轮看到的行版本。取消、参数变更、版本冲突或重放可能导致本次请求失败。
+3. 提交后丢失响应时，用原账号调用 `generic__get_order_operation`，传入 `operationId`。独立 Host 工具名不带 `generic__`。回执仅匹配原签发者、主体和租户，需当前写权限。`committed` 表示已提交，返回工具、订单 ID、提交时间和操作号。`unknown` 或无权限时不能推断未提交，保留操作号，由受权人员关联 `order_operations.operation_id` 与 `audit_events.confirmation_ref`，再用 `call_id` 查结果。
+4. 禁止自动重发。新确认有新的操作号，跨确认的业务幂等由业务方定义。回退时收紧网关、委托、Host 和表权限，移除确认密钥，保留回执与审计。
+
+[隔离验收](第二阶段增强-功能闭环验收.md)覆盖操作号查询、两轮间撤权及丢弃响应体后的对账。
+
+## 10. 已知边界
 
 - MRTR 属 2026-07-28 新协议，Claude Desktop / Cursor 等客户端支持情况需联调确认；不支持时写工具会明确拒绝，读工具不受影响
 - MRTR 由 Host 执行。009 为订单增加限制性策略，要求专用 PostgREST 登录身份和对应角色。用同一用户令牌直连共享 REST 写订单会被拒绝。专用 PostgREST 仅在 Pod 内提供数据端口，客户端须可信并真实展示确认表单。

@@ -16,7 +16,7 @@
 | 第二阶段 Standalone | 临时 edge 和 broker 预绑定身份，`aigw run` 聚合 | 双用户 7/8 项目录，直连写入与审计故障注入 | [原型与复现步骤](第二阶段-隔离原型与验收.md) |
 | 第二阶段临时 k3s | `/pilot/link` 绑定账号，`/pilot/mcp` 调用。真实 Keycloak 授权码、PKCE、换票与 Supabase 用户会话 | 默认聚合只读。显式开启写验证后，带网关会话的 MRTR 通过。未做第二阶段 WorkBuddy 验收 | [P0 委托](第二阶段-P0控制面与身份委托验收.md) · [P1 治理与验收](第二阶段-P1工程治理与隔离验收.md) |
 
-[架构与分步计划](第二阶段-架构设计与分步实施方案.md)中的 P0–P8 是工作步骤。文件名中的 P0、P1 表示验收批次，不能据此认定同名步骤或整阶段已全部完成。当前尚未进入目标环境试点或正式切流。
+[架构与分步计划](第二阶段-架构设计与分步实施方案.md)中的 P0–P8 是工作步骤。已有入口的[灰度记录](第二阶段-k3s灰度验收.md)与 [.NET 委托候选版隔离验收](第二阶段增强-功能闭环验收.md)分开记录。候选版尚未切换正式流量。
 
 ## 1. 职责和工程边界
 
@@ -26,7 +26,7 @@
 | GenericMcp.Tools | 通用工具、生成的按表工具、写入确认执行器 | [工具目录](../src/GenericMcp.Tools) · [写入执行器](../src/GenericMcp.Tools/WriteToolExecutor.cs) |
 | GenericMcp.Host | 入口认证、目录过滤、调用授权、Supabase 官方客户端、持久审计实现 | [服务注册](../src/GenericMcp.Host/Program.cs) · [MCP 过滤器](../src/GenericMcp.Host/McpEndpoints.cs) |
 | GenericMcp.Generator | 从允许暴露的基础表生成 PostgREST 模型和工具 | [生成器](../tools/GenericMcp.Generator/Program.cs) |
-| GenericMcp.Delegation | Node 适配器，负责账号绑定、内省、换票、临时委托签发与兑换 | [适配器](../src/GenericMcp.Delegation/server.mjs) |
+| GenericMcp.Delegation.Host | .NET 10 负责绑定、内省、换票与单次委托，PostgreSQL 共享状态 | [服务](../src/GenericMcp.Delegation.Host) · [旧版对照夹具](../tests/p0/legacy/server.mjs) |
 | OrderMcp.Host | 校验专用受众与委托，只调用受限的 `get_orders` 并进行领域核对 | [独立解决方案](../samples/OrderMcp/OrderMcp.slnx) · [下游客户端](../samples/OrderMcp/OrderMcp.Host/GenericOrdersClient.cs) |
 
 通用服务不承担库存、支付、退款或审批规则。订单服务不直接连接业务数据库，不依赖通用 Host 或 Tools 的工程内部类型。网关负责聚合和限定工具范围，数据访问权限由通用 Host、PostgREST 和 PostgreSQL 共同执行。
@@ -89,7 +89,7 @@ flowchart TB
 
 每个 Generic Host 的 `Auth:Mode` 只能选择 Supabase 或 Keycloak。Supabase 默认用 JWKS，兼容 HS256 时设置 `TokenValidation=AuthServer`。直接用 Keycloak 登录 Generic 时，PostgREST 必须能验证同一用户令牌，映射正确的受众、数据库角色、主体和租户。旧版 HS256 环境无需为接入网关而更换 Supabase 签名配置。
 
-第二阶段入口使用 Keycloak 令牌。适配器在线内省并关联独立的 Supabase 账号，数据面仍使用该账号的用户令牌。`order.check` 换票得到面向 `order-mcp` 的短期令牌。订单服务用工作负载身份证明、主体和限时引用兑换一次受限调用。绑定最长 300 秒，单次委托最长 60 秒。进程重启后重新绑定。
+第二阶段入口使用 Keycloak 令牌。委托服务在线内省并关联独立的 Supabase 账号，数据面仍使用该账号的用户令牌。`order.check` 换票得到面向 `order-mcp` 的短期令牌。订单服务用工作负载身份证明、主体和限时引用兑换一次受限调用。.NET 候选版默认登录最多 300 秒，单次委托最多 60 秒，持久绑定与有效会话可跨副本恢复。旧 Node 版重启后需重新绑定。
 
 写操作使用 [MRTR 确认流程](MRTR-写操作确认流程.md)。两次 tools/call 之间由用户明确确认，绑定主体、租户、工具和参数。启用持久审计时，写意图必须先持久化，之后才能在数据库消费共享 nonce 并执行 DML。若结果未知，先对账再决定下一步。写意图、确认流水和业务写入属于不同事务。
 
@@ -124,7 +124,7 @@ flowchart TB
 | 阶段 | 已交付 | 后续工作 |
 | --- | --- | --- |
 | 第一阶段 | 单入口、双模式认证、生成器、角色与 RLS、跨副本确认、受限查询、集成及 CSV | 新增业务表和函数按 SOP 独立审查。桌面原生写入需另验确认 UI |
-| 第二阶段 | 网关控制面、身份委托、订单核对、持久审计、边界 mTLS、网络策略、OTLP 与短时压测、故障回退 | 收尾桌面验收与持续压测，正式 PKI、监控与共享网络策略评审后再做 P7 试点及 P8 切流 |
+| 第二阶段 | 独立网关、.NET 身份委托、订单核对、工作负载审计、网络隔离、故障回退和可选写入验收 | 正式镜像、桌面客户端、长稳及正式 PKI、监控、共享网络策略需独立验证，切流与写入分别审批 |
 | 第三阶段（规划） | 尚未实施 | 动态客户端注册、授权同意、按客户端分级、多租户产品化、定开服务独立发版与灰度策略 |
 
 第二阶段使用合成订单。第一阶段 WorkBuddy 读取和辅助确认结果不能替代第二阶段聚合入口的验证。分步验收项目与停写条件见[第二阶段设计与发布计划](第二阶段-架构设计与分步实施方案.md)。

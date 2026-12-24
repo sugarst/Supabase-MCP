@@ -1,6 +1,6 @@
 # 第二阶段增强 · k3s 隔离验证与交付
 
-**只读候选已完成隔离功能回归，正式入口不变。** 本文区分本轮结果、此前的性能基线和发布前尚需验证的事项。参见[增强方案](第二阶段增强-轻量化微服务架构与生产化治理方案.md)、[30 分钟压测报告](第二阶段增强-30分钟压测报告.md)和[现网接入方式](第二阶段-k3s灰度验收.md)。
+**.NET 候选版已在隔离环境分开验证只读与可选写入。** 本轮证据见[功能闭环验收](第二阶段增强-功能闭环验收.md)。下方保留前次[性能基线](第二阶段增强-30分钟压测报告.md)，本轮未开展性能或长稳测试。另见[增强方案](第二阶段增强-轻量化微服务架构与生产化治理方案.md)和[现网接入方式](第二阶段-k3s灰度验收.md)。
 
 ## 实际运行边界
 
@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | [Delegation](../src/GenericMcp.Delegation.Host/Program.cs) | .NET 10，两个副本。内省、绑定、按需换票、一次性兑换、共享配额、封装 Supabase 用户凭据 | 8081 HTTPS 接收可信入口。8080 mTLS 只接收网关的 `/generic` 与登记业务的 `/mcp` |
 | [Gateway](../deploy/k3s/phase2/route.yaml) | 独立的 Agent Router 及 Envoy，工具前缀、目录、JWT 和授权。模板默认单副本 | 8443 仅委托可调用。回环端口 1980、1981 代理到兑换端与订单服务 |
-| [Generic](../deploy/k3s/phase2/generic.yaml) | 两个副本。AuthServer、工具 RBAC、白名单、RLS、审计及仅监听回环的 PostgREST | 8443 仅接收委托数据调用。8444 仅供 Order 发送内部审计 |
+| [Generic](../deploy/k3s/phase2/generic.yaml) | 两个副本。AuthServer、工具 RBAC、白名单、RLS、审计及仅监听回环的 PostgREST | 8443 仅接收委托数据调用。8444 默认仅允许 Order 上报，新增业务须显式配置证书、路径和审计登记 |
 | [Order](../deploy/k3s/phase2/order.yaml) | 单独部署，只验证业务令牌、调用获准工具和核对订单 | 网关访问 8443。通过 8444 的本服务代理以独立证书调用委托与审计。无数据库登录或 Supabase 用户凭据 |
 
 Supabase 继续负责 Auth、数据和行权限。委托只使用 Auth API 和私有身份状态。独立使用 Generic 的项目无需引入聚合网关、身份表或业务 MCP。本轮不需要 Dapr、消息总线、Redis 或新增常驻调度服务。
@@ -16,21 +16,21 @@ Supabase 继续负责 Auth、数据和行权限。委托只使用 Auth API 和�
 ### 身份、会话和操作语义
 
 - 可信入口保留 `/mcp`，将 `/pilot/link` 转给 `/link`。新增的 `DELETE /session` 是候选内部路径，接入时需显式映射。只允许固定路径，不转发查询串和外部 `X-*` 头。请求体最多 64 KiB。禁止记录请求头、绑定正文和令牌。
-- `POST /link` 需要经过内省的外部 Bearer 和用户自己提交的 Supabase 邮箱、密码。口令仅提交给 Auth。通过 `/user` 核对账号与租户。同一登录重复绑定返回 409。绑定持久化且账号与外部主体一一对应，换租户需重新核实归属。
+- `POST /link` 需要内省通过的 Bearer 和用户自己提交的 Supabase 邮箱、密码。通过 Auth 校验账号与租户。同一登录重复绑定返回 409。发现租户变更时停用绑定并清除原登录。原外部主体用原账号重新认证，显式传 `reverify: true` 才能更新归属。若仍有同一登录，先调用 `DELETE /session`。详见[恢复与审计](第二阶段增强-功能闭环验收.md)。
 - `DELETE /session` 结束当前委托登录。`DELETE /link` 在当前登录已关联且有效时删除整个绑定，级联清除该绑定的所有登录、凭据及委托。两个接口均幂等。它们不会退出上游 IdP。客户端应在退出上游前操作，并明确提示全端解绑的影响。
-- 模板 `RENEW_SESSIONS=false`，默认绑定的登录最多 300 秒，并受两端令牌有效期限制。实验开启续期，同一签发者、主体、sid、客户端及资源才可继续，最长 8 小时、空闲 30 分钟，新 sid 重新登录。凭据临近到期时领取独占刷新权，按版本写回。失败关闭当前登录，进程中断导致刷新权悬挂时退出该登录后重新绑定，禁止重复提交旧刷新令牌。
+- 模板 `RENEW_SESSIONS=false`，默认登录最多 300 秒，受两端令牌有效期限制。实验开启续期，同一签发者、主体、sid、客户端及资源才可继续，最长 8 小时、空闲 30 分钟，新 sid 重新登录。凭据临近到期时领取独占刷新权，按版本写回。刷新权悬挂超过 30 秒后再次访问会清除该登录，需要重新认证，禁止重复提交旧刷新令牌。
 - 内省要求活动状态、签发者、客户端、有效期、资源与交换客户端受众、`generic.read`。业务调用还需试点标志和独立 scope。调用阶段只为目标服务换票，初始化和发现保留目录所需授权。按请求保存最长 60 秒的加密委托，外部令牌随委托密文保存。数据库只用摘要查找。实际工具调用先原子消费，提交后复核内省、用户、会话、凭据版本与过期时间。失败后不重放。每个主体默认每分钟 60 次工具调用，实验为 300 次，429 单列。
 - [接入规则](../deploy/k3s/phase2/rules.json)仅支持每个服务一个固定工具和一个 UUID 参数映射到 `get_orders(id)`。拒绝未知字段、重复服务、额外下游参数及任意目标。接入还需同步登记受众、scope、网关目录与路由、证书、工作负载密钥和网络规则。策略摘要随授权验证。移除时先撤销授权、更新全部委托副本和网关目录，再移除服务及凭据。避免策略收紧期间同时放行旧副本。
 
 ## 迁移与发布准备
 
-在已有基础权限、RBAC 和审计迁移的项目上，由受信迁移账户按顺序执行 [012](migrations/012_identity_bindings.sql)、[013](migrations/013_delegation_sessions.sql)、[014](migrations/014_delegation_grants.sql)、[015](migrations/015_delegation_lifecycle.sql)。这些迁移包含新建角色和表，按版本执行一次。真实 Supabase 禁止执行实验种子、创建合成 Auth 角色或覆盖已有用户。
+已有基础权限和 009、010、011 的环境，由受信迁移账户按顺序执行 [012](migrations/012_identity_bindings.sql)、[013](migrations/013_delegation_sessions.sql)、[014](migrations/014_delegation_grants.sql)、[015](migrations/015_delegation_lifecycle.sql)、[017](migrations/017_binding_recovery.sql)、[018](migrations/018_workload_audit.sql)，各一次。已有 015 的环境从 017 开始。只读不需要 016 和 019。需要写入的项目另行核对[可选迁移与回执](MRTR-写操作确认流程.md)，按 016、019 的顺序执行尚未应用的版本。真实 Supabase 禁止执行实验种子、创建合成角色或覆盖已有用户。
 
 1. `mcp_identity` 不加入 PostgREST 暴露列表。分别给独立登录授予 `mcp_delegation_runtime` 和 `mcp_delegation_maintenance`，前者仅执行 `apply`，后者仅执行 `cleanup`。身份登录不需要业务数据权限。应用连接强制 `SSL Mode=VerifyFull`，连接池每副本最多 8。维护函数分批清除过期会话、委托和旧计数，持久绑定保留。
 2. [Kustomize 基础清单](../deploy/k3s/phase2/kustomization.yaml)不创建公网路由。使用环境 overlay 替换占位镜像为可用的非 root 固定摘要，更新 `route.yaml` 的 issuer、resource 和公有 JWKS。该文件给独立路由器读取，禁止作为集群 CRD 应用。补充当前命名空间可信 `app=entry` 入口和到指定数据库、IdP、Auth、可选 OTLP 的最小出站规则。模板只放行内部依赖及 DNS，缺少 overlay 时外部依赖不可达。
 3. 每个工作负载提供独立 `<服务名>-tls`，含 `tls.crt`、`tls.key`、`ca.crt`。使用工作负载专用信任根，客户端和服务端用途匹配，证书 CN 与 DNS SAN 为短服务名。按依赖补足出站信任链。限制写入 Secret 和工作负载标签的权限。
 4. [维护 CronJob](../deploy/k3s/phase2/cleanup.yaml)默认暂停，需准备 `maintenance-env` 的 libpq 连接变量、`identity-db-ca` 的 `ca.crt`、受限网络策略和 psql 镜像，再启用每两分钟清理。过期拒绝不依赖清理任务。
-5. 只通过密钥托管系统提供下表配置。密钥轮换先让所有副本同时识别两把密钥，然后切换写入密钥，等所有旧会话、委托过期并清理后退役旧密钥。配置按进程启动加载，变更后有序滚动发布。发布前用预留的加密样本验证解密。`/healthz` 检查数据库执行权限，不覆盖上游健康或存量密文兼容性。
+5. 通过密钥托管系统提供下表配置。先让所有副本识别新旧两把密钥，再切换写入密钥，等旧会话、委托过期并清理后退役旧密钥。配置随进程启动加载。`/healthz` 检查状态库权限和有效会话凭据的密钥标识，不能证明所有密文可解密或上游可用。发布前另用加密样本验证。
 
 | 名称 | 必要项 |
 | --- | --- |
@@ -68,12 +68,12 @@ python tests/k3s/lab.py prepare
 | 1 | `provision`，`status` | 创建临时数据库、测试 realm 和客户端，等数据库初始化完成、Keycloak 就绪。PG 使用 emptyDir，Keycloak 使用开发模式，不能用于生产 |
 | 2 | `database`，`probe` | 仅在新库执行一次基础迁移和身份迁移，启动 HS256 Auth。等两个探测地址均返回 200 |
 | 3 | `apps`，`status`，`restrict`，`boundaries`，`preview` | 等各容器就绪，限制网络，验证端口拒绝、共享计数、清理权限与 Kustomize 服务端 dry-run |
-| 4 | `exercise`，`cross`，`recover`，`handoff`，`order-rollout` | 合成双用户 PKCE、跨副本、撤销、重启、定向切换网关及订单单独滚动更新和回退 |
-| 5 | `refresh`，`tenants`，`faults`，`maintenance` | 在临时 Auth 缩短有效期并恢复，验证状态库权限故障、双租户、身份服务和证书故障、HTTPS 告警与清理任务。执行 `tenants` 前应确保先前绑定已解除 |
-| 6 | `write-setup`，`writes`，`write-handoff`，`readonly`，`exercise` | 仅限隔离写入验证。在 finally 中执行 `readonly`，恢复后确认写入不可见且被拒绝 |
-| 7 | `inspector`，按下文执行阶梯与持续测试 | 客户端独立验收。测试间不得并行解绑、重启服务或修改授权 |
+| 4 | `contracts`，`exercise`，`cross`，`recover`，`handoff`，`order-rollout` | 共享 HTTP 契约、合成双用户 PKCE、跨副本、重启、网关定向切换、订单独立滚动及回退 |
+| 5 | `refresh`，`tenants`，`recovery`，`live-auth`，`sessions`，`quota`，`withdraw`，`faults`，`auth-down`，`order-down`，`maintenance` | 先解除前序绑定。覆盖续期、身份恢复、撤权、租户隔离、跨副本配额、撤表、状态库及依赖故障、隔离告警和清理 |
+| 6 | `write-setup`，`writes`，`write-failures`，`write-handoff`，`readonly`，`exercise` | 独立写入验收。用 finally 保证执行 `readonly`，移除确认密钥和授权后复查目录与调用 |
+| 7 | `inspector` | 先按下节安装客户端。验证精确目录、本人订单、CSV 和试点核对。功能验收无需执行压测 |
 | 8 | `review-realm`，`probe`，`review-on`，`review`，`review-off`，`exercise` | 重建临时 realm 后等待探测均为 200，再接入第二个合成 MCP。移除服务和策略后复测原有目录 |
-| 9 | `defaults`，`destroy <本次命名空间名>` | 恢复委托默认值并复测。核对名称和 UID 后删除临时命名空间、合成数据和 Secret |
+| 9 | `keys`，`preview`，`release`，`defaults`，`destroy <本次命名空间名>` | 密钥预载与回退、模板预检、隔离覆盖配置下部署并整栈回退、恢复短会话只读默认值并复测。确认名称和 UID 后清理 |
 
 ### 压测与客户端准备
 
@@ -83,6 +83,8 @@ python tests/k3s/lab.py prepare
 npm install --prefix artifacts/p2lab/inspector --ignore-scripts --no-audit --no-fund --no-save @modelcontextprotocol/inspector@2.20.0
 python tests/k3s/lab.py inspector
 ```
+
+### 单独授权的性能测试（本次跳过）
 
 先完成双租户准备和维护任务。每批使用新的 `LAB_BATCH`，全部命令均在仓库根目录执行。直连测试临时增加同 Pod 回环客户端，完成后立即移除。诊断时在 `apps` 前设 `LAB_PROFILE=true`，运行 `auth-bench` 和 `phases` 查看用户校验与近两分钟依赖耗时。
 
@@ -111,7 +113,9 @@ foreach ($stage in @("smoke", "30m")) {
 
 持续测试只读。监控程序运行在操作机，需保持连通并可读取节点指标。若监控进程中断，应立即恢复监控或停止本次测试 Job。单个 Job 无自动重试，期限为测试时长加 180 秒。`30m` 是独立短测。完整长稳仍要求在资源获批后先 `8h` 再 `24h`，逐个启动并执行同名 `monitor`，不能以短测代替。
 
-## 验收记录
+## 历史验收记录
+
+以下是前一版的实测快照，保留当时限制以便对照。新版已增加公共契约、业务审计登记及操作号查询，并在 k3s 复验写入。当前状态以[本轮结果](第二阶段增强-功能闭环验收.md)为准。
 
 本轮使用现有单节点 k3s 的独立命名空间和合成身份。未导入现网用户、私钥或业务数据。仅使用已获准的拉取凭据获取现有镜像。未给集群安装 CRD、控制器或公网路由。
 
