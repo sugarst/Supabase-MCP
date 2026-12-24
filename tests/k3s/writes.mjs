@@ -4,7 +4,12 @@ assert.equal(linked.status,204);
 await rpc(input,'initialize',{protocolVersion:'2025-11-25',capabilities:{elicitation:{form:{}}},
     clientInfo:{name:'atomic',version:'1'}});
 const tools=(await rpc(input,'tools/list')).tools;
-assert.equal(tools.length,11);
+assert.equal(tools.length,12);
+function operation(response) {
+    const op=JSON.stringify(response.inputRequests).match(/\u64cd\u4f5c\u53f7 ([A-F0-9]{64})/)?.[1];
+    assert(op,'missing pre-commit reference');
+    return op;
+}
 async function write(name,args,requestState,confirm=true,dropResponse=false) {
     const params={name,arguments:args,_meta:{'io.modelcontextprotocol/protocolVersion':version,
         'io.modelcontextprotocol/clientCapabilities':{elicitation:{form:{}}},
@@ -24,9 +29,11 @@ try {
     for(const verb of ['insert','update','delete']) {
         const name='generic__'+verb+'_orders';
         const args=verb==='delete'?{id:resource}:{id:resource,status:verb,amount:8};
+        let expected;
         const prepare=async()=>{
             const r=await write(name,args);
             assert(r.resultType==='input_required' && r.requestState,'MRTR '+verb);
+            expected=operation(r);
             return r.requestState;
         };
         assert((await write(name,args,await prepare(),false)).isError,'cancel');
@@ -35,7 +42,13 @@ try {
         if(verb==='insert') assert((await write(name,{...args,amount:25},state)).isError,'changed arguments');
         const done=await write(name,args,state);
         assert(!done.isError,verb+' commit');
-        assert(/^[A-F0-9]{64}$/.test(JSON.parse(done.content[0].text).operationId),'missing receipt');
+        const ref=JSON.parse(done.content[0].text).operationId;
+        assert(ref===expected,'operation changed');
+        const receipt=await tool(input,'generic__get_order_operation',{operationId:ref});
+        assert.equal(receipt.status,'committed');
+        assert(receipt.orderId===resource,'wrong order');
+        assert.equal('generic__'+receipt.tool,name);
+        console.log('OP '+ref);
         assert((await write(name,args,state)).isError,'replay accepted');
         if(stale) {
             assert(stale.requestState);

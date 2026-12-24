@@ -33,19 +33,42 @@ for (const u of input.users) {
       u.session?{'mcp-session-id':u.session,'mcp-protocol-version':'2025-11-25'}:{});
     assert(init.ok,'notification '+init.status);
     const names=(await rpc(u,'tools/list')).tools.map(t=>t.name);
-    assert.equal(names.length,u.pilot?8:7);
-    assert.equal(names.includes('order__check_order'),u.pilot);
+    const wanted=['list_tables','list_views','describe_table','list_orders','count_orders','get_orders','export_orders_csv']
+        .map(n=>'generic__'+n);
+    if(u.pilot)wanted.push('order__check_order');
+    assert.deepEqual(names.sort(),wanted.sort());
     console.log('PASS catalog', names.length);
     const list=await tool(u,'generic__list_orders',{});
     assert(list.length===1 && list[0].id===u.order,'RLS mismatch');
-    console.log('PASS isolated list');
+    const tables=await tool(u,'generic__list_tables',{});
+    assert(tables.some(t=>(t.Name??t.name)==='orders'));
+    assert(Array.isArray(await tool(u,'generic__list_views',{})));
+    const table=await tool(u,'generic__describe_table',{tableName:'orders'});
+    assert((table.Name??table.name)==='orders');
+    assert.equal((await tool(u,'generic__count_orders',{})).count,1);
+    assert.deepEqual(await tool(u,'generic__get_orders',{id:u.order}),list[0]);
+    const other=input.users.find(v=>v.order!==u.order);
+    assert.equal(await tool(u,'generic__get_orders',{id:other.order}),null);
+    const exported=await rpc(u,'tools/call',{name:'generic__export_orders_csv',arguments:{limit:10}});
+    const csv=exported.content[0].text.trim().split(/\r?\n/);
+    assert(!exported.isError && csv.length===2 && csv[1].includes(u.order) && !csv[1].includes(other.order),'CSV isolation');
+    console.log('PASS exact catalog and all seven reads');
     const args={orderId:u.order,expectedStatus:'paid'};
     if(u.pilot) {
-        assert.equal((await tool(u,'order__check_order',args)).result,'match');
-        assert.equal((await tool(u,'order__check_order',{...args,expectedStatus:'cancelled'})).result,'mismatch');
+        for(const [p,outcome] of [[{...args,expectedAmount:'10.00'},'match'],
+            [{...args,expectedStatus:'cancelled',expectedAmount:'12.00'},'mismatch'],
+            [{...args,orderId:other.order},'not_found_or_not_visible'],
+            [{...args,orderId:crypto.randomUUID()},'not_found_or_not_visible']]){
+            const value=await tool(u,'order__check_order',p);
+            assert.equal(value.result,outcome);
+            assert(/^[0-9a-f]{32}$/.test(value.traceId));
+            console.log('TRACE '+value.traceId);
+        }
         console.log('PASS order match and mismatch');
     }
-    for(const name of ['generic__insert_orders', ...(!u.pilot?['order__check_order']:[])]) {
+    for(const name of ['generic__insert_orders','generic__update_orders','generic__delete_orders',
+        'generic__get_order_operation','generic__run_sql','generic__list_files','generic__invoke_function',
+        'generic__auth_list_users','review__visible',...(!u.pilot?['order__check_order']:[])]) {
         const r=await send(u,'/mcp',{jsonrpc:'2.0',id:++id,method:'tools/call',params:{name,arguments:args}});
         assert.equal(r.status,403);
     }
