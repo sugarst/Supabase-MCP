@@ -15,7 +15,7 @@ const audience=(name,custom=false)=>mapper(name,'oidc-audience-mapper',
     {[custom?'included.custom.audience':'included.client.audience']:name});
 const scope=name=>({name,protocol:'openid-connect',attributes:{'include.in.token.scope':'true'}});
 const base={protocol:'openid-connect',defaultClientScopes:[],optionalClientScopes:[],fullScopeAllowed:false};
-function configuration(password,exchange){
+export function configuration(password,exchange){
     return {realm:'mcp',enabled:true,sslRequired:'none',accessTokenLifespan:600,
         clientScopes:['generic.read','order.check','generic.write'].map(scope),
         clients:[
