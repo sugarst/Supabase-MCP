@@ -23,7 +23,7 @@ dotnet restore GenericMcp.slnx --locked-mode
 dotnet test GenericMcp.slnx -c Release --no-restore
 ```
 
-The phase two candidate uses .NET 10 delegation and PostgreSQL for shared identity state. See the [isolated k3s walkthrough](docs/第二阶段增强-k3s隔离验证与交付.md) and [30-minute performance report](docs/第二阶段增强-30分钟压测报告.md). Tests used two synthetic users and a disposable database without local Docker. The 8-hour and 24-hour soaks remain outstanding. The live endpoint and HS256 configuration are unchanged.
+The phase two candidate uses .NET 10 delegation and PostgreSQL for shared identity state. See the [isolated k3s walkthrough](docs/第二阶段增强-k3s隔离验证与交付.md) and [functional acceptance report](docs/第二阶段增强-功能闭环验收.md). Read-only access and optional writes were tested separately with synthetic accounts. The live endpoint, HS256 and read-only defaults are unchanged. The [30-minute report](docs/第二阶段增强-30分钟压测报告.md) covers an earlier build. Performance and soak tests were excluded from this run.
 
 ## Connect a Supabase project
 

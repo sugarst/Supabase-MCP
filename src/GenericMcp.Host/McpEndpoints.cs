@@ -36,6 +36,8 @@ internal static class McpEndpoints
 
         if (features.Extended)
         {
+            if (features.Crud.Write && features.AtomicOrderWrites)
+                Add(typeof(OrderReceiptTools).GetMethod(nameof(OrderReceiptTools.GetOrderOperation))!, "orders", true);
             if (features.RunSql)
             {
                 Add(typeof(SqlTools).GetMethod(nameof(SqlTools.RunSql))!);

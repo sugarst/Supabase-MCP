@@ -32,6 +32,7 @@ internal sealed class Vault
 {
     private readonly Dictionary<string, byte[]> keys;
     private readonly string active;
+    internal IEnumerable<string> KeyIds => keys.Keys;
 
     public Vault(string current, string? previous = null)
     {
@@ -66,22 +67,30 @@ internal sealed class Vault
     }
 }
 
-internal sealed class State(NpgsqlDataSource db)
+internal abstract class State
 {
-    internal async Task<T?> Execute<T>(string op, object payload, CancellationToken ct)
-    {
-        using var timing = new Instrumentation.Timing("store." + op);
-        await using var cmd = db.CreateCommand("select mcp_identity.apply($1,$2)::text");
-        cmd.Parameters.AddWithValue(op);
-        cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(payload, JsonSerializerOptions.Web));
-        var result = await cmd.ExecuteScalarAsync(ct);
-        return result is string text ? JsonSerializer.Deserialize<T>(text, JsonSerializerOptions.Web) : default;
-    }
+    internal abstract Task<T?> Execute<T>(string op, object payload, CancellationToken ct);
 
     internal Task<bool> Try(string op, object payload, CancellationToken ct) => Execute<bool>(op, payload, ct);
     internal async Task Check(string op, object payload, CancellationToken ct, int code = 403) =>
         Rejected.Require(await Try(op, payload, ct), code);
 
     internal async Task<Session> Get(Login user, CancellationToken ct) =>
-        await Execute<Session>("session", new { user.Principal, login = user.LoginKey }, ct) ?? throw new Rejected();
+        await Execute<Session>("authorized_session", new { user.Principal, login = user.LoginKey }, ct) ?? throw new Rejected();
+}
+
+internal sealed class PostgresState(NpgsqlDataSource db) : State
+{
+    internal override async Task<T?> Execute<T>(string op, object payload, CancellationToken ct) where T : default
+    {
+        using var timing = new Instrumentation.Timing("store." + op);
+        // 017 understands key checks but cannot serve the authorized_session operation from 020.
+        await using var cmd = db.CreateCommand(op == "keys"
+            ? "select mcp_identity.apply($1,$2)::text where to_regclass('mcp_identity.read_revocations') is not null"
+            : "select mcp_identity.apply($1,$2)::text");
+        cmd.Parameters.AddWithValue(op);
+        cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(payload, JsonSerializerOptions.Web));
+        var result = await cmd.ExecuteScalarAsync(ct);
+        return result is string text ? JsonSerializer.Deserialize<T>(text, JsonSerializerOptions.Web) : default;
+    }
 }

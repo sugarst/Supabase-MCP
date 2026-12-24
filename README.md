@@ -23,7 +23,7 @@ dotnet restore GenericMcp.slnx --locked-mode
 dotnet test GenericMcp.slnx -c Release --no-restore
 ```
 
-第二阶段候选版采用 .NET 10 身份委托和 PostgreSQL 共享状态。已在[独立 k3s 命名空间](docs/第二阶段增强-k3s隔离验证与交付.md)完成双用户联调与[30 分钟压测](docs/第二阶段增强-30分钟压测报告.md)，仅使用合成数据，无需本地 Docker。8 小时及 24 小时长稳未完成。正式入口和 HS256 配置保持不变。接入自己的 Supabase 前先审阅迁移和权限。
+第二阶段候选版采用 .NET 10 身份委托和 PostgreSQL 共享状态。在[独立 k3s 命名空间](docs/第二阶段增强-k3s隔离验证与交付.md)用合成数据完成[只读功能与可选写入分开验收](docs/第二阶段增强-功能闭环验收.md)。正式入口、HS256 和默认只读策略保持不变。此前的[30 分钟压测](docs/第二阶段增强-30分钟压测报告.md)仅作历史参考，本轮未做性能或长稳测试。
 
 目标 k3s 只通过 `/mcp` 提供第二阶段聚合服务。客户端需要 Keycloak 登录和 Supabase 账号绑定。详见[当前接入说明和架构图](docs/第二阶段-k3s灰度验收.md)。第一阶段的直连部署和下方角色表保留为历史参考。
 
@@ -74,19 +74,21 @@ dotnet test GenericMcp.slnx -c Release --no-restore
 
 2026-12-23 目标 k3s 的 `/mcp` 已切至第二阶段，原直连服务下线，`/pilot/mcp` 返回 404。网关按权限提供 7 个通用读工具和 1 个订单核对工具。Order 通过内部委托调用 Generic，未开放独立订单入口。
 
-## 第二阶段 P1 隔离验收
+委托服务统一使用 .NET 10。参阅[功能闭环验收](docs/第二阶段增强-功能闭环验收.md)和[k3s 部署步骤](docs/第二阶段增强-k3s隔离验证与交付.md)。
+
+## 第二阶段 P1 隔离验收（历史基线）
 
 Gateway API Standard 已收敛为 **v1.6.3**。本轮在临时 k3s 验证 Secret 加密与换票密钥轮换、边界 mTLS、NetworkPolicy、OTLP 和审计归档。只读网关仍是默认配置。显式启用 `-Mrtr` 后，带会话的网关新增、修改、删除、拒绝与重放测试通过。无会话写入仍受 Agent Router 1.3.0 限制。
 
 - 通用 223 项、订单 28 项、断网边界 3 组全部通过。两名合成用户使用真实登录凭据完成 SDK 验收。按本轮范围跳过 WorkBuddy。
 - 468 次短时计时调用全部通过。网关列表 P95 最大增量 229 ms，订单核对 P95 最高 465 ms。停用适配器后客户端改连预置只读实例耗时 4.743 秒。
-- 目标环境的原 `/mcp` 与 HS256 配置保持不变。详见 [P1 证据、限制与复现步骤](docs/第二阶段-P1工程治理与隔离验收.md)、[审计迁移 011](docs/migrations/011_audit_lifecycle.sql) 和 [隔离集群脚本](tests/p0/Run-Lab.ps1)。
+- 目标环境的原 `/mcp` 与 HS256 配置保持不变。详见 [P1 证据、限制与复现步骤](docs/第二阶段-P1工程治理与隔离验收.md)、[审计迁移 011](docs/migrations/011_audit_lifecycle.sql) 和 [隔离集群脚本](tests/k3s/lab.py)。
 
 ## 第二阶段 P0 隔离验收（历史基线）
 
 2026-12-23 已在独立 k3s v1.36.7+k3s1 节点验证 Traefik 3.7.19、Envoy Gateway 1.10.0、Agent Router 1.3.0 与 Envoy 1.40.2。Standard 1.5.1 → 1.6.1 → 1.6.3 的模拟路由升级通过，后两个版本均跑通真实 Keycloak 授权码、PKCE、标准换票和 Supabase HS256 双用户读取。
 
-- [验收证据与复现命令](docs/第二阶段-P0控制面与身份委托验收.md) · [临时集群脚本](tests/p0/Run-Lab.ps1) · [身份委托适配器](src/GenericMcp.Delegation/server.mjs)
+- [历史验收与复现命令](docs/第二阶段-P0控制面与身份委托验收.md) · [委托契约测试](tests/GenericMcp.Delegation.Tests) · [当前 .NET 委托服务](src/GenericMcp.Delegation.Host)
 - .NET 主项目 222 项、订单项目 28 项、Node 断网边界测试 2 组均通过。非 Development 的 Order 服务需要交换客户端和独立工作负载凭据。原 Standalone 脚本保留用于回归。
 - 现有目标环境 k3s、HS256 和原 /mcp 均未变更。测试集群使用独立网络与模拟旁路，网关仍限只读。
 
@@ -109,7 +111,7 @@ Gateway API Standard 已收敛为 **v1.6.3**。本轮在临时 k3s 验证 Secret
 
 ## 构建与依赖管理
 
-主解决方案的五个项目从 [Directory.Build.props](Directory.Build.props) 继承 .NET 10、可空检查、隐式 using 和依赖锁文件配置。Host 通过 Tools 引用 Core，Generator 直接引用 Core。Tests 只引用 Host 与 Generator。独立的 [OrderMcp.slnx](samples/OrderMcp/OrderMcp.slnx) 另有 Host 与 Tests 两个项目。订单 Host 通过本地 NuGet 源消费 Core 0.3.1。`dotnet test GenericMcp.slnx` 不含订单测试或 Node 回归。
+主解决方案的七个项目从 [Directory.Build.props](Directory.Build.props) 继承 .NET 10、可空检查、隐式 using 和依赖锁文件配置。Host 通过 Tools 引用 Core，Generator 直接引用 Core。通用 Tests 引用 Host 与 Generator，Delegation.Host 有独立测试项目。独立的 [OrderMcp.slnx](samples/OrderMcp/OrderMcp.slnx) 另有 Host 与 Tests 两个项目。订单 Host 通过本地 NuGet 源消费 Core 0.3.1。`dotnet test GenericMcp.slnx` 不含订单测试或 Node 回归。
 
 - [Directory.Packages.props](Directory.Packages.props) 统一维护直接包版本。各项目仅声明所需包名。Core 保留独立的打包版本，不全局提升传递依赖。
 - [NuGet.Config](NuGet.Config) 在主解决方案仅启用 nuget.org。订单原型另用[专属配置](samples/OrderMcp/NuGet.Config)将 GenericMcp.Core 映射到本地候选包源。凭据留在开发机或 CI。

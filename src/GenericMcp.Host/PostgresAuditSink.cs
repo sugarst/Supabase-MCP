@@ -27,11 +27,11 @@ internal sealed class PostgresAuditSink : IDurableAuditSink, IAsyncDisposable
     public Task WriteAsync(AuditRecord record, CancellationToken ct = default) =>
         AppendAsync("generic", record, ct);
 
-    internal Task RecordOrderAsync(ReadAuditResult value, CancellationToken ct) =>
-        AppendAsync("order", new AuditRecord("check_order", value.ActorRef, null, null, value.Outcome == "ok",
+    internal Task RecordWorkloadAsync(string service, string tool, ReadAuditResult value, CancellationToken ct) =>
+        AppendAsync(service, new AuditRecord(tool, value.ActorRef, null, null, value.Outcome == "ok",
             value.DurationMs, value.Outcome, DateTimeOffset.UtcNow)
         {
-            CallId = value.CallId, TraceId = value.TraceId, SpanId = value.SpanId, Issuer = "order"
+            CallId = value.CallId, TraceId = value.TraceId, SpanId = value.SpanId, Issuer = service
         }, ct);
 
     private async Task AppendAsync(string service, AuditRecord record, CancellationToken ct)

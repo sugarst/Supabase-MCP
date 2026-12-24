@@ -8,18 +8,25 @@ using static GenericMcp.Delegation.Rejected;
 namespace GenericMcp.Delegation;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-internal sealed record Rule(string Service, string Audience, string Tool, string Scope, string From, string Target)
+internal sealed record Rule(string Service, string Audience, string Tool, string Scope, string From, string Target,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Table = null)
 {
     internal string Version => Vault.Hash(JsonSerializer.Serialize(this));
     internal bool Allows(Login user) => user.Pilot && user.Has(Scope);
 
     internal void Validate()
     {
-        if (!Regex.IsMatch(Service, "^[a-z][a-z0-9]{0,23}$") || Service == "generic" ||
-            !Regex.IsMatch(Tool, "^" + Service + "__[a-z][a-z0-9_]+$") ||
-            !Regex.IsMatch(From, "^[a-zA-Z][a-zA-Z0-9_]+$") ||
-            !Regex.IsMatch(Scope, "^" + Service + @"\.[a-z]+$") || Audience != Service + "-mcp" ||
-            Target != "get_orders")
+        // Permit only generated UUID reads or a single approved metadata resource.
+        // Write tools, operation receipts and arbitrary MCP method mappings are never targets.
+        var allowed = Target == "describe_table"
+            ? Regex.IsMatch(Table ?? "", @"^[a-z][a-z0-9_]{0,62}\z")
+            : Table == null && Target != "get_order_operation" &&
+                Regex.IsMatch(Target ?? "", @"^get_[a-z][a-z0-9_]{0,62}\z");
+        if (!allowed || !Regex.IsMatch(Service ?? "", @"^[a-z][a-z0-9]{0,23}\z") ||
+            Service is "generic" or "gateway" or "delegation" ||
+            !Regex.IsMatch(Tool ?? "", "^" + Service + @"__[a-z][a-z0-9_]{0,63}\z") ||
+            !Regex.IsMatch(From ?? "", @"^[a-zA-Z][a-zA-Z0-9_]{0,63}\z") ||
+            !Regex.IsMatch(Scope ?? "", "^" + Service + @"\.[a-z]+\z") || Audience != Service + "-mcp")
             throw new InvalidOperationException("Unsupported delegation policy");
     }
 
@@ -33,8 +40,12 @@ internal sealed record Rule(string Service, string Audience, string Tool, string
     {
         var args = parameters.Field("arguments");
         Require(parameters.Text("name") == Target && args.ValueKind == JsonValueKind.Object &&
-                args.EnumerateObject().Count() == 1 && Guid.TryParseExact(expectedId, "D", out var id) &&
-                args.Text("id") == id.ToString());
+                args.EnumerateObject().Count() == 1);
+        if (Target == "describe_table")
+            Require(Table != null && expectedId == Table && args.Text("tableName") == Table);
+        else
+            Require(Guid.TryParseExact(expectedId, "D", out var id) && id != Guid.Empty &&
+                    args.Text("id") == id.ToString());
     }
 }
 
@@ -64,12 +75,15 @@ internal sealed class Settings(IConfiguration config)
         if (Limit is < 1 or > 10000 || Web == Exchange) throw new InvalidOperationException("Invalid limits or client");
         var keys = new HashSet<string> { Required("EXCHANGE_SECRET"), Required("ANON_KEY"), Required("SEAL_KEY") };
         if (keys.Count != 3) throw new InvalidOperationException("Reuse of secrets");
+        var tools = new HashSet<string>(StringComparer.Ordinal);
+        var services = new HashSet<string>(StringComparer.Ordinal);
         foreach (var rule in Rules)
         {
             rule.Validate();
-            if (!Regex.IsMatch(Workload(rule), "^[0-9a-f]{64}$") || !keys.Add(Workload(rule)) ||
-                Rules.Count(r => r.Service == rule.Service) != 1)
-                throw new InvalidOperationException("Duplicate service or workload secret");
+            if (!tools.Add(rule.Tool)) throw new InvalidOperationException("Duplicate workload tool");
+            if (services.Add(rule.Service) &&
+                (!Regex.IsMatch(Workload(rule), @"^[0-9a-f]{64}\z") || !keys.Add(Workload(rule))))
+                throw new InvalidOperationException("Invalid or reused workload secret");
         }
     }
 }

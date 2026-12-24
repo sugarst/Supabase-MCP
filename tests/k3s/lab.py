@@ -36,7 +36,12 @@ def k(*args, data=None, check=True):
             for line in p.stderr.decode(errors="replace").splitlines():
                 if line.startswith(("AssertionError", "TypeError:", "    at file:", "  code:", "Error: internal port", "SyntaxError:")):
                     print(line[:120])
-            print(p.stdout.decode(errors="replace")[:300] if "PASS" in p.stdout.decode(errors="replace") else "")
+            for line in p.stdout.decode(errors="replace").splitlines():
+                if line.startswith("PASS "): print(line[:120])
+        if args[0]=="replace":
+            import re
+            fields=re.findall(r"(?:spec\.[\w.\[\]-]+|Not found|Required value|Forbidden|Invalid value|Conflict|must be unique|unknown field|cannot unmarshal|Unprocessable Entity|exceeded quota|resourceVersion)",p.stderr.decode(errors="replace"))
+            print("Invalid deployment fields",fields[:20])
         raise RuntimeError(f"kubectl {args[0]} failed")
     return p.stdout.decode().strip()
 
@@ -145,7 +150,7 @@ def provision():
     deploy("db",[db],{5432:5432},user=int(os.getenv("LAB_POSTGRES_UID","100")))
     # Reuse the synthetic realm fixture without running its Docker orchestration.
     realm=json.loads(subprocess.check_output(["node","--input-type=module","-e",
-        "import {configuration} from './tests/p0/suite.mjs';let s='';for await(const c of process.stdin)s+=c;console.log(JSON.stringify(configuration(...JSON.parse(s))))"],
+        "import {configuration} from './tests/k3s/realm.mjs';let s='';for await(const c of process.stdin)s+=c;console.log(JSON.stringify(configuration(...JSON.parse(s))))"],
         input=json.dumps([s["admin"],s["exchange"]]).encode()))
     secret("realm",{"mcp-realm.json":json.dumps(realm)})
     kc=container("kc","kc",["/opt/keycloak/bin/kc.sh","start-dev","--import-realm"],dict(
@@ -175,16 +180,41 @@ def node(source,values=None,pod="deploy/client"):
     return k("exec","-i",pod,"-c","client","--","node","--input-type=module","-",
              data="const input="+json.dumps(values)+";\n"+source)
 
-def database():
-    s=read_secret("bootstrap")
+def migrate_readonly(sql,gateway_password):
     def migration(name): return Path("docs/migrations/"+name+".sql").read_text(encoding="utf-8-sig")
     for m in ["000_local_seed","001_exposed_tables","002_readonly_role","003_rls_policies","005_read_only_launch",
               "optional/006_select_rows","optional/007_order_writes","009_tool_rbac","010_audit_events","011_audit_lifecycle",
-              "012_identity_bindings","013_delegation_sessions","014_delegation_grants","015_delegation_lifecycle"]:
+              "012_identity_bindings","013_delegation_sessions","014_delegation_grants","015_delegation_lifecycle",
+              "017_binding_recovery","018_workload_audit","020_identity_upgrade","021_workload_tools"]:
         if m=="010_audit_events":
-            sql(f"create role mcp_gateway login noinherit password '{s['gateway']}'; grant authenticated to mcp_gateway;")
+            sql(f"create role mcp_gateway login noinherit password '{gateway_password}'; grant authenticated to mcp_gateway;")
         print("Migration",m,flush=True)
+        if m=="017_binding_recovery":
+            sql("""insert into mcp_identity.bindings(principal,account,actor) values ('upgrade','old','old');
+            insert into mcp_identity.sessions
+              select gen_random_uuid(),id,login,now()+interval '5 minutes',now()+interval '5 minutes',300,
+                     case when login='stale' then gen_random_uuid() end
+              from mcp_identity.bindings cross join unnest(array['stale','healthy']) login where principal='upgrade';
+            insert into mcp_identity.credentials select id,'fixture',0 from mcp_identity.sessions;
+            insert into mcp_identity.grants(digest,session_id,expires,sealed)
+              select login,id,expires,'fixture' from mcp_identity.sessions;""")
+        if m=="020_identity_upgrade":
+            # Same readiness predicate as State.Execute, evaluated before and after 020.
+            probe="""set role mcp_delegation_runtime;
+                select to_regclass('mcp_identity.read_revocations') is not null"""
+            assert sql(probe)=="f"
         sql(migration(m))
+    assert sql(probe)=="t"
+    assert sql("""select login from mcp_identity.sessions s join mcp_identity.credentials c on c.session_id=s.id
+        join mcp_identity.grants g on g.session_id=s.id;
+        select count(*) from mcp_identity.sessions;
+        select count(*) from mcp_identity.binding_events where event='refresh_abandoned'""")=="healthy\n1\n1"
+    sql("delete from mcp_identity.bindings where principal='upgrade'")
+    print("PASS upgrade from populated 015, only ambiguous session discarded")
+
+def database():
+    s=read_secret("bootstrap")
+    migrate_readonly(sql,s["gateway"])
     sql(f"""alter role mcp_readonly password '{s['read']}';
 create role mcp_audit_login login password '{s['auditdb']}';
 grant mcp_audit_writer to mcp_audit_login;
@@ -211,10 +241,13 @@ def foundation():
         GOTRUE_EXTERNAL_EMAIL_ENABLED="true",GOTRUE_MAILER_AUTOCONFIRM="true"),keys="auth-env",mem=160)
     api=sidecar("api","""server {
  listen 8443 ssl;
- location /auth/v1/ {proxy_pass http://127.0.0.1:9999/;}
+ location /auth/v1/ {proxy_pass http://127.0.0.1:9778/;}
  location /realms/ {proxy_pass http://kc:8080;}
 }""")
-    deploy("api",[auth,api],{443:8443})
+    resource("ConfigMap","auth-relay",data={"relay.mjs":Path("tests/k3s/auth-relay.mjs").read_text()})
+    relay=container("relay","adapter",["node","/fixture/relay.mjs"],mem=96,cpu=10)
+    mount(relay,"auth-relay","/fixture","configMap")
+    deploy("api",[auth,api,relay],{443:8443})
 if action=="database": database(); foundation()
 if action=="foundation": foundation()
 if action=="probe":
@@ -261,7 +294,9 @@ def apps():
     mount(order,"order-env","/identity")
     mount(order,"order-tls","/tls")
     edge=sidecar("order",Path("deploy/k3s/phase2/order.conf").read_text())
-    deploy("order",[order,edge],{8443:8443,8444:8444})
+    mount(order,"work","/work","emptyDir")
+    order["command"]=["dotnet","/work/OrderMcp.Host.dll"]
+    deploy("order",[order,edge],{8443:8443,8444:8444},init=[package("order")])
     jwks=node("console.log(JSON.stringify(await (await fetch('https://api/realms/mcp/protocol/openid-connect/certs')).json()))")
     route=Path("deploy/k3s/phase2/route.yaml").read_text().replace("__PUBLIC_JWKS__",jwks).replace(
         "https://id.example.invalid/realms/mcp",issuer).replace("https://mcp.example.invalid/mcp","https://gateway.test/mcp")
@@ -279,6 +314,10 @@ mkdir -p $d; ln -sf /bin-envoy $d/envoy; exec /bin-aigw run /config/route.yaml''
 def package(folder):
     # Transfer only published binaries for disposable tests using the cached .NET runtime.
     # Production uses its own immutable image. No registry write or build daemon is required.
+    assembly={"order":"OrderMcp.Host","adapter":"GenericMcp.Delegation.Host","generic":"GenericMcp.Host"}[folder]
+    for suffix in (".dll",".deps.json",".runtimeconfig.json"):
+        if not (out/folder/(assembly+suffix)).is_file():
+            raise SystemExit("Missing published "+assembly+suffix)
     buffer=io.BytesIO()
     with tarfile.open(fileobj=buffer,mode="w:gz") as archive:
         for path in sorted((out/folder).iterdir()):
@@ -312,6 +351,22 @@ def adapter():
 
 if action=="apps": apps(); adapter()
 if action=="adapter": adapter()
+
+def record_evidence(traces=None,operations=None):
+    # Retain only the identifiers of this run. Do not serialize tokens, SQL or original arguments.
+    import re
+    assert bool(traces)!=bool(operations)
+    values=traces or operations
+    pattern=r"[0-9a-f]{32}" if traces else r"[0-9A-F]{64}"
+    assert values and all(re.fullmatch(pattern,v) for v in values)
+    column="trace_id" if traces else "confirmation_ref"
+    ids=",".join("'"+v+"'" for v in values)
+    rows=json.loads(sql(f"""select json_agg(row_to_json(e)) from (
+        select service,tool,trace_id,call_id,phase,outcome,confirmation_ref as operation_id
+        from mcp_private.audit_events where {column} in ({ids}) order by received_at,call_id) e"""))
+    assert {r["trace_id" if traces else "operation_id"] for r in rows}==set(values)
+    with (out/"functional-audit.jsonl").open("a",encoding="utf-8") as evidence:
+        print(json.dumps(dict(at=datetime.now(timezone.utc).isoformat(),action=action,events=rows)),file=evidence)
 
 def exercise():
     s=read_secret("bootstrap")
@@ -356,12 +411,43 @@ def exercise():
         print(node(source.split("for (const u of input.users)")[0]+Path("tests/k3s/load.mjs").read_text(),
             dict(users=users,password=s["admin"])))
         return
-    print(node(source,dict(users=users,password=s["admin"])))
-    assert int(sql("""select count(*) from mcp_private.audit_events a join mcp_private.audit_events b using(trace_id)
-        where a.service='order' and b.service='generic' and b.tool='get_orders' and a.outcome='ok'"""))>=2
-    print("PASS correlated audit events")
+    if action=="contracts":
+        shared=Path("tests/k3s/entry-contract.mjs").read_text()
+        code=source.split("for (const u of input.users)")[0]+shared+"""
+        await verifyEntry(assert,async(path,body,opts={})=>{
+            const r=await send(input,path,body,opts.method,
+                {...(opts.anonymous?{authorization:''}:{}),
+                 ...(opts.invalidToken?{authorization:'Bearer invalid'}:{}),
+                 ...(opts.other?{authorization:'Bearer '+input.other}:{}),...opts.headers},opts.signal,opts.raw);
+            if(opts.stream){
+                const mime=r.headers.get('content-type').split(';')[0];
+                assert(['application/json','text/event-stream'].includes(mime));
+                const text=await r.text();
+                const raw=mime==='application/json'?text:text.split('\\n').find(l=>l.startsWith('data:')).slice(5);
+                assert(JSON.parse(raw).result);
+            }else await r.arrayBuffer();
+            return r.status;
+        },{email:input.email,password:input.password},input.cases);
+        """
+        cases=json.loads(Path("tests/GenericMcp.Delegation.Tests/entry-contract.json").read_text())
+        node(code,dict(users[0],password=s["admin"],other=users[1]["token"],cases=cases))
+        print("PASS .NET 10 HTTP entry contract")
+        users.reverse()
+    output=node(Path("tests/k3s/order-contract.mjs").read_text()+source,dict(users=users,password=s["admin"]))
+    import re
+    traces=re.findall(r"^TRACE ([0-9a-f]{32})$",output,re.M)
+    assert len(set(traces))==len(traces)==8
+    ids=",".join("'"+x+"'" for x in traces)
+    assert sql(f"""select count(*) from (select trace_id from mcp_private.audit_events
+        where trace_id in ({ids})
+        group by trace_id having count(*)=2 and count(distinct call_id)=2
+        and bool_and(phase='result' and outcome='ok' and actor_ref is not null)
+        and count(*) filter(where service='order' and tool='check_order')=1
+        and count(*) filter(where service='generic' and tool='get_orders')=1) x""")=="8"
+    record_evidence(traces=traces)
+    print("PASS exact 7/8, seven reads, CSV, RLS, amount/status, unavailable rows, eight correlated traces")
 
-if action in ("exercise","load","direct","read","order"): exercise()
+if action in ("exercise","contracts","load","direct","read","order"): exercise()
 
 def concurrency():
     seed=secrets.token_hex(16)
@@ -374,7 +460,7 @@ for i in $(seq 1 10); do psql -XqAt -U postgres -v ON_ERROR_STOP=1 -c "$query" &
 wait''', data=f"set role lab_identity; select coalesce({op('consume')},'false') from generate_series(1,10);\n").splitlines()
     assert len(results)==100 and results.count("true")==1
     assert sql(f"set role lab_identity;select {op('claim')};select {op('claim')} is null;select {op('unlink')};select {op('rotate')} is null;")=="true\nt\ntrue\nt"
-    print("PASS 1 of 100 grant consumptions, exclusive refresh, stale rotation denied after unlink")
+    print("PASS 1 of 100 SQL attempts (10 connections), exclusive refresh, stale rotation denied after unlink")
 
 def cross():
     addresses=json.loads(k("get","pods","-l","app=delegation","-o","json"))
@@ -453,19 +539,24 @@ def setup_write(enabled):
     if enabled and sql("select to_regclass('mcp_private.order_operations') is null")=="t":
         sql(Path("docs/migrations/optional/016_atomic_order_writes.sql").read_text())
     if enabled:
+        if sql("select to_regprocedure('public.mcp_order_receipt(text)') is null")=="t":
+            sql(Path("docs/migrations/optional/019_order_receipt.sql").read_text())
         secret("confirm",{"Confirmation__Secret":secrets.token_hex(32)})
     def patch(name,body):
         k("patch","deployment",name,"--type=strategic","-p",json.dumps(dict(spec=dict(template=dict(spec=body)))))
     if enabled:
         patch("generic",dict(containers=[dict(name="generic",
                 env=[dict(name="Confirmation__Secret",valueFrom=dict(secretKeyRef=dict(name="confirm",key="Confirmation__Secret")))])]))
+    else:
+        patch("generic",dict(containers=[dict(name="generic",
+              env=[{"name":"Confirmation__Secret","$patch":"delete"}])]))
     for target in ["generic","delegation"]:
         keys=["Features__Crud__Write","Features__AtomicOrderWrites"] if target=="generic" else ["ENABLE_MRTR"]
         patch(target,dict(containers=[dict(name=target,env=[dict(name=key,value=state_text) for key in keys])]))
     route=json.loads(k("get","cm","routes","-o","json"))["data"]["route.yaml"]
     parts=list(yaml.safe_load_all(route))
     spec=parts[0]["spec"]
-    tools=["insert_orders","update_orders","delete_orders"]
+    tools=["insert_orders","update_orders","delete_orders","get_order_operation"]
     include=spec["backendRefs"][0]["toolSelector"]["include"]
     include[:]=[name for name in include if name not in tools]
     policy=spec["securityPolicy"]
@@ -483,6 +574,8 @@ def setup_write(enabled):
     k("rollout","restart","deploy/gateway")
     for target in ["gateway","delegation","generic"]:
         k("rollout","status","deploy/"+target,"--timeout=85s")
+    if not enabled:
+        k("delete","secret","confirm","--ignore-not-found")
     time.sleep(6)
 
 def tenants():
@@ -565,7 +658,7 @@ def gateway_handoff(write=False):
                     user.update(json.loads(node(source+writer+call+"""
                     const r=await write(name,args);
                     assert(r.requestState);
-                    console.log(JSON.stringify({state:r.requestState,session:input.session}));""",user)))
+                    console.log(JSON.stringify({state:r.requestState,session:input.session,op:operation(r)}));""",user)))
                 elif step==1:
                     node(resume+call+"await write(name,args,input.state,true,true);",user)
                     for _ in range(8):
@@ -573,7 +666,10 @@ def gateway_handoff(write=False):
                         if sql(f"select count(*) from mcp_private.order_operations where order_id='{user['resource']}'")=="1": break
                     else: raise RuntimeError("No receipt after dropping response")
                 else:
-                    node(resume+call+"assert((await write(name,args,input.state)).isError);",user)
+                    node(resume+call+"""
+                    const receipt=await tool(input,'generic__get_order_operation',{operationId:input.op});
+                    assert(receipt.status==='committed'&&receipt.orderId===input.resource);
+                    assert((await write(name,args,input.state)).isError);""",user)
                     assert sql(f"""select count(*) from mcp_private.order_operations o join public.orders r
                         on o.order_id=r.id where r.id='{user['resource']}' and r.status='confirmed'""")=="1"
                     print("PASS MRTR A prepare, B commit with discarded body, A replay denied, one receipt")
@@ -627,12 +723,23 @@ def writes():
             insert into mcp_private.tool_roles select 'https://api/auth/v1',id,'admin' from auth.users
               where email='alice@example.com' on conflict do nothing;""")
         data=dict(token=token,email="alice@example.com",password=s["admin"])
-        print(node(script+Path("tests/k3s/writes.mjs").read_text(),data))
+        result=node(script+Path("tests/k3s/writes.mjs").read_text(),data)
+        import re
+        ids=re.findall(r"^OP ([A-F0-9]{64})$",result,re.M)
+        assert len(ids)==len(set(ids))==3
+        refs=",".join("'"+v+"'" for v in ids)
         assert int(sql("select count(*) from mcp_private.order_operations"))==before+3
-        assert int(sql("""select count(*) from mcp_private.order_operations o
+        assert sql(f"""select count(*) from (select o.operation_id from mcp_private.order_operations o
             join mcp_private.audit_events a on a.confirmation_ref=o.operation_id and a.phase='intent'
-            join mcp_private.audit_events r on r.call_id=a.call_id and r.phase='result' and r.outcome='ok'"""))>=3
-        print("PASS transactional receipts and audit")
+            join mcp_private.audit_events r on r.call_id=a.call_id and r.service=a.service
+            and r.phase='result' and r.outcome='ok' where a.service='generic' and a.tool=o.tool
+            and r.tool=o.tool and r.confirmation_ref=o.operation_id and r.actor_ref=a.actor_ref
+            and a.trace_id=r.trace_id and o.operation_id in ({refs})
+            group by o.operation_id having count(*)=1) paired""")=="3"
+        assert sql(f"""set session authorization mcp_gateway; set role authenticated;
+            select public.mcp_order_receipt('{ids[0]}')->>'status'""")=="unknown"
+        record_evidence(operations=ids)
+        print("PASS 3 current operations, cancellations, tamper, replay, conflict, actor-only receipts and audit")
     finally:
         sql("""update public.mcp_exposed_tables set allow_write=false where table_name='orders';
             delete from mcp_private.tool_roles where role_name='admin' and subject in
@@ -714,7 +821,7 @@ def review_realm():
 def review_certificates():
     pki(["review"])
     review=read_secret("review-tls")
-    for name in ["gateway","delegation"]:
+    for name in ["gateway","delegation","generic"]:
         values=read_secret(name+"-tls")
         values["ca.crt"]=read_secret("client-tls")["ca.crt"]+review["ca.crt"]
         secret(name+"-tls",values)
@@ -723,14 +830,15 @@ def review_certificates():
     env=read_secret("adapter-env")
     env["REVIEW_WORKLOAD_KEY"]=secrets.token_hex(32)
     secret("adapter-env",env)
-    secret("review-env",{"WORKLOAD":env["REVIEW_WORKLOAD_KEY"]})
+    secret("review-env",{"WORKLOAD":env["REVIEW_WORKLOAD_KEY"],"AUDIT":secrets.token_hex(32),
+                         "SCHEMA_AUDIT":secrets.token_hex(32)})
 if action=="review-realm": review_realm()
 if action=="review-certs": review_certificates()
 
 def configure_review(enabled):
     base=Path("deploy/k3s/phase2")
     rules=json.loads((base/"rules.json").read_text())
-    for _ in range(30):
+    for _ in range(55):
         if node("console.log((await fetch('https://api/realms/mcp')).status)")=="200":
             break
         time.sleep(4)
@@ -740,16 +848,37 @@ def configure_review(enabled):
     route=(base/"route.yaml").read_text().replace("__PUBLIC_JWKS__",public).replace(
         "https://id.example.invalid/realms/mcp","https://api/realms/mcp").replace("https://mcp.example.invalid/mcp","https://gateway.test/mcp")
     conf=(base/"gateway.conf").read_text()
+    generic=(base/"generic.conf").read_text()
+    credentials=read_secret("generic-env")
     if enabled:
-        for name,port,peer in [("review",8443,"gateway"),("api",8443,"review"),("delegation",8080,"review")]:
+        sql("""begin;
+            insert into mcp_private.audit_workloads values('review','visible'),('review','schema') on conflict do nothing;
+            create table if not exists public.lab_inventory(id uuid primary key,private_note text);
+            alter table public.lab_inventory enable row level security;
+            revoke all on public.lab_inventory from public,anon,authenticated,mcp_readonly;
+            grant select(id) on public.lab_inventory to mcp_readonly;
+            insert into public.mcp_exposed_tables(schema_name,table_name) values('public','lab_inventory') on conflict do nothing;
+            commit;""")
+        credentials.update(Audit__Workloads__review__Key=read_secret("review-env")["AUDIT"],
+                           Audit__Workloads__review__Tool="visible",
+                           Audit__Workloads__review__Tools__schema__Key=read_secret("review-env")["SCHEMA_AUDIT"])
+        generic=generic.replace(" listen 8444 ssl;",''' listen 8444 ssl;
+ location ~ ^/internal/review-audit(/schema)?$ {
+   if ($ssl_client_s_dn != "CN=review") { return 403; }
+   proxy_ssl_name generic;
+   proxy_pass https://127.0.0.1:8082;
+ }''')
+        for name,port,peer in [("review",8443,"gateway"),("api",8443,"review"),("delegation",8080,"review"),("generic",8444,"review")]:
             resource("NetworkPolicy",name+"-review",dict(podSelector=dict(matchLabels=dict(app=name)),
                 policyTypes=["Ingress"],ingress=[{"from":[{"podSelector":{"matchLabels":{"app":peer}}}],"ports":[dict(port=port)]}]))
         resource("ConfigMap","review-test",data={"review.mjs":Path("tests/k3s/review.mjs").read_text()})
         c=container("review","adapter",["node","/fixture/review.mjs"],env=dict(NODE_EXTRA_CA_CERTS="/tls/ca.crt"),keys="review-env",mem=128)
         mount(c,"review-test","/fixture","configMap")
         mount(c,"review-tls","/tls")
-        deploy("review",[c],{8443:8443})
+        # Deploy only once both final delegation Pod addresses are known.
         rules.append(dict(service="review",audience="review-mcp",scope="review.read",tool="review__visible",target="get_orders",**{"from":"item"}))
+        rules.append(dict(service="review",audience="review-mcp",scope="review.read",tool="review__schema",
+                          target="describe_table",table="lab_inventory",**{"from":"resource"}))
         conf+="""\nserver {
  listen 127.0.0.1:1982;
  location = /mcp {proxy_pass https://review:8443;}
@@ -758,24 +887,86 @@ def configure_review(enabled):
         parts=list(yaml.safe_load_all(route))
         spec=parts[0]["spec"]
         spec["backendRefs"].append(dict(name="review",group="gateway.envoyproxy.io",kind="Backend",path="/mcp",
-            forwardHeaders=[dict(name="X-Review-Token",backendHeader="Authorization")],toolSelector=dict(include=["visible"])))
+            forwardHeaders=[dict(name="X-Review-Token",backendHeader="Authorization")],toolSelector=dict(include=["visible","schema"])))
         spec["securityPolicy"]["authorization"]["rules"].append(dict(action="Allow",
-            source=dict(jwt=dict(scopes=["review.read"])),target=dict(tools=[dict(backend="review",tool="visible")]),
+            source=dict(jwt=dict(scopes=["review.read"])),target=dict(tools=[dict(backend="review",tool=t) for t in ("visible","schema")]),
             cel='request.auth.jwt.claims["pilot"] == "enabled"'))
         parts.append(dict(apiVersion="gateway.envoyproxy.io/v1alpha1",kind="Backend",
             metadata=dict(name="review",namespace="default"),spec=dict(endpoints=[dict(ip=dict(address="127.0.0.1",port=1982))])))
         route=yaml.safe_dump_all(parts,sort_keys=False)
     resource("ConfigMap","routes",data={"route.yaml":route})
     resource("ConfigMap","gateway-edge",data={"nginx.conf":(base/"nginx.conf").read_text(),"locations.conf":conf})
+    if not enabled:
+        sql("""delete from mcp_private.audit_workloads where service='review';
+            delete from public.mcp_exposed_tables where schema_name='public' and table_name='lab_inventory';
+            drop table if exists public.lab_inventory;""")
+        for key in list(credentials):
+            if key.startswith("Audit__Workloads__review__"): credentials.pop(key)
+        auth=read_secret("adapter-env")
+        auth.pop("REVIEW_WORKLOAD_KEY",None)
+        secret("adapter-env",auth)
+        for name in ("gateway","delegation","generic"):
+            tls=read_secret(name+"-tls")
+            tls["ca.crt"]=read_secret("client-tls")["ca.crt"]
+            secret(name+"-tls",tls)
+    secret("generic-env",credentials)
+    sidecar("generic",generic)
     k("set","env","deploy/delegation","RULES="+json.dumps(rules))
     k("rollout","status","deploy/delegation","--timeout=85s")
-    for target in ["gateway","order"]:
+    if enabled:
+        peers=[item["status"]["podIP"] for item in json.loads(k("get","pods","-l","app=delegation","-o","json"))["items"]
+               if not item["metadata"].get("deletionTimestamp")]
+        assert len(peers)==2
+        c["env"].append(dict(name="PEERS",value=",".join(peers)))
+        deploy("review",[c],{8443:8443})
+    for target in ["generic","gateway","order"]:
         k("rollout","restart","deploy/"+target)
         k("rollout","status","deploy/"+target,"--timeout=85s")
     time.sleep(6)
     if not enabled:
         k("delete","deploy/review","svc/review","networkpolicy/review-review","networkpolicy/api-review",
-          "networkpolicy/delegation-review","--ignore-not-found=true")
+          "networkpolicy/delegation-review","networkpolicy/generic-review","secret/review-env","secret/review-tls","--ignore-not-found=true")
+
+def review_control(command):
+    assert command in ("race","arm","redeem")
+    result=k("exec","deploy/review","--","node","--input-type=module","-e",
+             "console.log(await (await fetch('http://127.0.0.1:9779/"+command+"',{method:'POST'})).text())")
+    if result=="transport": raise RuntimeError("No HTTP decision from delegation")
+    return result
+
+def verify_review_credentials(retired=False):
+    # Both routes use the same certificate. The proof is unique to the registered tool.
+    import re
+    trace=k("exec","-i","deploy/review","--","node","--input-type=module","-",data="""
+        import {request} from 'node:https';
+        import {readFileSync} from 'node:fs';
+        import {randomUUID,randomBytes} from 'node:crypto';
+        import assert from 'node:assert/strict';
+        const tls={key:readFileSync('/tls/tls.key'),cert:readFileSync('/tls/tls.crt'),ca:readFileSync('/tls/ca.crt')};
+        const traceId=randomBytes(16).toString('hex');
+        const check=(path,key,extra={})=>new Promise((resolve,reject)=>{
+            const payload=JSON.stringify({callId:randomUUID(),traceId,spanId:randomBytes(8).toString('hex'),
+                actorRef:randomBytes(32).toString('hex'),durationMs:1,outcome:'ok',...extra});
+            const op=request('https://generic:8444/internal/'+path,{...tls,method:'POST',headers:{
+                authorization:'Bearer '+key,'content-type':'application/json','content-length':Buffer.byteLength(payload)
+            }},r=>{r.resume();resolve(r.statusCode)});
+            op.setTimeout(5000,()=>op.destroy(new Error('audit timeout')));
+            op.on('error',reject);
+            op.end(payload);
+        });
+        assert.equal(await check('review-audit/schema',process.env.AUDIT),401);
+        assert.equal(await check('review-audit',process.env.SCHEMA_AUDIT),401);
+        assert.equal(await check('review-audit',process.env.AUDIT,{service:'order',tool:'check_order'}),400);
+        assert.equal(await check('order-audit',process.env.AUDIT),403);
+        if(RETIRE){
+            const status=await check('review-audit',process.env.AUDIT);
+            assert([403,500,503].includes(status),'unregistered audit accepted');
+        }
+        console.log(traceId);
+    """.replace('RETIRE',json.dumps(retired)))
+    assert re.fullmatch("[0-9a-f]{32}",trace)
+    assert sql(f"select count(*) from mcp_private.audit_events where trace_id='{trace}'")=="0"
+    print("PASS cross-tool proofs, forged payload and foreign certificate rejected, zero inserted events")
 
 def verify_review():
     s=read_secret("bootstrap")
@@ -784,36 +975,88 @@ def verify_review():
     orders=sql("select o.id from public.orders o join auth.users u on u.id=o.user_id where o.status='paid' order by u.email").splitlines()
     assert len(orders)==2
     source=Path("tests/k3s/client.mjs").read_text().split("for (const u of input.users)")[0]
-    print(node(source+"""
+    verify_review_credentials()
+    assert review_control("race")=="armed"
+    traces=json.loads(node(source+"""
     assert.equal((await send(input,'/link',{email:input.email,password:input.password})).status,204);
     try {
         await rpc(input,'initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'review',version:'1'}});
         const names=(await rpc(input,'tools/list')).tools.map(t=>t.name);
-        assert(names.length===9 && names.includes('review__visible'),'catalog '+names.length);
-        console.log('PASS 9 tools including new service');
-        assert((await tool(input,'review__visible',{item:input.orders[0]})).visible,'own order');
-        const other=await rpc(input,'tools/call',{name:'review__visible',arguments:{item:input.orders[1]}});
-        assert(other.isError || !JSON.parse(other.content[0].text).visible,'cross-user disclosure');
-        console.log('PASS second workload, own and foreign order');
+        assert.equal(names.length,10);
+        assert.deepEqual(names.filter(t=>t.startsWith('review__')).sort(),['review__schema','review__visible']);
+        const own=await tool(input,'review__visible',{item:input.orders[0]});
+        assert(own.visible,'own order');
+        const other=await tool(input,'review__visible',{item:input.orders[1]});
+        assert(!other.visible,'cross-user disclosure');
+        const schema=await tool(input,'review__schema',{resource:'lab_inventory'});
+        assert(schema.visible && own.raced && !other.raced && !schema.raced);
+        console.log(JSON.stringify([own,other,schema]));
     } finally { await send(input,'/link',null,'DELETE'); }""",
         dict(email="alice@example.com",password=s["admin"],orders=orders,token=token)))
+    import re, hmac, uuid
+    assert len(traces)==len({v["trace"] for v in traces})==3
+    subject=json.loads(base64.urlsafe_b64decode(token.split('.')[1]+"==="))["sub"]
+    def actor(values):
+        payload=json.dumps(values,separators=(',',':')).encode()
+        return hmac.new(s["correlation"].encode(),payload,"sha256").hexdigest().upper()
+    uid=sql("select id from auth.users where email='alice@example.com'")
+    expected={"generic":("get_orders",actor(["https://api/auth/v1",uid,"north"])),
+              "review":("visible",actor(["review",hashlib.sha256(subject.encode()).hexdigest(),None]))}
+    for i,event in enumerate(traces):
+        if i==2:
+            expected["generic"]=("describe_table",expected["generic"][1])
+            expected["review"]=("schema",expected["review"][1])
+        trace=event["trace"]
+        assert re.fullmatch("[0-9a-f]{32}",trace)
+        rows=json.loads(sql(f"""select json_agg(row_to_json(a)) from (select service,tool,actor_ref,call_id,outcome,phase
+            from mcp_private.audit_events where trace_id='{trace}' order by service) a"""))
+        def matches(batch):
+            return (len(batch)==2 and {r["service"] for r in batch}==set(expected)
+                and len({r["call_id"] for r in batch})==2 and all(
+                (r["tool"],r["actor_ref"])==expected[r["service"]] and r["outcome"]=="ok"
+                and r["phase"]=="result" and (r["service"]!="review" or r["call_id"]==event["callId"]) for r in batch))
+        assert matches(rows),[(r["service"],r["tool"],r["actor_ref"]==expected[r["service"]][1]) for r in rows]
+        for i in range(2):
+            assert not matches(rows[:i]+rows[i+1:])
+            assert not matches(rows+[rows[i]])
+            for field in ("actor_ref","tool"):
+                bad=list(rows)
+                bad[i]=dict(rows[i],**{field:"wrong"})
+                assert not matches(bad)
+        assert not matches([rows[0],dict(rows[1],call_id=str(uuid.uuid4()))])
+    record_evidence(traces=[v["trace"] for v in traces])
+    print("PASS current trace, call, both subjects, missing/duplicate/mismatched event rejection")
+    print("PASS 10 tools, fresh 100-request race, one lookup, owner isolation and scoped metadata")
 
 if action=="review-on": configure_review(True)
 if action=="review-off": configure_review(False)
 if action=="review": verify_review()
 
 def refresh_candidate(name="delegation"):
-    folder="adapter" if name=="delegation" else "generic"
+    folder="adapter" if name=="delegation" else name
     binary=package(folder)
     volumes=binary.pop("_vol")
     current=json.loads(k("get","deploy",name,"-o","json"))["spec"]["template"]["spec"]
     keep=[v for v in current["volumes"] if v["name"] in (folder+"-env",name+"-tls",name+"-edge")]
     pod=dict(initContainers=[binary],volumes=keep+[dict(name=n,**v) for n,v in volumes.items()])
+    if name=="order":
+        # Upgrade labs created before Order used local binaries. Preserve its sidecar and TLS mounts.
+        order=next(c for c in current["containers"] if c["name"]=="order")
+        order["command"]=["dotnet","/work/OrderMcp.Host.dll"]
+        if not any(m["name"]=="work" for m in order["volumeMounts"]):
+            order["volumeMounts"].append(dict(name="work",mountPath="/work"))
+        pod["containers"]=current["containers"]
     k("patch","deploy",name,"--type=merge","-p",json.dumps(dict(spec=dict(template=dict(spec=pod)))))
     k("rollout","status","deploy/"+name,"--timeout=85s")
 
+if action=="upgrade-audit":
+    assert sql("select count(*) from mcp_private.audit_workloads where service='order' and tool='check_order'")=="1"
+    sql(Path("docs/migrations/021_workload_tools.sql").read_text())
+    assert sql("select count(*) from mcp_private.audit_workloads where service='order' and tool='check_order'")=="1"
+    print("PASS multi-tool migration kept Order registration")
 if action=="upgrade": refresh_candidate()
 if action=="upgrade-generic": refresh_candidate("generic")
+if action=="upgrade-order": refresh_candidate("order")
 if action=="destroy":
     import re
     if len(sys.argv)!=3 or sys.argv[2]!=ns or not re.fullmatch(r"mcp-verify-[0-9a-f]{8}",ns):
@@ -894,6 +1137,14 @@ def baseline_client(enabled):
     patch=dict(spec=dict(template=dict(spec=dict(containers=[client]))))
     k("patch","deploy","generic","--type=strategic","-p",json.dumps(patch))
     k("rollout","status","deploy/generic","--timeout=85s")
+    # A successful rollout can still leave terminating sidecars consuming the lab quota.
+    for _ in range(35):
+        pods=json.loads(k("get","pods","-l","app=generic","-o","json"))["items"]
+        if len(pods)==2 and all(not p["metadata"].get("deletionTimestamp") for p in pods):
+            break
+        time.sleep(2)
+    else:
+        raise RuntimeError("Old Generic replicas still consume lab quota")
     time.sleep(5)
 
 if action=="bench-on": baseline_client(True)
@@ -1009,10 +1260,26 @@ def inspector():
                         return p.stdout.decode().replace('\\"','"')
                     catalog=invoke("--method","tools/list")
                     names=set(re.findall(r"(?:order|generic)__[a-z_]+",catalog))
-                    assert len(names)==8-i and ("order__check_order" in names)==(i==0),len(names)
+                    expected={"generic__"+x for x in ("list_tables","list_views","describe_table","get_orders",
+                        "list_orders","count_orders","export_orders_csv")}
+                    if not i: expected.add("order__check_order")
+                    assert names==expected,len(names)
                     listing=invoke("--method","tools/call","--tool-name","generic__list_orders")
                     order=sql(f"select o.id from public.orders o join auth.users u on o.user_id=u.id where u.email='{local}@example.com' and o.status='paid'")
                     assert len(order)==36 and order in listing and len(re.findall(r'"id"\s*:',listing))==1
+                    export=invoke("--method","tools/call","--tool-name","generic__export_orders_csv")
+                    foreign=sql(f"select id from public.orders where id<>'{order}'")
+                    assert order in export and not any(item in export for item in foreign.splitlines())
+                    def call(name,*args):
+                        result=invoke("--method","tools/call","--tool-name","generic__"+name,*args)
+                        assert not re.search(r'"isError"\s*:\s*true',result),name
+                        return result
+                    assert 'orders' in call("list_tables")
+                    assert re.search(r'\[\s*\]',call("list_views"))
+                    schema=call("describe_table","--tool-arg","tableName=orders")
+                    assert all(field in schema for field in ("created_at","user_id","amount","numeric"))
+                    assert order in call("get_orders","--tool-arg","id="+order)
+                    assert re.search(r'"count"\s*:\s*1\b',call("count_orders"))
                     if not i:
                         result=invoke("--method","tools/call","--tool-name","order__check_order","--tool-arg","orderId="+order,"expectedStatus=paid")
                         assert re.search(r'"result"\s*:\s*"match"',result)
@@ -1182,3 +1449,831 @@ if action=="defaults":
         lines=k("logs","-l","app="+name,"--all-containers=true","--tail=500")
         assert not re.search(r"(?i)bearer\s+\S{12,}|eyJ[\w-]{8,}\.[\w-]+\.|password\s*[:=]\s*\S{6,}|BEGIN [A-Z ]*PRIVATE KEY",lines)
     print("PASS short sessions, read-only access and recent log sample")
+
+def account_fixture():
+    s=read_secret("bootstrap")
+    token=node("Object.assign(process.env,input);\n"+Path("tests/p0/login.mjs").read_text(),
+        dict(USER="employee-a",PASSWORD=s["admin"],SCOPE="order.check"))
+    return dict(email="alice@example.com",password=s["admin"],token=token)
+
+def entry(source,data):
+    helpers=Path("tests/k3s/client.mjs").read_text().split("for (const u of input.users)")[0]
+    return node(helpers+"""const link=async(reverify=false)=> (await send(input,'/link',
+        {email:input.email,password:input.password,reverify})).status;
+        const init=async()=> (await send(input,'/mcp',{jsonrpc:'2.0',id:1,method:'initialize',
+            params:{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'recovery',version:'1'}}})).status;
+        const unlink=async()=> (await send(input,'/link',null,'DELETE')).status;
+        """+source,data)
+
+def auth_outage():
+    data=account_fixture()
+    def port(value):
+        k("set","env","deploy/api","--containers=auth","GOTRUE_API_PORT="+str(value))
+        k("rollout","status","deploy/api","--timeout=90s")
+        for _ in range(20):
+            time.sleep(2)
+            status=node("""for (const path of ['/realms/mcp','/auth/v1/health'])
+                console.log(await fetch('https://api'+path,{signal:AbortSignal.timeout(3000)})
+                    .then(r=>r.status,()=>0))""")
+            if status.split()==["200","200" if value==9999 else "502"]: return
+        raise RuntimeError("Unexpected Auth and Keycloak health")
+    try:
+        entry("assert.equal(await link(),204);assert.equal(await init(),200)",data)
+        try:
+            port(9998)
+            entry("""const r=await send(input,'/mcp',{jsonrpc:'2.0',id:1,method:'initialize',
+                params:{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'outage',version:'1'}}});
+                assert.equal(r.status,503);assert.equal(await r.text(),'');""",data)
+        finally:
+            port(9999)
+        entry("assert.equal(await init(),200)",data)
+    finally:
+        entry("await unlink()",data)
+    print("PASS Auth-only failure closed, Keycloak healthy and original login recovered")
+
+if action=="auth-down": auth_outage()
+
+def recovery():
+    data=account_fixture()
+    def tenant(value):
+        sql(f"""update auth.users set raw_app_meta_data=jsonb_set(raw_app_meta_data,'{{tenant_id}}','"{value}"')
+            where email='alice@example.com'""")
+    try:
+        entry("assert.equal(await link(),204);assert.equal(await init(),200)",data)
+        other=account_fixture()
+        other["email"]="bob@example.com"
+        entry("assert.equal(await link(true),409)",other)
+        # Expired sessions must not permanently strand the original principal.
+        sql("update mcp_identity.sessions set expires=now()-interval '1 minute'; select mcp_identity.cleanup()")
+        tenant("changed")
+        entry("assert.equal(await link(),409);assert.equal(await link(true),204);assert.equal(await init(),200)",data)
+        tenant("north")
+        def current_binding():
+            import uuid
+            return str(uuid.UUID(sql("select binding from mcp_identity.sessions")))
+        previous=current_binding()
+        entry("assert.equal(await init(),403);assert.equal(await link(),409);assert.equal(await link(true),204)",data)
+        assert sql(f"""select string_agg(event,',' order by id) from mcp_identity.binding_events
+            where binding='{previous}'""")=="suspended,reverified"
+        recovered=current_binding()
+        assert recovered!=previous
+        # Model a refresh holder dying after dispatch. Do not retry its refresh credential.
+        sql("update mcp_identity.sessions set refreshing=gen_random_uuid(), refresh_started=now()-interval '40 seconds'")
+        entry("assert.equal(await init(),403);assert.equal(await link(),204);assert.equal(await init(),200)",data)
+        assert sql(f"""select count(*) from mcp_identity.binding_events
+            where binding='{recovered}' and event='refresh_abandoned'""")=="1"
+        print("PASS expired rebind, account conflict, tenant suspension, abandoned refresh recovery")
+    finally:
+        tenant("north")
+        entry("await unlink()",data)
+
+if action=="recovery": recovery()
+
+def write_failures():
+    import uuid
+    s=read_secret("bootstrap")
+    token=node("Object.assign(process.env,input);\n"+Path("tests/p0/login.mjs").read_text(),
+        dict(USER="employee-a",PASSWORD=s["admin"],SCOPE="order.check generic.write"))
+    user=dict(token=token,password=s["admin"],email="alice@example.com")
+    shared=Path("tests/k3s/client.mjs").read_text().split("for (const u of input.users)")[0]
+    writer=Path("tests/k3s/writes.mjs").read_text().split("const resource=")[0]
+    resume=shared+"const version='2026-07-28';async function write("+writer.split("async function write(")[1]
+    call="const args={id:input.resource,status:'created',amount:12},name='generic__insert_orders';"
+    grant="""insert into mcp_private.tool_roles select 'https://api/auth/v1',id,'admin' from auth.users
+        where email='alice@example.com' on conflict do nothing;"""
+    revoke="""delete from mcp_private.tool_roles where role_name='admin' and subject in
+        (select id from auth.users where email='alice@example.com');"""
+    try:
+        sql("update public.mcp_exposed_tables set allow_write=true where table_name='orders';"+grant)
+        for disable,restore in [(revoke,grant),
+                ("revoke mcp_audit_writer from mcp_audit_login","grant mcp_audit_writer to mcp_audit_login"),
+                ("update public.mcp_exposed_tables set allow_write=false","update public.mcp_exposed_tables set allow_write=true where table_name='orders'")]:
+            user["resource"]=str(uuid.uuid4())
+            user.update(json.loads(node(shared+writer+call+"""
+                const r=await write(name,args);
+                assert(r.requestState);
+                console.log(JSON.stringify({state:r.requestState,session:input.session}));""",user)))
+            try:
+                sql(disable)
+                node(resume+call+"assert((await write(name,args,input.state)).isError,'write did not fail closed');",user)
+                assert sql(f"""select count(*) from public.orders where id='{user['resource']}'""")=="0"
+                assert sql(f"""select count(*) from mcp_private.order_operations where order_id='{user['resource']}'""")=="0"
+            finally:
+                sql(restore)
+                entry("await unlink()",user)
+        print("PASS role withdrawal, missing intent audit and write switch between rounds; no DML or receipt")
+    finally:
+        sql("update public.mcp_exposed_tables set allow_write=false;"+revoke)
+        entry("await unlink()",user)
+
+if action=="write-failures": write_failures()
+
+if action=="write-suite":
+    # Do not leave temporary MRTR routes or confirmation credentials enabled on a failed assertion.
+    assert sql("select count(*) from public.mcp_exposed_tables where allow_write")=="0"
+    assert not k("get","secret","confirm","--ignore-not-found","-o","name")
+    try:
+        setup_write(True)
+        writes()
+        write_failures()
+        gateway_handoff(True)
+    finally:
+        setup_write(False)
+        assert not k("get","secret","confirm","--ignore-not-found","-o","name")
+        assert sql("select count(*) from public.mcp_exposed_tables where allow_write")=="0"
+        print("PASS restored read-only and removed temporary confirmation secret",flush=True)
+    exercise()
+
+def revoked_table():
+    data=account_fixture()
+    try:
+        data["session"]=entry("""
+            assert.equal(await link(),204);
+            await rpc(input,'initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'roles',version:'1'}});
+            assert.equal((await tool(input,'generic__list_orders',{})).length,1);
+            console.log(input.session);
+        """,data)
+        sql("update public.mcp_exposed_tables set exposed=false where table_name='orders'")
+        entry("""
+            const result=await rpc(input,'tools/call',{name:'generic__list_orders',arguments:{}});
+            assert(result.isError,'table withdrawal did not take effect');
+        """,data)
+    finally:
+        sql("update public.mcp_exposed_tables set exposed=true where table_name='orders'")
+        entry("await unlink()",data)
+    print("PASS cached tool rejected after table removal")
+
+if action=="withdraw": revoked_table()
+
+def key_rotation():
+    auth=read_secret("adapter-env")
+    original=auth["SEAL_KEY"]
+    replacement=secrets.token_hex(32)
+    data=account_fixture()
+    def roll(current,previous):
+        secret("adapter-env",dict(auth,SEAL_KEY=current,PREVIOUS_SEAL_KEY=previous))
+        k("rollout","restart","deploy/delegation")
+        k("rollout","status","deploy/delegation","--timeout=100s")
+    try:
+        entry("assert.equal(await link(),204);assert.equal(await init(),200)",data)
+        assert sql("""set role lab_identity;
+            select mcp_identity.apply('keys','{"ids":[]}')""")=="false"
+        # Preload on every replica before making the new writer active.
+        roll(original,replacement)
+        roll(replacement,original)
+        entry("assert.equal(await init(),200);assert.equal(await unlink(),204);assert.equal(await link(),204)",data)
+        roll(original,replacement)
+        entry("assert.equal(await init(),200)",data)
+    finally:
+        entry("await unlink()",data)
+        assert sql("select count(*) from mcp_identity.credentials")=="0"
+        secret("adapter-env",auth)
+        k("rollout","restart","deploy/delegation")
+        k("rollout","status","deploy/delegation","--timeout=100s")
+    print("PASS key pre-load, active key rotation and rollback, invalid key ring denied")
+
+if action=="keys": key_rotation()
+
+def release_rehearsal(cold=False):
+    # Apply the rendered deployment specs to the disposable lab only. Fixture services retain their ClusterIPs.
+    base=list(yaml.safe_load_all(subprocess.check_output(["kubectl","kustomize","deploy/k3s/phase2"])))
+    names=("generic","order","gateway","delegation")
+    assert len(base)==19
+    assert sql("select count(*) from public.mcp_exposed_tables where allow_write")=="0"
+    snapshots={}
+    created=[]
+    stopped={}
+    def replace(name,spec):
+        live=json.loads(k("get","deploy",name,"-o","json"))
+        desired=dict(apiVersion="apps/v1",kind="Deployment",metadata=dict(
+            name=name,namespace=ns,resourceVersion=live["metadata"]["resourceVersion"]),spec=spec)
+        k("replace","--dry-run=server","-f","-",data=json.dumps(desired))
+        k("replace","-f","-",data=json.dumps(desired))
+        k("rollout","status","deploy/"+name,"--timeout=120s")
+        print("Ready",name,flush=True)
+    def add_fixture_env(c,old):
+        # Keep the template defaults for quotas, feature switches and short sessions.
+        allow={"DOTNET_PROCESSOR_COUNT","ISSUER","RESOURCE","WEB_CLIENT","EXCHANGE_CLIENT","AUTH_URL",
+               "Auth__Supabase__Issuer","Supabase__Url","Delegation__Issuer","Delegation__JwksUrl","Delegation__ExchangeClient"}
+        for field in old.get("env",[]):
+            if field["name"] in allow: c.setdefault("env",[]).append(field)
+    for obj in base:
+        if obj["kind"]!="ConfigMap": continue
+        if obj["metadata"]["name"].startswith("routes-"):
+            obj["data"]["route.yaml"]=json.loads(k("get","cm","routes","-o","json"))["data"]["route.yaml"]
+        resource("ConfigMap",obj["metadata"]["name"],data=obj["data"])
+    try:
+        for name in names:
+            spec=next(o["spec"] for o in base if o["kind"]=="Deployment" and o["metadata"]["name"]==name)
+            old=json.loads(k("get","deploy",name,"-o","json"))["spec"]
+            snapshots[name]=old
+            fixture=old["template"]["spec"]
+            pod=spec["template"]["spec"]
+            pod["imagePullSecrets"]=fixture.get("imagePullSecrets",[])
+            pod["terminationGracePeriodSeconds"]=8
+            if name in ("generic","delegation"):
+                pod["initContainers"]=json.loads(json.dumps(fixture["initContainers"]))
+                for init in pod["initContainers"]:
+                    init["securityContext"]["runAsUser"]=1654
+                mounts={v["name"] for init in pod["initContainers"] for v in init["volumeMounts"]}
+                pod["volumes"].extend(v for v in fixture["volumes"] if v["name"] in mounts)
+            for c in pod["containers"]:
+                key=c["name"]
+                alias={"gateway":"router","postgrest":"rest"}.get(key,key)
+                actual=next(item for item in fixture["containers"] if item["name"]==alias)
+                c["image"]=actual["image"]
+                c["imagePullPolicy"]="IfNotPresent"
+                c["resources"]=actual["resources"]
+                c["securityContext"]["runAsUser"]=1654
+                if key in ("generic","delegation"):
+                    c["command"]=actual["command"]
+                    c["volumeMounts"].append(dict(name="work",mountPath="/work",readOnly=True))
+                add_fixture_env(c,actual)
+            if cold:
+                # Service DNS, TLS and the lab dependencies survive a complete application stop.
+                spec["selector"]["matchLabels"]["trial"]="cold"
+                pod_labels=spec["template"]["metadata"]["labels"]
+                pod_labels["trial"]="cold"
+                snapshots[name]=(old,spec)
+            else:
+                replace(name,spec)
+        if cold:
+            assert not k("get","deployment","-l","trial=cold","-o","name")
+            for name in reversed(names):
+                stopped[name]=snapshots[name][0]["replicas"]
+                k("scale","deploy/"+name,"--replicas=0")
+            selector="app in ("+",".join(names)+")"
+            k("wait","pod","-l",selector,"--for=delete","--timeout=95s",check=False)
+            assert not k("get","pod","-l",selector,"-o","name")
+            for name in names:
+                trial="cold-"+name
+                manifest=dict(apiVersion="apps/v1",kind="Deployment",metadata=dict(name=trial,
+                    namespace=ns,labels=dict(trial="cold")),spec=snapshots[name][1])
+                k("create","-f","-",data=json.dumps(manifest))
+                created.append(trial)
+            for trial in created:
+                k("rollout","status","deploy/"+trial,"--timeout=105s")
+            time.sleep(6)
+        exercise()
+        cross()
+        boundaries()
+        print("PASS four Kustomize deployment templates with lab overlays", "cold" if cold else "rolling",flush=True)
+    finally:
+        if cold:
+            try:
+                if created:
+                    k("delete",*["deploy/"+trial for trial in created],"--wait=true","--timeout=90s")
+            finally:
+                for name in reversed(stopped):
+                    k("scale","deploy/"+name,"--replicas="+str(stopped[name]))
+                for name in reversed(stopped):
+                    k("rollout","status","deploy/"+name,"--timeout=120s")
+                time.sleep(7)
+        else:
+            for name in reversed(snapshots):
+                replace(name,snapshots[name])
+        exercise()
+        entry("""for(const path of ['/extended/mcp','/not-mcp','/mcp?extra=1']){
+            const response=await send(input,path,{method:'tools/list'});
+            assert.equal(response.status,404);
+        }""",account_fixture())
+        print("PASS rollback to original isolated configuration and unexpected paths denied")
+
+if action in ("release","cold-release"): release_rehearsal(action=="cold-release")
+
+def live_authorization():
+    # Duplicate ownership and missing tenant cases supplement the two paid rows and wrong-tenant rows.
+    data=account_fixture()
+    sql("""insert into public.orders(user_id,tenant_id,status,amount)
+        select id, null, 'no_tenant', 999 from auth.users where email='alice@example.com'
+        union all select id, 'north', 'other_owner', 999 from auth.users where email='bob@example.com'""")
+    try:
+        exercise()
+    finally:
+        sql("delete from public.orders where status in ('no_tenant','other_owner')")
+    # Keycloak sign-out must affect the already-linked token at the next request.
+    login=Path("tests/p0/login.mjs").read_text().replace("process.stdout.write((await response.json()).access_token);",
+        "process.stdout.write(JSON.stringify(await response.json()));")
+    pair=json.loads(node("Object.assign(process.env,input);\n"+login,
+        dict(USER="employee-a",PASSWORD=data["password"],SCOPE="order.check")))
+    auth=dict(data,token=pair["access_token"],refresh=pair["refresh_token"])
+    try:
+        entry("""
+            assert.equal(await link(),204);
+            assert.equal(await init(),200);
+            const logout=await fetch('https://api/realms/mcp/protocol/openid-connect/logout',{
+              method:'POST',redirect:'error',body:new URLSearchParams({client_id:'desktop',refresh_token:input.refresh})});
+            assert(logout.ok,'logout '+logout.status);
+            assert([401,403].includes(await init()),'token accepted after logout');
+        """,auth)
+    finally:
+        entry("assert.equal(await link(),204);await unlink()",data)
+    print("PASS same tenant foreign owner, absent tenant, revocation at IdP with original bearer")
+
+if action=="live-auth": live_authorization()
+
+def session_swap():
+    first=account_fixture()
+    token=node("Object.assign(process.env,input);\n"+Path("tests/p0/login.mjs").read_text(),
+        dict(USER="employee-b",PASSWORD=first["password"],SCOPE=""))
+    second=dict(token=token,email="bob@example.com",password=first["password"])
+    try:
+        for user in (first,second):
+            user["session"]=entry("""
+                assert.equal(await link(),204);
+                await rpc(input,'initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'sessions',version:'1'}});
+                assert(input.session);
+                console.log(input.session);
+            """,user)
+        for user,other in ((first,second),(second,first)):
+            entry("""
+                const r=await send(input,'/mcp',{jsonrpc:'2.0',id:1,method:'tools/list',params:{}},'POST',
+                    {'mcp-session-id':input.foreign,'mcp-protocol-version':'2025-11-25'});
+                assert([400,401,403,404].includes(r.status),'wrong session HTTP '+r.status);
+                const list=await rpc(input,'tools/list');
+                assert.equal(list.tools.length,input.count);
+            """,dict(user,foreign=other["session"],count=8 if user is first else 7))
+    finally:
+        for user in (first,second): entry("await unlink()",user)
+    print("PASS wrong session rejected in both directions")
+
+if action=="sessions": session_swap()
+
+def order_unavailable():
+    data=account_fixture()
+    try:
+        data["session"]=entry("""
+            assert.equal(await link(),204);
+            await rpc(input,'initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'outage',version:'1'}});
+            assert.equal((await rpc(input,'tools/list')).tools.length,8);
+            console.log(input.session);
+        """,data)
+        k("scale","deploy/order","--replicas=0")
+        k("wait","pod","-l","app=order","--for=delete","--timeout=70s",check=False)
+        assert not k("get","pods","-l","app=order","-o","name")
+        entry(r"""
+            const rows=await tool(input,'generic__list_orders',{});
+            assert.equal(rows.length,1);
+            const r=await send(input,'/mcp',{jsonrpc:'2.0',id:2,method:'tools/call',
+                params:{name:'order__check_order',arguments:{orderId:rows[0].id,expectedStatus:'paid'}}},'POST',
+                {'mcp-session-id':input.session,'mcp-protocol-version':'2025-11-25'});
+            const text=await r.text();
+            assert(!text.includes(rows[0].id)&&!text.includes(input.token));
+            assert(r.status>=500 || (r.status===200 && /"error"|"isError"\s*:\s*true/.test(text)));
+        """,data)
+    finally:
+        k("scale","deploy/order","--replicas=1")
+        k("rollout","status","deploy/order","--timeout=90s")
+        time.sleep(6)
+        entry("await unlink()",data)
+    exercise()
+    print("PASS generic reads during Order outage, safe failure and restored checks")
+
+if action=="order-down": order_unavailable()
+
+def quota_across_replicas():
+    data=account_fixture()
+    hosts=[p["status"]["podIP"] for p in json.loads(k("get","pods","-l","app=delegation","-o","json"))["items"]
+           if not p["metadata"].get("deletionTimestamp")]
+    assert len(hosts)==2
+    try:
+        data["session"]=entry("""
+            assert.equal(await link(),204);
+            await rpc(input,'initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'quota',version:'1'}});
+            console.log(input.session);
+        """,data)
+        assert sql("select count(*) from mcp_identity.sessions")=="1"
+        limit=int(k("get","deploy","delegation","-o",'jsonpath={.spec.template.spec.containers[0].env[?(@.name=="PERMITS_PER_MINUTE")].value}'))
+        if int(sql("select floor(extract(epoch from now()))::int % 60"))>48: time.sleep(12)
+        sql(f"""insert into mcp_identity.quotas(actor,minute,hits)
+            select b.actor,floor(extract(epoch from now())/60),{limit-1} from mcp_identity.bindings b
+            join mcp_identity.sessions s on s.binding=b.id
+            on conflict(actor) do update set minute=excluded.minute,hits=excluded.hits""")
+        source=Path("tests/k3s/cross.mjs").read_text().split("const login=")[0].replace(
+            "headers:{host:", "headers:{'mcp-session-id':input.session,'mcp-protocol-version':'2025-11-25',host:")
+        node(source+"""
+            const call={jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'generic__list_orders',arguments:{}}};
+            assert.equal(await send(0,'/mcp',call),200);
+            assert.equal(await send(1,'/mcp',call),429);
+        """,dict(data,hosts=hosts))
+    finally:
+        sql("delete from mcp_identity.quotas where actor in (select actor from mcp_identity.bindings)")
+        entry("await unlink()",data)
+    print("PASS shared quota with two calls at the preseeded boundary")
+
+if action=="quota": quota_across_replicas()
+
+def peers():
+    pods=json.loads(k("get","pods","-l","app=delegation","-o","json"))["items"]
+    return {p["status"]["podIP"]:p["metadata"]["name"] for p in pods
+            if not p["metadata"].get("deletionTimestamp") and
+            all(c.get("ready") for c in p["status"].get("containerStatuses",[])) and p["status"].get("podIP")}
+
+def pinned(script,data):
+    return node(Path("tests/k3s/cross.mjs").read_text().split("assert.equal(await send(0,")[0]+script,data)
+
+def relay(cmd):
+    return json.loads(k("exec","deploy/api","-c","relay","--","node","--input-type=module","-e",
+          "console.log(await (await fetch('http://127.0.0.1:9777/"+cmd+"',{method:'POST'})).text())"))
+
+def reader_access():
+    data=account_fixture()
+    try:
+        data["session"]=entry("""
+            assert.equal(await link(),204);
+            await rpc(input,'initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'reader',version:'1'}});
+            assert.equal((await rpc(input,'tools/list')).tools.length,8);
+            assert.equal((await tool(input,'generic__list_orders',{})).length,1);
+            console.log(input.session);
+        """,data)
+        assert sql("select count(*) from mcp_identity.sessions")=="1"
+        sql("""insert into mcp_identity.read_revocations(principal)
+            select principal from mcp_identity.bindings b join mcp_identity.sessions s on b.id=s.binding""")
+        entry("""
+            for(const method of ['tools/list','tools/call']){
+                const r=await send(input,'/mcp',{jsonrpc:'2.0',id:5,method,
+                    params:method==='tools/call'?{name:'generic__list_orders',arguments:{}}:{}},
+                    'POST',{'mcp-session-id':input.session,'mcp-protocol-version':'2025-11-25'});
+                assert.equal(r.status,403);
+                assert.equal(await r.text(),'');
+            }
+        """,data)
+        sql("delete from mcp_identity.read_revocations")
+        entry("""assert.equal((await rpc(input,'tools/list')).tools.length,8);
+            assert.equal((await tool(input,'generic__list_orders',{})).length,1)""",data)
+    finally:
+        sql("delete from mcp_identity.read_revocations")
+        entry("await unlink()",data)
+    print("PASS same live reader denied catalog and cached tool, restored on same session")
+
+if action=="reader": reader_access()
+
+def identity_upgrade():
+    data=dict(account_fixture(),hosts=list(peers()))
+    assert len(data["hosts"])==2
+    old="""select b.id from mcp_identity.bindings b join mcp_identity.sessions s on s.binding=b.id"""
+    def tenant(value):
+        sql(f"""update auth.users set raw_app_meta_data=jsonb_set(raw_app_meta_data,'{{tenant_id}}','"{value}"')
+            where email='alice@example.com'""")
+    def visible(expected):
+        entry("""await rpc(input,'initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'tenant',version:'1'}});
+            const rows=await tool(input,'generic__list_orders',{});
+            assert.equal(rows.length,1);
+            assert.equal(rows[0].status,input.expected);
+        """,dict(data,expected=expected))
+    try:
+        entry("assert.equal(await link(),204)",data)
+        visible("paid")
+        before=sql(old)
+        assert len(before)==36
+        tenant("south")
+        entry("assert.equal(await init(),403)",data)
+        sql("""create function mcp_identity.lab_reject() returns trigger language plpgsql as $$
+            begin raise exception 'synthetic rollback'; end $$;
+            create trigger lab_reject before insert on mcp_identity.credentials
+            for each row execute function mcp_identity.lab_reject()""")
+        try:
+            entry("assert.equal(await link(true),503)",data)
+            assert sql(f"""select suspended from mcp_identity.bindings where id='{before}';
+                select count(*) from mcp_identity.binding_events where binding='{before}' and event='reverified'""")=="t\n0"
+        finally:
+            sql("drop trigger lab_reject on mcp_identity.credentials;drop function mcp_identity.lab_reject()")
+        pinned("""const pair=await Promise.all([0,1].map(i=>send(i,'/link',{...login,reverify:true})));
+            assert.deepEqual(pair.sort(),[204,409])""",data)
+        after=sql(old)
+        assert len(after)==36 and before!=after
+        assert sql(f"""select count(*) from mcp_identity.binding_events where binding='{before}' and event='reverified';
+            select count(*) from mcp_identity.bindings where id='{before}'""")=="1\n0"
+        visible("other_tenant")
+        sql("""insert into mcp_identity.binding_events(binding,event,at_time)
+                values(gen_random_uuid(),'unlink',now()-interval '181 days')""")
+        assert sql(f"""set role mcp_audit_archiver;select mcp_identity.purge_binding_events();
+            reset role;set role mcp_audit_reader;select count(*) from mcp_identity.binding_events
+            where binding='{before}' and event='reverified'""")=="1\n1"
+        print("PASS rollback, pinned reverify one winner, tenant rows changed, retention and reader")
+    finally:
+        entry("await unlink()",data)
+        tenant("north")
+
+if action=="identity-upgrade": identity_upgrade()
+
+def key_canary():
+    auth=read_secret("adapter-env")
+    original=auth["SEAL_KEY"]
+    other=secrets.token_hex(32)
+    data=account_fixture()
+    def roll(values):
+        secret("adapter-env",values)
+        k("rollout","restart","deploy/delegation")
+        k("rollout","status","deploy/delegation","--timeout=90s")
+    def canary(values,wrong):
+        secret("key-canary-env",values)
+        spec=json.loads(k("get","deploy/delegation","-o","json"))["spec"]["template"]["spec"]
+        for v in spec["volumes"]:
+            if v.get("secret",{}).get("secretName")=="adapter-env": v["secret"]["secretName"]="key-canary-env"
+        pod=dict(apiVersion="v1",kind="Pod",metadata=dict(name="key-canary",labels=dict(app="delegation")),spec=spec)
+        k("create","-f","-",data=json.dumps(pod))
+        k("wait","pod/key-canary","--for=jsonpath={.status.phase}=Running","--timeout=75s")
+        host=k("get","pod/key-canary","-o","jsonpath={.status.podIP}")
+        for _ in range(20):
+            time.sleep(1)
+            result=pinned("console.log(await send(0,'/healthz',null,'GET').catch(()=>0))",dict(data,hosts=[host]))
+            if result!="0": break
+        assert result==("503" if wrong else "204"),result
+        if wrong:
+            time.sleep(6)
+            assert host not in peers()
+            endpoints=json.loads(k("get","endpointslices","-l","kubernetes.io/service-name=delegation","-o","json"))
+            ready=[e["addresses"][0] for item in endpoints["items"] for e in item["endpoints"] if e["conditions"]["ready"]]
+            assert host not in ready and len(ready)==2
+        return host
+    def remove():
+        k("delete","pod/key-canary","--ignore-not-found","--timeout=70s")
+        k("delete","secret/key-canary-env","--ignore-not-found")
+    try:
+        entry("assert.equal(await link(),204);assert.equal(await init(),200)",data)
+        canary(dict(auth,SEAL_KEY=other),True)
+        remove()
+        roll(dict(auth,PREVIOUS_SEAL_KEY=other))
+        active=list(peers())[0]
+        mixed=canary(dict(auth,SEAL_KEY=other,PREVIOUS_SEAL_KEY=original),False)
+        pinned("""assert.equal(await send(1,'/mcp',init),200);
+            assert.equal(await send(1,'/link',null,'DELETE'),204);
+            assert.equal(await send(1,'/link',login),204);
+            assert.equal(await send(0,'/mcp',init),200);""",dict(data,hosts=[active,mixed]))
+        print("PASS wrong key pod 503 excluded from endpoints, mixed key writers read both ways")
+    finally:
+        remove()
+        entry("await unlink()",data)
+        roll(auth)
+
+if action=="canary": key_canary()
+
+def refresh_interruptions():
+    from concurrent.futures import ThreadPoolExecutor
+    def lifetime(seconds):
+        expiration = f"GOTRUE_JWT_EXP={seconds}"
+        k("set", "env", "deploy/api", "-c", "auth", expiration)
+        k("rollout","status","deploy/api","--timeout=90s")
+        for _ in range(28):
+            time.sleep(2)
+            if node("console.log(await fetch('https://api/auth/v1/health').then(r=>r.status,()=>0))")=="200":
+                return
+        raise RuntimeError("Auth not ready")
+    try:
+        lifetime(55)
+        for mode in ("drop","hold"):
+            pods=peers()
+            assert len(pods)==2
+            data=dict(account_fixture(),hosts=list(pods))
+            try:
+                relay(mode)
+                pinned("assert.equal(await send(0,'/link',login),204)",data)
+                if mode=="drop":
+                    pinned("assert.equal(await send(0,'/mcp',init),503)",data)
+                else:
+                    with ThreadPoolExecutor() as pool:
+                        future=pool.submit(pinned,"console.log(await send(0,'/mcp',init).catch(()=>0))",data)
+                        for _ in range(12):
+                            if relay("status")["paused"]: break
+                        else: raise RuntimeError("No held Auth response")
+                        k("delete","pod",pods[data["hosts"][0]],"--grace-period=1","--wait=false")
+                        assert future.result() in ("0","503")
+                    assert sql("select count(*) from mcp_identity.sessions where refreshing is not null")=="1"
+                    k("rollout","status","deploy/delegation","--timeout=80s")
+                    time.sleep(31)
+                pinned("assert.equal(await send(1,'/mcp',init),403)",data)
+                state_now=relay("status")
+                assert state_now["attempts"]==state_now["completions"]==1,state_now
+                assert sql("select count(*) from mcp_identity.sessions")=="0"
+                relay("normal")
+                pinned("assert.equal(await send(1,'/link',login),204);assert.equal(await send(1,'/mcp',init),200)",data)
+                print("PASS",mode,"completed Auth refresh once, no retry, login recovered",flush=True)
+            finally:
+                relay("normal")
+                entry("await unlink()",data)
+    finally:
+        lifetime(3600)
+
+if action=="interrupt": refresh_interruptions()
+
+def parity():
+    source=Path("tests/k3s/client.mjs").read_text().split("for (const u of input.users)")[0]
+    script=source+Path("tests/k3s/parity.mjs").read_text()
+    direct=script.replace("https://delegation:8081","http://127.0.0.1:8180")
+    sql("""begin;
+        create view public.lab_allowed_view as select 1 as ok;
+        create view public.lab_hidden_view as select 2 as hidden;
+        create table public.lab_profile(id uuid primary key,private_note text);
+        alter table public.lab_profile enable row level security;
+        revoke all on public.lab_profile from mcp_readonly;
+        grant select(id) on public.lab_profile to mcp_readonly;
+        insert into public.mcp_exposed_tables(schema_name,table_name) values
+          ('public','lab_profile'),('public','lab_allowed_view');
+        commit;""")
+    try:
+        baseline_client(True)
+        for index,local in enumerate(["alice","bob"]):
+            data=account_fixture()
+            if index:
+                data["email"]="bob@example.com"
+                data["token"]=node("Object.assign(process.env,input);"+Path("tests/p0/login.mjs").read_text(),
+                    dict(USER="employee-b",PASSWORD=data["password"],SCOPE=""))
+            data["order"]=sql(f"""select o.id from public.orders o join auth.users u on u.id=o.user_id
+                where u.email='{local}@example.com' and o.status='paid'""")
+            raw=node("""const res=await fetch("https://api/auth/v1/token?grant_type=password",{method:"POST",
+                headers:{"content-type":"application/json"},body:JSON.stringify(input)});
+                console.log((await res.json()).access_token)""",dict(email=data["email"],password=data["password"]))
+            expected=json.loads(node(direct,dict(data,token=raw,prefix=""),"deploy/generic"))
+            try:
+                entry("assert.equal(await link(),204)",data)
+                actual=json.loads(node(script,dict(data,prefix="generic__")))
+                assert actual==expected
+            finally:
+                entry("await unlink()",data)
+        print("PASS direct and gateway same seven tools for both users, view and column filtering")
+    finally:
+        sql("""delete from public.mcp_exposed_tables where table_name in ('lab_profile','lab_allowed_view');
+            drop table public.lab_profile;drop view public.lab_allowed_view,public.lab_hidden_view;""")
+        baseline_client(False)
+
+if action=="parity": parity()
+
+
+def redemption_revocation():
+    import re
+    from concurrent.futures import ThreadPoolExecutor
+    data=account_fixture()
+    data["token"]=node("Object.assign(process.env,input);"+Path("tests/p0/login.mjs").read_text(),
+        dict(USER="employee-a",PASSWORD=data["password"],SCOPE="order.check review.read"))
+    data["order"]=sql("""select o.id from public.orders o join auth.users u on u.id=o.user_id
+        where u.email='alice@example.com' and o.status='paid'""")
+    modes=("policy",) if action=="review-retire" else ("before","expired","inflight","after")
+    for mode in modes:
+        try:
+            assert review_control("arm")=="armed"
+            held=json.loads(entry("""
+                assert.equal(await link(),204);
+                await rpc(input,'initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'race',version:'1'}});
+                const held=await tool(input,'review__visible',{item:input.order});
+                console.log(JSON.stringify({...held,session:input.session}));
+            """,data))
+            trace=held["trace"]
+            assert held["held"] and re.fullmatch("[0-9a-f]{32}",trace)
+            assert sql("select count(*) from mcp_identity.sessions")=="1"
+            if mode=="policy":
+                # Retire both rules while the workload still has its certificate and a live ticket.
+                old=set(peers().values())
+                assert len(old)==2
+                rules=json.loads(Path("deploy/k3s/phase2/rules.json").read_text())
+                k("set","env","deploy/delegation","RULES="+json.dumps(rules,separators=(',',':')))
+                k("rollout","status","deploy/delegation","--timeout=65s")
+                # A completed rollout does not guarantee that kube-proxy has removed old destinations.
+                for _ in range(12):
+                    current=set(peers().values())
+                    endpoints=json.loads(k("get","endpointslices","-l","kubernetes.io/service-name=delegation","-o","json"))
+                    routed={e["targetRef"]["name"] for part in endpoints["items"] for e in part["endpoints"]}
+                    if len(current)==2 and current.isdisjoint(old) and routed==current: break
+                    time.sleep(1)
+                else: raise RuntimeError("Delegation endpoints did not converge")
+                time.sleep(3)
+                outcome=review_control("redeem")
+                assert outcome=="denied",outcome
+                assert sql("""select min(g.expires)>clock_timestamp() from mcp_identity.grants g
+                    join mcp_identity.sessions s on s.id=g.session_id where g.consumed_at is null""")=="t"
+                entry("""
+                    const r=await send(input,'/mcp',{jsonrpc:'2.0',id:9,method:'tools/call',
+                        params:{name:'review__visible',arguments:{item:input.order}}},'POST',
+                        {'mcp-session-id':input.session,'mcp-protocol-version':'2025-11-25'});
+                    assert.equal(r.status,403);
+                    assert.equal((await tool(input,'generic__list_orders',{})).length,1);
+                """,dict(data,session=held["session"]))
+                sql("delete from mcp_private.audit_workloads where service='review'")
+                verify_review_credentials(retired=True)
+                print("PASS retired service denied with old ticket, cached tool, valid certificate and audit proof")
+            elif mode=="inflight":
+                # Pause /user after consume, before the final live check.
+                relay("user")
+                with ThreadPoolExecutor() as pool:
+                    pending=pool.submit(review_control,"redeem")
+                    for _ in range(10):
+                        if relay("status")["paused"]: break
+                    else: raise RuntimeError("Redemption did not reach Auth")
+                    assert sql("""insert into mcp_identity.read_revocations(principal)
+                        select b.principal from mcp_identity.bindings b join mcp_identity.sessions s on s.binding=b.id
+                        where exists(select from mcp_identity.grants g where g.session_id=s.id
+                            and g.consumed_at is not null and g.expires>clock_timestamp())
+                        returning 1""")=="1"
+                    assert relay("release")["paused"] is False
+                    assert pending.result()=="denied"
+            elif mode=="expired":
+                assert int(sql("""with expired as (update mcp_identity.grants set expires=now()-interval '1 second'
+                    where consumed_at is null and expires>now() returning 1) select count(*) from expired"""))>=1
+                assert review_control("redeem")=="denied"
+            elif mode=="before":
+                entry("assert.equal(await unlink(),204)",data)
+                assert review_control("redeem")=="denied"
+            else:
+                assert review_control("redeem")=="true"
+                entry("assert.equal(await unlink(),204)",data)
+            assert sql(f"""select count(*) from mcp_private.audit_events
+                where trace_id='{trace}' and service='generic'""")==("1" if mode=="after" else "0")
+            print("PASS revocation",mode,"and exact downstream count",flush=True)
+        finally:
+            relay("normal")
+            sql("delete from mcp_identity.read_revocations")
+            entry("await unlink()",data)
+
+if action in ("review-revoke","review-retire"): redemption_revocation()
+
+def migration_rehearsal():
+    # No service or database credentials. PostgreSQL listens only on a pod-local Unix socket.
+    name="migration-"+secrets.token_hex(4)
+    uid=int(os.getenv("LAB_POSTGRES_UID","100"))
+    c=container("postgres","db",["sh","-ec",'''export PATH=/usr/lib/postgresql/17/bin:/usr/lib/postgresql/15/bin:$PATH
+        initdb -D /work/db -U postgres --auth-local=trust --auth-host=reject --locale=C -E UTF8 >/dev/null
+        exec postgres -D /work/db -k /work -c listen_addresses='' -c shared_buffers=16MB'''],mem=256,cpu=10)
+    c["volumeMounts"]=[dict(name="work",mountPath="/work")]
+    c["readinessProbe"]=dict(exec=dict(command=["pg_isready","-h","/work","-U","postgres"]),periodSeconds=2)
+    spec=dict(automountServiceAccountToken=False,restartPolicy="Never",activeDeadlineSeconds=240,
+        securityContext=dict(runAsUser=uid,runAsGroup=uid,fsGroup=uid,seccompProfile=dict(type="RuntimeDefault")),
+        volumes=[dict(name="work",emptyDir={})],containers=[c])
+    if os.getenv("LAB_PULL_SECRET"):
+        spec["imagePullSecrets"]=[dict(name=os.environ["LAB_PULL_SECRET"])]
+    k("create","-f","-",data=json.dumps(dict(apiVersion="v1",kind="Pod",metadata=dict(name=name),spec=spec)))
+    def local(query):
+        return k("exec","-i",name,"--","psql","-h","/work","-U","postgres","-XqAt","-v","ON_ERROR_STOP=1",data=query)
+    try:
+        k("wait","pod/"+name,"--for=condition=Ready","--timeout=75s")
+        migrate_readonly(local,secrets.token_hex(32))
+        assert local('''set role mcp_delegation_runtime;
+            select mcp_identity.apply('keys','{"ids":[]}');
+            select mcp_identity.apply('authorized_session','{}') is null;
+            select has_function_privilege(current_user,'mcp_identity.apply_v2(text,jsonb)','execute');
+            select has_table_privilege(current_user,'mcp_identity.read_revocations','SELECT');
+            reset role;
+            select to_regclass('mcp_private.order_operations') is null;''')=="true\nt\nf\nf\nt"
+        local('''insert into mcp_private.audit_workloads values('review','one'),('review','two');
+            insert into mcp_private.audit_events(service,tool,phase,outcome,call_id,duration_ms,occurred_at,received_at)
+                select service,tool,'result','ok',gen_random_uuid(),1,now(),now()-interval '31 days'
+                from mcp_private.audit_workloads where service='review';
+            delete from mcp_private.audit_workloads where service='review';
+            do $$ begin
+                insert into mcp_private.audit_events(service,tool,phase,outcome,call_id,duration_ms,occurred_at)
+                    values('review','one','result','ok',gen_random_uuid(),1,now());
+                raise exception 'retired workload accepted';
+            exception when insufficient_privilege then null; end $$;''')
+        assert local("select mcp_private.archive_audit_batch();select count(*) from mcp_private.audit_archive")=="2\n2"
+        print("PASS clean database, runtime privileges, retired workload denied, historical archive preserved")
+    finally:
+        k("delete","pod/"+name,"--wait=true","--timeout=60s")
+
+if action=="migration-test": migration_rehearsal()
+
+
+def auth_timeout():
+    data=account_fixture()
+    try:
+        entry("assert.equal(await link(),204);assert.equal(await init(),200)",data)
+        relay("slow")
+        entry("""
+            const start=performance.now();
+            const r=await send(input,'/mcp',{jsonrpc:'2.0',id:2,method:'tools/list',params:{}});
+            assert.equal(r.status,503);
+            assert.equal(await r.text(),'');
+            assert(performance.now()-start>=3500);
+            assert.equal(await init(),200);
+        """,data)
+        print("PASS delayed Auth response failed closed and same login recovered")
+    finally:
+        relay("normal")
+        entry("await unlink()",data)
+
+if action=="auth-timeout": auth_timeout()
+
+def order_errors():
+    data=account_fixture()
+    try:
+        entry("""
+            assert.equal(await link(),204);
+            await rpc(input,'initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'negative',version:'1'}});
+            const [row]=await tool(input,'generic__list_orders',{});
+            const orderId=row.id;
+            for(const fields of [{},{expectedStatus:'invalid'},{expectedAmount:'1.999'},{expectedAmount:'-1'},
+                {expectedStatus:'paid',unexpected:'redacted'}]){
+                const r=await send(input,'/mcp',{jsonrpc:'2.0',id:++id,method:'tools/call',
+                    params:{name:'order__check_order',arguments:{orderId,...fields}}},'POST',
+                    {'mcp-session-id':input.session,'mcp-protocol-version':'2025-11-25'});
+                assert.equal(r.status,200);
+                const raw=await r.text();
+                const reply=JSON.parse(raw.startsWith('{')?raw:raw.split('\\n').find(l=>l.startsWith('data:')).slice(5));
+                assert(reply.result?.isError===true || reply.error?.code===-32602);
+                assert(!raw.includes(orderId) && !raw.includes(input.token) && !raw.includes('redacted'));
+            }
+            assert.equal((await tool(input,'order__check_order',{orderId,expectedStatus:'paid'})).result,'match');
+        """,data)
+        print("PASS missing comparison, invalid status, precision, negative amount and extra field")
+    finally:
+        entry("await unlink()",data)
+
+if action=="order-errors": order_errors()

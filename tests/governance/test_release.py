@@ -41,6 +41,22 @@ class ReleaseTests(unittest.TestCase):
             run.assert_not_called()
             upload.assert_not_called()
 
+    def test_phase2_readonly_upgrade_is_shipped_in_order(self):
+        root = release.ROOT
+        guide = (root / "docs/第二阶段增强-k3s隔离验证与交付.md").read_text(encoding="utf-8")
+        lab = (root / "tests/k3s/lab.py").read_text(encoding="utf-8")
+        # A clean checkout must include the actual SQL and both upgrade paths.
+        for migration in ("012_identity_bindings", "013_delegation_sessions", "014_delegation_grants",
+                          "015_delegation_lifecycle", "017_binding_recovery", "018_workload_audit",
+                          "020_identity_upgrade", "021_workload_tools"):
+            path = f"migrations/{migration}.sql"
+            self.assertTrue((root / "docs" / path).is_file(), path)
+            link = f"]({path})"
+            self.assertIn(link, guide)
+            guide = guide.split(link, 1)[1]
+            self.assertIn(f'"{migration}"', lab)
+            lab = lab.split(f'"{migration}"', 1)[1]
+
     def test_license_and_core_version(self):
         root = release.ROOT
         digest = hashlib.sha256((root / 'LICENSE').read_bytes().replace(b'\r\n', b'\n')).hexdigest()

@@ -1,0 +1,164 @@
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
+using GenericMcp.Delegation;
+using static GenericMcp.Delegation.Tests.HttpFixture;
+
+namespace GenericMcp.Delegation.Tests;
+
+public sealed class HttpContractTests
+{
+    private static object Call(string name, object arguments) =>
+        new { jsonrpc = "2.0", id = 2, method = "tools/call", @params = new { name, arguments } };
+
+    private static async Task Post(HttpFixture f, string path, object body, int expected)
+    {
+        using var response = await f.Client.PostAsJsonAsync(path, body, Ct);
+        Assert.Equal(expected, (int)response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PublicHttpContract()
+    {
+        await using var f = await Start();
+        var file = Path.Combine(AppContext.BaseDirectory, "entry-contract.json");
+        var cases = JsonSerializer.Deserialize<JsonElement[]>(await File.ReadAllTextAsync(file, Ct))!;
+        Assert.NotEmpty(cases);
+        foreach (var c in cases)
+        {
+            using var req = new HttpRequestMessage(new HttpMethod(c.Text("method") ?? "POST"), c.Need("path"));
+            f.Client.DefaultRequestHeaders.Authorization = c.Text("token") == "anonymous"
+                ? null : new("Bearer", c.Text("token") ?? "alice");
+            if (c.Field("headers").ValueKind == JsonValueKind.Object)
+                foreach (var h in c.Field("headers").EnumerateObject()) req.Headers.Add(h.Name, h.Value.GetString());
+            if (req.Method == HttpMethod.Post)
+            {
+                object body = c.Text("body") switch
+                {
+                    "credentials" => LinkBody,
+                    "badProof" => new { email = LinkBody.email, password = "invalid", reverify = true },
+                    "empty" => new { },
+                    "oversize" => new { pad = new string('a', 65536) },
+                    _ => c.Text("tool") is string tool ? Call(tool, new { }) : Init
+                };
+                req.Content = new StringContent(c.Text("raw") ?? JsonSerializer.Serialize(body), Encoding.UTF8,
+                    c.Text("type") ?? "application/json");
+            }
+            using var response = await f.Client.SendAsync(req, Ct);
+            Assert.True((int)response.StatusCode == c.Field("status").GetInt32(), $"{c} got {response.StatusCode}");
+            if (c.Text("body") != "stream") continue;
+            Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
+            Assert.Equal("session", response.Headers.GetValues("mcp-session-id").Single());
+            Assert.False(response.Headers.Contains("X-Internal"));
+            Assert.Equal("data: {\"result\":{}}\n\n", await response.Content.ReadAsStringAsync(Ct));
+        }
+    }
+
+    [Fact]
+    public async Task ClientCancellationReachesUpstreamAndNextRequestSucceeds()
+    {
+        await using var f = await Start();
+        await Post(f, "/link", LinkBody, 204);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.OnForward = async ct =>
+        {
+            started.TrySetResult();
+            try { await Task.Delay(Timeout.Infinite, ct); }
+            finally { if (ct.IsCancellationRequested) stopped.TrySetResult(); }
+        };
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        var pending = f.Client.PostAsJsonAsync("/mcp", Init, cancel.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        f.OnForward = _ => throw new TaskCanceledException();
+        await Post(f, "/mcp", Init, 503);
+        f.OnForward = null;
+        await Post(f, "/mcp", Init, 200);
+    }
+
+    private static async Task Denied(Func<Task<string>> redeem) =>
+        Assert.Equal(403, (await Assert.ThrowsAsync<Rejected>(redeem)).Status);
+
+    [Fact]
+    public async Task TicketBindsWorkloadSubjectToolAndResourceAndCanBeConsumedOnlyOnce()
+    {
+        await using var f = await Start();
+        var id = Guid.NewGuid();
+        var read = Call("get_orders", new { id });
+        await Post(f, "/link", LinkBody, 204);
+        await Post(f, "/mcp", Call("order__check_order", new { orderId = id }), 200);
+        await Denied(() => f.Redeem(read, peer: "other"));
+        await Denied(() => f.Redeem(read, key: new string('a', 64)));
+        await Denied(() => f.Redeem(read, subject: "other"));
+        await Denied(() => f.Redeem(Call("list_orders", new { id })));
+        await Denied(() => f.Redeem(Call("get_orders", new { id = Guid.NewGuid() })));
+        Assert.Equal("data-only", await f.Redeem(read));
+        await Denied(() => f.Redeem(read));
+    }
+
+    [Theory]
+    [InlineData("expired")]
+    [InlineData("inactive")]
+    [InlineData("sid")]
+    [InlineData("tenant")]
+    [InlineData("scope")]
+    [InlineData("logout")]
+    public async Task OutstandingTicketRechecksLiveIdentity(string change)
+    {
+        await using var f = await Start();
+        var id = Guid.NewGuid();
+        await Post(f, "/link", LinkBody, 204);
+        await Post(f, "/mcp", Call("order__check_order", new { orderId = id }), 200);
+        switch (change)
+        {
+            case "expired": f.Expired = true; break;
+            case "inactive": f.Active = false; break;
+            case "sid": f.Sid = "new"; break;
+            case "tenant": f.Tenant = "south"; break;
+            case "scope": f.Scope = "generic.read"; break;
+            case "logout":
+                using (var r = await f.Client.DeleteAsync("/session", Ct)) Assert.Equal(204, (int)r.StatusCode);
+                break;
+        }
+        await Denied(() => f.Redeem(Call("get_orders", new { id })));
+    }
+
+    [Fact]
+    public async Task WriteRequiresMirroredHeadersExactConfirmationAndLiveScope()
+    {
+        const string version = "2026-07-28";
+        const string name = "generic__update_orders";
+        static object Write(string tool, bool ok = true, string state = "original") =>
+            new { jsonrpc = "2.0", id = 3, method = "tools/call", @params = new
+            {
+                name = tool, arguments = new { status = "paid" }, requestState = state,
+                inputResponses = new { ok }, _meta = new Dictionary<string,string>
+                    { ["io.modelcontextprotocol/protocolVersion"] = version }
+            } };
+        await using var f = await Start();
+        await Post(f, "/link", LinkBody, 204);
+        await Post(f, "/mcp", Write(name), 403);
+        f.Writer = true;
+        await Post(f, "/mcp", Write(name), 400);
+        var headers = f.Client.DefaultRequestHeaders;
+        headers.Add("mcp-method", "tools/call");
+        headers.Add("mcp-protocol-version", version);
+        headers.Add("mcp-name", "generic__delete_orders");
+        await Post(f, "/mcp", Write(name), 400);
+        Assert.Equal(0, f.Forwarded);
+        headers.Remove("mcp-name");
+        headers.Add("mcp-name", name);
+        await Post(f, "/mcp", Write(name), 200);
+        await Denied(() => f.Redeem(Write("update_orders", false), "gateway"));
+        await Denied(() => f.Redeem(Write("update_orders", state: "changed"), "gateway"));
+        Assert.Equal("data-only", await f.Redeem(Write("update_orders"), "gateway"));
+        await Post(f, "/mcp", Write(name), 200);
+        f.Scope = "generic.read order.check";
+        await Denied(() => f.Redeem(Write("update_orders"), "gateway"));
+        f.Scope += " generic.write";
+        await Denied(() => f.Redeem(Write("update_orders"), "gateway"));
+    }
+}

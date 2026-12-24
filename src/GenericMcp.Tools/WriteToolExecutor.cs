@@ -126,6 +126,14 @@ public sealed class WriteToolExecutor(
         {
             var summary = string.Join(", ", arguments.Select(kv => $"{kv.Key}={FormatValue(kv.Value)}"));
             var token = confirmation.CreateToken(principal.UserId, toolName, parameters, principal.TenantId);
+            if (atomic)
+            {
+                // Only the server's just-issued challenge is used to display this opaque receipt reference.
+                using var issued = JsonDocument.Parse(System.Buffers.Text.Base64Url.DecodeFromChars(token.AsSpan(0, token.IndexOf('.'))));
+                var nonce = issued.RootElement.GetProperty("Nonce").GetString()!;
+                var reference = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(nonce)));
+                summary += $"，操作号 {reference}";
+            }
             var request = InputRequest.ForElicitation(new ElicitRequestParams
             {
                 Message = $"确认执行写操作 {toolName}（表 {tableName}）？参数：{summary}。确认后将立即生效，可能无法撤销。",
