@@ -1,10 +1,12 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/GenericMcp.Core/GenericMcp.Core.csproj" />
+    <Project Path="src/GenericMcp.Delegation.Host/GenericMcp.Delegation.Host.csproj" />
     <Project Path="src/GenericMcp.Host/GenericMcp.Host.csproj" />
     <Project Path="src/GenericMcp.Tools/GenericMcp.Tools.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/GenericMcp.Delegation.Tests/GenericMcp.Delegation.Tests.csproj" />
     <Project Path="tests/GenericMcp.Tests/GenericMcp.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">

@@ -1,0 +1,189 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using static GenericMcp.Delegation.Rejected;
+
+namespace GenericMcp.Delegation;
+
+internal sealed class Delegation(Settings cfg, Identity identity, State state, Vault vault)
+{
+    internal static readonly string[] Reads = ["list_tables", "list_views", "describe_table", "get_orders",
+        "list_orders", "count_orders", "export_orders_csv"];
+    internal static bool Write(string? tool) => tool is "insert_orders" or "update_orders" or "delete_orders";
+
+    internal async Task Link(Login user, JsonElement body, CancellationToken ct)
+    {
+        Require(body.Text("email") is { Length: > 0 } && body.Text("password") is { Length: > 0 }, 400);
+        var current = await state.Execute<Session>("session", new { user.Principal, login = user.LoginKey }, ct);
+        Require(current == null, 409);
+        var data = await identity.Authenticate(new { email = body.Need("email"), password = body.Need("password") }, false, ct);
+        var actor = await identity.Account(data.Access, ct);
+        var id = Guid.NewGuid();
+        var until = cfg.Renew ? identity.Now + 28800 : Math.Min(identity.Now + 300, Math.Min(data.Exp, user.Exp));
+        Require(user.Exp > identity.Now && until > identity.Now);
+        await state.Check("link", new
+        {
+            id, user.Principal, actor.Account, actor.Actor, login = user.LoginKey, until,
+            idle = cfg.Renew ? 1800 : 300, @sealed = vault.Seal("data/" + id, data)
+        }, ct, 409);
+    }
+
+    internal async Task Logout(Login user, CancellationToken ct)
+    {
+        var session = await state.Execute<Session>("session", new { user.Principal, login = user.LoginKey }, ct);
+        if (session != null)
+            await state.Try("logout", new { session.Id, user.Principal, login = user.LoginKey }, ct);
+    }
+
+    internal async Task Unlink(Login user, CancellationToken ct) =>
+        _ = await state.Try("unlink", new { user.Principal, login = user.LoginKey }, ct);
+
+    internal async Task<(Session Session, Credentials Data)> Current(Login user, Guid? pinned, CancellationToken ct)
+    {
+        for (int i = 0; i < 50; i++)
+        {
+            var session = await state.Get(user, ct);
+            Require(pinned == null || pinned == session.Id);
+            var data = vault.Open<Credentials>("data/" + session.Id, session.Sealed);
+            if (session.Busy)
+            {
+                await Task.Delay(100, ct);
+                continue;
+            }
+            if (data.Refresh != null && cfg.Renew && data.Exp <= identity.Now + 60)
+            {
+                var lease = Guid.NewGuid();
+                var claim = new { session.Id, user.Principal, login = user.LoginKey, session.Generation, lease };
+                if (!await state.Try("claim", claim, ct)) continue;
+                // A lost refresh response must never trigger a second use of the old refresh token.
+                try
+                {
+                    var rotated = await identity.Authenticate(new { refresh_token = data.Refresh }, true, ct);
+                    Require((await identity.Account(rotated.Access, ct)).Actor == session.Actor);
+                    await state.Check("rotate", new { session.Id, user.Principal, login = user.LoginKey, session.Generation,
+                        lease, @sealed = vault.Seal("data/" + session.Id, rotated) }, ct);
+                    return (session with { Generation = session.Generation + 1 }, rotated);
+                }
+                catch
+                {
+                    await state.Try("logout", claim, CancellationToken.None);
+                    throw;
+                }
+            }
+            Require(data.Exp > identity.Now && (await identity.Account(data.Access, ct)).Actor == session.Actor);
+            return (session, data);
+        }
+        throw new Rejected(503);
+    }
+
+    internal static string Fingerprint(JsonElement parameters)
+    {
+        // Keep absence distinct from a null value. Normalize object property order across MCP transports.
+        string Part(string name) => parameters.Field(name) is { ValueKind: not JsonValueKind.Undefined } item
+            ? Canonical(item) : "";
+        return Vault.Key(Part("arguments"), Part("requestState"), Part("inputResponses"));
+    }
+
+    private static string Canonical(JsonElement item) => item.ValueKind switch
+    {
+        JsonValueKind.Object => "{" + string.Join(',', item.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal)
+            .Select(p => JsonSerializer.Serialize(p.Name) + ":" + Canonical(p.Value))) + "}",
+        JsonValueKind.Array => "[" + string.Join(',', item.EnumerateArray().Select(Canonical)) + "]",
+        JsonValueKind.String => JsonSerializer.Serialize(item.GetString()),
+        _ => item.GetRawText()
+    };
+
+    internal async Task Issue(HttpRequest request, HttpRequestMessage target, JsonElement body,
+        Login user, string token, Session session, CancellationToken ct)
+    {
+        var method = body.Need("method");
+        var parameters = body.Field("params");
+        var name = method == "tools/call" ? parameters.Need("name") : null;
+        var generic = name?.StartsWith("generic__", StringComparison.Ordinal) == true ? name[9..] : null;
+        if (name != null)
+        {
+            Require(generic != null ? Reads.Contains(generic) || Write(generic) :
+                cfg.Rules.Any(r => r.Tool == name && r.Allows(user)));
+            await state.Check("quota", new { session.Actor, limit = cfg.Limit }, ct, 429);
+        }
+        if (Write(generic))
+        {
+            Require(cfg.Writes && user.CanWrite);
+            const string version = "2026-07-28";
+            Require(request.Headers["mcp-protocol-version"] == version && request.Headers["mcp-method"] == method &&
+                request.Headers["mcp-name"] == name &&
+                parameters.Field("_meta").Text("io.modelcontextprotocol/protocolVersion") == version, 400);
+        }
+        async Task Save(string reference, long expiry, Rule? rule)
+        {
+            var digest = Vault.Hash(reference);
+            var until = Math.Min(user.Exp, Math.Min(expiry, session.Until));
+            Require(until > identity.Now);
+            var grant = new Grant(session.Id, session.Generation, token, user.Principal, user.LoginKey, user.Subject, name,
+                rule?.Version, rule == null ? null : parameters.Field("arguments").Text(rule.From),
+                generic == null ? null : Fingerprint(parameters));
+            await state.Check("issue", new { digest, session.Id, user.Principal, login = user.LoginKey,
+                until, @sealed = vault.Seal("grant/" + digest, grant) }, ct);
+        }
+        if (name == null || generic != null)
+        {
+            var reference = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+            await Save(reference, identity.Now + 60, null);
+            target.Headers.Add("X-Generic-Grant", reference);
+        }
+        foreach (var rule in cfg.Rules.Where(r => r.Allows(user) && (name == null || r.Tool == name)))
+        {
+            var ticket = await identity.Exchange(user, token, rule, ct);
+            await Save(ticket.Reference, ticket.Exp, rule);
+            target.Headers.Add($"X-{rule.Service}-Token", "Bearer " + ticket.Token);
+        }
+        Require(user.Exp > identity.Now && (await state.Get(user, ct)).Id == session.Id);
+    }
+
+    internal async Task<string> Redeem(HttpRequest req, JsonElement body, string peer, CancellationToken ct)
+    {
+        Require(!req.Headers.ContainsKey("authorization") && !cfg.Rules.Any(r => req.Headers.ContainsKey($"X-{r.Service}-Token")));
+        var nested = req.Path == "/mcp";
+        var rule = nested ? cfg.Rules.SingleOrDefault(r => r.Service == peer) ?? throw new Rejected() : null;
+        Require(nested || peer == "gateway");
+        var service = rule?.Service ?? "generic";
+        var reference = req.Headers[$"X-{service}-Grant"].ToString();
+        Require(reference.Length == 64 && reference.All(char.IsAsciiHexDigit));
+        var digest = Vault.Hash(reference);
+        var row = await state.Execute<Receipt>("peek", new { digest }, ct) ?? throw new Rejected();
+        var g = vault.Open<Grant>("grant/" + digest, row.Sealed);
+        Require(g.Policy == rule?.Version && g.Session == row.Id);
+        var method = body.Need("method");
+        var parameters = body.Field("params");
+        var call = method == "tools/call";
+        if (rule != null)
+        {
+            Require(req.Headers[$"X-{service}-Subject"] == g.Subject);
+            var proof = req.Headers[$"X-{service}-Workload"].ToString();
+            Rule.VerifyProof(proof, cfg.Workload(rule));
+        }
+        if (call)
+        {
+            var tool = parameters.Need("name");
+            if (rule != null)
+            {
+                Require(g.Tool == rule.Tool);
+                rule.Verify(parameters, g.Argument);
+            }
+            else Require(g.Tool == "generic__" + tool && g.Fingerprint == Fingerprint(parameters) &&
+                         (Reads.Contains(tool) || (Write(tool) && cfg.Writes)));
+            await state.Check("consume", new { digest, row.Id, g.Principal, login = g.LoginKey }, ct);
+        }
+        else Require(method is "server/discover" or "initialize" or "notifications/initialized" or "ping" ||
+                     (!nested && method == "tools/list"));
+
+        var user = await identity.Inspect(g.Bearer, ct);
+        Require(user.Principal == g.Principal && user.LoginKey == g.LoginKey && user.Subject == g.Subject &&
+                (rule == null || rule.Allows(user)));
+        if (call && Write(parameters.Text("name"))) Require(user.CanWrite);
+        var (session, data) = await Current(user, row.Id, ct);
+        Require(session.Generation == g.Generation);
+        await state.Check("live", new { digest, row.Id, g.Principal, g.Generation, login = g.LoginKey, call }, ct);
+        Require(user.Exp > identity.Now && data.Exp > identity.Now);
+        return data.Access;
+    }
+}
