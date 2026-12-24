@@ -150,7 +150,7 @@ def provision():
     deploy("db",[db],{5432:5432},user=int(os.getenv("LAB_POSTGRES_UID","100")))
     # Reuse the synthetic realm fixture without running its Docker orchestration.
     realm=json.loads(subprocess.check_output(["node","--input-type=module","-e",
-        "import {configuration} from './tests/p0/suite.mjs';let s='';for await(const c of process.stdin)s+=c;console.log(JSON.stringify(configuration(...JSON.parse(s))))"],
+        "import {configuration} from './tests/k3s/realm.mjs';let s='';for await(const c of process.stdin)s+=c;console.log(JSON.stringify(configuration(...JSON.parse(s))))"],
         input=json.dumps([s["admin"],s["exchange"]]).encode()))
     secret("realm",{"mcp-realm.json":json.dumps(realm)})
     kc=container("kc","kc",["/opt/keycloak/bin/kc.sh","start-dev","--import-realm"],dict(
@@ -294,7 +294,9 @@ def apps():
     mount(order,"order-env","/identity")
     mount(order,"order-tls","/tls")
     edge=sidecar("order",Path("deploy/k3s/phase2/order.conf").read_text())
-    deploy("order",[order,edge],{8443:8443,8444:8444})
+    mount(order,"work","/work","emptyDir")
+    order["command"]=["dotnet","/work/OrderMcp.Host.dll"]
+    deploy("order",[order,edge],{8443:8443,8444:8444},init=[package("order")])
     jwks=node("console.log(JSON.stringify(await (await fetch('https://api/realms/mcp/protocol/openid-connect/certs')).json()))")
     route=Path("deploy/k3s/phase2/route.yaml").read_text().replace("__PUBLIC_JWKS__",jwks).replace(
         "https://id.example.invalid/realms/mcp",issuer).replace("https://mcp.example.invalid/mcp","https://gateway.test/mcp")
@@ -312,6 +314,10 @@ mkdir -p $d; ln -sf /bin-envoy $d/envoy; exec /bin-aigw run /config/route.yaml''
 def package(folder):
     # Transfer only published binaries for disposable tests using the cached .NET runtime.
     # Production uses its own immutable image. No registry write or build daemon is required.
+    assembly={"order":"OrderMcp.Host","adapter":"GenericMcp.Delegation.Host","generic":"GenericMcp.Host"}[folder]
+    for suffix in (".dll",".deps.json",".runtimeconfig.json"):
+        if not (out/folder/(assembly+suffix)).is_file():
+            raise SystemExit("Missing published "+assembly+suffix)
     buffer=io.BytesIO()
     with tarfile.open(fileobj=buffer,mode="w:gz") as archive:
         for path in sorted((out/folder).iterdir()):
@@ -406,7 +412,7 @@ def exercise():
             dict(users=users,password=s["admin"])))
         return
     if action=="contracts":
-        shared=Path("tests/p0/entry-contract.mjs").read_text()
+        shared=Path("tests/k3s/entry-contract.mjs").read_text()
         code=source.split("for (const u of input.users)")[0]+shared+"""
         await verifyEntry(assert,async(path,body,opts={})=>{
             const r=await send(input,path,body,opts.method,
@@ -421,10 +427,11 @@ def exercise():
                 assert(JSON.parse(raw).result);
             }else await r.arrayBuffer();
             return r.status;
-        },{email:input.email,password:input.password});
+        },{email:input.email,password:input.password},input.cases);
         """
-        node(code,dict(users[0],password=s["admin"],other=users[1]["token"]))
-        print("PASS common entry contract")
+        cases=json.loads(Path("tests/GenericMcp.Delegation.Tests/entry-contract.json").read_text())
+        node(code,dict(users[0],password=s["admin"],other=users[1]["token"],cases=cases))
+        print("PASS .NET 10 HTTP entry contract")
         users.reverse()
     output=node(Path("tests/k3s/order-contract.mjs").read_text()+source,dict(users=users,password=s["admin"]))
     import re
@@ -1026,12 +1033,19 @@ if action=="review-off": configure_review(False)
 if action=="review": verify_review()
 
 def refresh_candidate(name="delegation"):
-    folder="adapter" if name=="delegation" else "generic"
+    folder="adapter" if name=="delegation" else name
     binary=package(folder)
     volumes=binary.pop("_vol")
     current=json.loads(k("get","deploy",name,"-o","json"))["spec"]["template"]["spec"]
     keep=[v for v in current["volumes"] if v["name"] in (folder+"-env",name+"-tls",name+"-edge")]
     pod=dict(initContainers=[binary],volumes=keep+[dict(name=n,**v) for n,v in volumes.items()])
+    if name=="order":
+        # Upgrade labs created before Order used local binaries. Preserve its sidecar and TLS mounts.
+        order=next(c for c in current["containers"] if c["name"]=="order")
+        order["command"]=["dotnet","/work/OrderMcp.Host.dll"]
+        if not any(m["name"]=="work" for m in order["volumeMounts"]):
+            order["volumeMounts"].append(dict(name="work",mountPath="/work"))
+        pod["containers"]=current["containers"]
     k("patch","deploy",name,"--type=merge","-p",json.dumps(dict(spec=dict(template=dict(spec=pod)))))
     k("rollout","status","deploy/"+name,"--timeout=85s")
 
@@ -1042,6 +1056,7 @@ if action=="upgrade-audit":
     print("PASS multi-tool migration kept Order registration")
 if action=="upgrade": refresh_candidate()
 if action=="upgrade-generic": refresh_candidate("generic")
+if action=="upgrade-order": refresh_candidate("order")
 if action=="destroy":
     import re
     if len(sys.argv)!=3 or sys.argv[2]!=ns or not re.fullmatch(r"mcp-verify-[0-9a-f]{8}",ns):

@@ -35,7 +35,7 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Test main solution and pack Core
+      - name: Test main solution including .NET 10 delegation contracts and pack Core
         run: |
           dotnet restore GenericMcp.slnx --locked-mode
           dotnet test GenericMcp.slnx -c Release --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
@@ -48,9 +48,9 @@ jobs:
           dotnet test samples/OrderMcp/OrderMcp.slnx -c Release --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
           python3 tools/licenses.py > "$RUNNER_TEMP/licenses.csv"
           diff -u third-party.csv "$RUNNER_TEMP/licenses.csv"
-      - name: Test delegation and release safeguards
+      - name: Publish delegation and test release safeguards
         run: |
-          node --test --test-force-exit tests/p0/grants.test.mjs tests/k3s/gate.test.mjs tests/k3s/order-contract.test.mjs
+          node --test tests/k3s/gate.test.mjs tests/k3s/order-contract.test.mjs
           python3 -m py_compile tests/k3s/lab.py
           for fixture in tests/k3s/*.mjs; do node --check "$fixture"; done
           dotnet publish src/GenericMcp.Delegation.Host -c Release --no-build --no-restore -o artifacts/delegation

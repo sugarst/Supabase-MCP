@@ -66,18 +66,13 @@ builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
 builder.Services.AddSingleton<ToolGuard>();
 var exchangeClient = config["Delegation:ExchangeClient"];
 var workloadKey = config["Delegation:WorkloadKey"];
-if (exchangeClient != null || workloadKey != null)
-{
-    if (string.IsNullOrWhiteSpace(exchangeClient) || workloadKey is not { Length: 64 }
-        || !workloadKey.All(char.IsAsciiHexDigit) || workloadKey == auditKey)
-        throw new InvalidOperationException("Configure an exchange client and an independent workload credential.");
-}
-else if (!builder.Environment.IsDevelopment())
-    throw new InvalidOperationException("Token exchange is required outside Development.");
+if (string.IsNullOrWhiteSpace(exchangeClient) || workloadKey is not { Length: 64 }
+    || !workloadKey.All(char.IsAsciiHexDigit) || workloadKey == auditKey)
+    throw new InvalidOperationException("Configure an exchange client and an independent workload credential.");
 builder.Services.AddHttpClient<GenericOrdersClient>(http =>
     {
         http.BaseAddress = endpoint;
-        if (workloadKey != null) http.DefaultRequestHeaders.Add("X-Order-Workload", workloadKey);
+        http.DefaultRequestHeaders.Add("X-Order-Workload", workloadKey);
     })
     .ConfigurePrimaryHttpMessageHandler(WorkloadHandler);
 builder.Services.AddMcpServer().WithHttpTransport(o => o.Stateless = true)

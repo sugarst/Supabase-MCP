@@ -14,14 +14,8 @@ internal static class OrderGrant
             return null;
 
         var claims = user.Claims;
-        if (exchangeClient is null)
-        {
-            // Legacy standalone fixture, allowed only by the Development startup check.
-            return claims.FindAll("order_grant").ToArray() is [{ Value.Length: 64 } grant] &&
-                grant.Value.All(char.IsAsciiHexDigit) ? user : null;
-        }
-
-        if (claims.FindAll("azp").ToArray() is not [var client] || client.Value != exchangeClient ||
+        if (string.IsNullOrWhiteSpace(exchangeClient) ||
+            claims.FindAll("azp").ToArray() is not [var client] || client.Value != exchangeClient ||
             claims.FindAll("aud").ToArray() is not [{ Value: "order-mcp" }] ||
             claims.FindAll("jti").ToArray() is not [var id] || string.IsNullOrWhiteSpace(id.Value) ||
             claims.HasClaim(c => c.Type == "order_grant"))

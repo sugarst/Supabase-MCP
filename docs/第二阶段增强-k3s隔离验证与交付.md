@@ -71,16 +71,22 @@ Supabase 继续负责 Auth、数据和行权限。委托只使用 Auth API 和�
 | --- | --- |
 | `db`、`auth`、`postgrest` | Supabase PostgreSQL 17（含 initdb 和 psql，默认 UID 100，可用 `LAB_POSTGRES_UID` 覆盖）、GoTrue、PostgREST |
 | `kc`、`edge`、`router` | 支持标准交换的 Keycloak 26.8、Nginx、含 sh、`/bin-aigw` 和 `/bin-envoy` 的 Agent Router（Envoy 1.40.2） |
-| `generic`、`order`、`adapter` | 带 sh、tar、sha256sum 的 ASP.NET 10 基础运行时，已构建的 OrderMcp.Host，及仅用作客户端和合成业务夹具的 Node 24 镜像 |
+| `generic`、`order`、`adapter` | 带 sh、tar、sha256sum 的 ASP.NET 10 基础运行时，兼容 OrderMcp.Host 的 ASP.NET 10 运行时，及仅用作客户端和合成业务夹具的 Node 24 镜像 |
 
-`generic` 镜像仅提供运行时。脚本从以下两个 publish 目录选取 DLL、deps 和 runtimeconfig，通过分片 ConfigMap 和校验摘要传入空卷。镜像构建、签名和发布流水线仍需另外验证。脚本实验实例的配额、临时凭据、探针和网络策略与部署模板分开维护。
+`generic` 镜像仅提供运行时。脚本从以下三个 publish 目录选取 DLL、deps 和 runtimeconfig，通过分片 ConfigMap 和校验摘要传入空卷。镜像构建、签名和发布流水线仍需另外验证。脚本实验实例的配额、临时凭据、探针和网络策略与部署模板分开维护。
 
 ```powershell
 dotnet restore GenericMcp.slnx --locked-mode
 dotnet publish src/GenericMcp.Host -c Release --no-restore -p:UseAppHost=false -o artifacts/p2lab/generic
 dotnet publish src/GenericMcp.Delegation.Host -c Release --no-restore -p:UseAppHost=false -o artifacts/p2lab/adapter
+dotnet pack src/GenericMcp.Core -c Release --no-restore -o artifacts/phase2/feed
+./tests/phase2/Restore-Order.ps1
+dotnet publish samples/OrderMcp/OrderMcp.Host -c Release --no-restore -p:UseAppHost=false -o artifacts/p2lab/order
+dotnet test tests/GenericMcp.Delegation.Tests -c Release --no-restore -warnaserror
 python tests/k3s/lab.py prepare
 ```
+
+委托运行时只支持 .NET 10。`contracts` 与本地 Kestrel 测试共同读取[公共入口契约](../tests/GenericMcp.Delegation.Tests/entry-contract.json)。集群内 Node 进程仅承担客户端、合成业务和故障模拟等测试任务。Order 在 Development 也必须配置 `Delegation__ExchangeClient` 和独立 `Delegation__WorkloadKey`。外部令牌携带 `order_grant` 时拒绝访问。回退使用配套的 .NET 10 版本，旧内存登录须重新绑定。
 
 记录输出的临时命名空间名。私有仓库需要运维在此命名空间预置获批的只读拉取 Secret，将 `LAB_PULL_SECRET` 设置为其名称。脚本只引用 `imagePullSecrets`，不会查找其他命名空间的凭据。后续操作根据本地 `owner.json` 校验命名空间 UID。每步确认成功后继续。
 
@@ -98,7 +104,7 @@ python tests/k3s/lab.py prepare
 
 仅在可中断的实验命名空间执行 `cold-release`。它记录四个应用的副本数，缩到零并确认旧 Pod 全部退出，随后从渲染产物新建四个临时 Deployment。保留原 Service、数据库、Auth、Keycloak、网络策略、证书与测试镜像。验证双用户、跨副本和网络后，删除本次创建的临时 Deployment，恢复原副本数，重建客户端会话并验证非预期路径。若执行机中断，先核实命名空间 UID，检查带 `trial=cold` 的四个临时对象，清理本次对象后按演练前记录恢复副本。常规 `release` 逐个替换原 Deployment 并按逆序还原。两者均禁止在真实业务命名空间执行。
 
-已有实验库已运行 020 且未运行 021 时，先执行 `upgrade-audit`，再重新发布两个 DLL 目录并运行 `upgrade`、`upgrade-generic`。不要在存量库重复执行 `database`。已有 review realm 且已撤下服务时，用 `review-certs` 重新签发测试凭据，随后运行 `review-on`。每次 `review` 用同一票据、两个副本和 100 条完成 TLS 握手的连接同步发送请求，只验证一次消费。再次运行可以检查旧日志不会满足本次断言。执行 `review-revoke` 时保持实验库仅有本次测试登录，确保没有其他用例改动授权或 Auth 夹具。`review-retire` 在保留工作负载证书的情况下撤下规则，使用仍有效的旧授权与缓存工具名复测拒绝，再删除审计登记并用原密钥验证拒绝。无论结果如何，都应执行 `review-off` 清理信任和测试资源。
+已有实验库已运行 020 且未运行 021 时，先执行 `upgrade-audit`，再重新发布三个 DLL 目录并运行 `upgrade`、`upgrade-generic`、`upgrade-order`。不要在存量库重复执行 `database`。已有 review realm 且已撤下服务时，用 `review-certs` 重新签发测试凭据，随后运行 `review-on`。每次 `review` 用同一票据、两个副本和 100 条完成 TLS 握手的连接同步发送请求，只验证一次消费。再次运行可以检查旧日志不会满足本次断言。执行 `review-revoke` 时保持实验库仅有本次测试登录，确保没有其他用例改动授权或 Auth 夹具。`review-retire` 在保留工作负载证书的情况下撤下规则，使用仍有效的旧授权与缓存工具名复测拒绝，再删除审计登记并用原密钥验证拒绝。无论结果如何，都应执行 `review-off` 清理信任和测试资源。
 
 `parity` 使用临时回环客户端对照七项读取，结束后移除客户端。该步骤不运行基准。`interrupt` 通过仅监听 Pod 回环地址的 Auth 转发夹具模拟丢响应及刷新副本退出，恢复有效期后继续。故障夹具、合成业务和测试密钥均不得进入正式模板。
 
@@ -150,7 +156,7 @@ foreach ($stage in @("smoke", "30m")) {
 
 | 范围 | 实测和限制 |
 | --- | --- |
-| M1 | 主解决方案 225 项通用测试及 6 项委托测试通过，独立 Order 28 项通过。核对 TRX 和 3 份不同的 Cobertura 报告。Node 旧版委托 3 项、性能门槛与窗口校验 3 项、Python 工程治理 4 项通过。新旧实现尚未对照完全相同的全套故障用例 |
+| M1 | 主解决方案 225 项通用测试及 6 项委托测试通过，独立 Order 28 项通过。核对 TRX 和 3 份不同的 Cobertura 报告。Node 旧版委托 3 项、性能门槛与窗口校验 3 项、Python 工程治理 4 项通过。以上是迁移前的历史结果，现行门槛见[闭环验收](第二阶段增强-功能闭环验收.md) |
 | M2 | 指定委托 A 绑定、B 初始化，重复绑定 409。同主体两个登录，单独退出一个不影响另一个，全量解绑后两端均拒绝。10 个数据库连接共 100 次消费仅一次成功。4 个请求并发触发真实 Auth 刷新，凭据版本只增加一次。撤权后旧刷新结果无法写回 |
 | M3 | 19 个模板对象通过服务端 dry-run。首次仅限制入站时客户端仍能连通内部 TCP 端口，补充客户端出站限制后复测，委托内部端、Generic 数据和审计、网关、订单、数据库共 6 个端口均无法直连。Order 单独滚动重启及回退前后其他三个服务的 Pod UID 集合不变。新增 `review__visible` 后试点目录从 8 增至 9，允许本人订单、拒绝跨用户读取，移除后回到 8。公共服务无需为该工具修改代码，网关和委托需加载新配置 |
 | M4 | 试点与普通用户分别 8 和 7 项工具。RLS 只返回本人订单，状态匹配及不匹配、伪造头、缓存工具越权调用、写入拒绝、Order 与 Generic 审计关联均通过。委托、网关分别滚动重启后原会话仍可读取 |

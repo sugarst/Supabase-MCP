@@ -41,7 +41,9 @@ public class OrderGrantTests
     {
         var grant = new Claim("order_grant", new string('f', 64));
         Assert.Null(OrderGrant.Bind(Principal([.. Valid(), grant]), "exchange"));
-        Assert.NotNull(OrderGrant.Bind(Principal(grant), null));
+        Assert.Null(OrderGrant.Bind(Principal(grant), null));
+        Assert.Null(OrderGrant.Bind(Principal(Valid()), null));
+        Assert.Null(OrderGrant.Bind(Principal(Valid()), " "));
         Assert.Null(OrderGrant.Bind(Principal(grant, grant), null));
         Assert.Null(OrderGrant.Bind(Principal(new Claim("order_grant", "invalid")), null));
     }

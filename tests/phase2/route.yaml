@@ -1,4 +1,4 @@
-# Standalone aigw run fixture. All credentials and the local JWKS are generated per run.
+# Historical controller fixture. routes.py replaces both placeholder endpoints before applying.
 apiVersion: aigateway.envoyproxy.io/v1beta1
 kind: MCPRoute
 metadata: {name: phase2, namespace: default}
@@ -72,14 +72,14 @@ kind: Backend
 metadata: {name: generic, namespace: default}
 spec:
   endpoints:
-    - fqdn: {hostname: broker.test, port: 8080}
+    - fqdn: {hostname: generic.invalid, port: 8080}
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: Backend
 metadata: {name: order, namespace: default}
 spec:
   endpoints:
-    - fqdn: {hostname: order.test, port: 8080}
+    - fqdn: {hostname: order.invalid, port: 8080}
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass
