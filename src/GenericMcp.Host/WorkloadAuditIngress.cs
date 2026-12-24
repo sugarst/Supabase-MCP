@@ -5,26 +5,40 @@ using GenericMcp.Core.RateLimiting;
 
 namespace GenericMcp.Host;
 
-internal static class OrderAuditIngress
+internal static class WorkloadAuditIngress
 {
     // Nothing is mapped on the regular MCP listener. Binding 8082 is a separate opt-in.
-    internal static void UseOrderAudit(this WebApplication app, string key, IAuditSink audit)
+    internal static void UseWorkloadAudit(this WebApplication app, IAuditSink audit)
     {
-        if (key.Length != 64 || !key.All(char.IsAsciiHexDigit) || audit is not PostgresAuditSink sink)
-            throw new InvalidOperationException("Order audit requires a separate workload key and PostgreSQL audit.");
-        var expected = Encoding.ASCII.GetBytes("Bearer " + key);
+        var registry = new Dictionary<string, (string Service, string Tool, byte[] Proof)>(StringComparer.Ordinal);
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void Register(string service, string? tool, string? key)
+        {
+            if (service is "generic" || !System.Text.RegularExpressions.Regex.IsMatch(service, @"^[a-z][a-z0-9]{0,23}\z")
+                || !System.Text.RegularExpressions.Regex.IsMatch(tool ?? "", @"^[a-z][a-z0-9_]{0,63}\z")
+                || key is not { Length: 64 } || !key.All(char.IsAsciiHexDigit) || !keys.Add(key))
+                throw new InvalidOperationException("Invalid audit workload or reused key.");
+            registry.Add("/internal/" + service + "-audit", (service, tool!, Encoding.ASCII.GetBytes("Bearer " + key)));
+        }
+        if (app.Configuration["Audit:OrderIngressKey"] is { } legacy)
+            Register("order", "check_order", legacy);
+        foreach (var item in app.Configuration.GetSection("Audit:Workloads").GetChildren())
+            Register(item.Key, item["Tool"], item["Key"]);
+        if (registry.Count == 0) return;
+        if (audit is not PostgresAuditSink sink)
+            throw new InvalidOperationException("Workload audit requires PostgreSQL audit.");
         var limiter = app.Services.GetRequiredService<IRateLimiter>();
         var development = app.Environment.IsDevelopment();
         app.MapWhen(ctx => ctx.Connection.LocalPort == 8082, branch => branch.Run(async context =>
         {
             var request = context.Request;
-            if ((!request.IsHttps && !development) || request.Path != "/internal/order-audit" ||
+            if ((!request.IsHttps && !development) || !registry.TryGetValue(request.Path.Value ?? "", out var workload) ||
                 !HttpMethods.IsPost(request.Method))
             {
                 context.Response.StatusCode = 404;
                 return;
             }
-            if (!CryptographicOperations.FixedTimeEquals(expected, Encoding.UTF8.GetBytes(request.Headers.Authorization.ToString())))
+            if (!CryptographicOperations.FixedTimeEquals(workload.Proof, Encoding.UTF8.GetBytes(request.Headers.Authorization.ToString())))
             {
                 context.Response.StatusCode = 401;
                 return;
@@ -35,7 +49,7 @@ internal static class OrderAuditIngress
                 return;
             }
             var ct = context.RequestAborted;
-            using var lease = await limiter.AcquireAsync("workload/order-audit", ct);
+            using var lease = await limiter.AcquireAsync("workload/" + workload.Service + "-audit", ct);
             if (!lease.IsAcquired) { context.Response.StatusCode = 429; return; }
             ReadAuditResult? value;
             try { value = await request.ReadFromJsonAsync<ReadAuditResult>(ct); }
@@ -47,7 +61,7 @@ internal static class OrderAuditIngress
                 context.Response.StatusCode = 400;
                 return;
             }
-            await sink.RecordOrderAsync(value, ct);
+            await sink.RecordWorkloadAsync(workload.Service, workload.Tool, value, ct);
             context.Response.StatusCode = 204;
         }));
     }

@@ -124,8 +124,7 @@ builder.Services.AddToolCatalog(features);
 
 var app = builder.Build();
 var audit = app.Services.GetRequiredService<IAuditSink>();
-if (app.Configuration["Audit:OrderIngressKey"] is { } ingressKey)
-    app.UseOrderAudit(ingressKey, audit);
+app.UseWorkloadAudit(audit);
 var pathBase = builder.Configuration["Mcp:PathBase"]?.TrimEnd('/') ?? "";
 if (pathBase.Length > 0 && (!pathBase.StartsWith('/') || pathBase.Length == 1 ||
     !pathBase.Skip(1).All(c => char.IsAsciiLetterOrDigit(c) || c == '-')))

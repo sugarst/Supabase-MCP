@@ -9,6 +9,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
     internal static readonly string[] Reads = ["list_tables", "list_views", "describe_table", "get_orders",
         "list_orders", "count_orders", "export_orders_csv"];
     internal static bool Write(string? tool) => tool is "insert_orders" or "update_orders" or "delete_orders";
+    private static bool Privileged(string? tool) => Write(tool) || tool == "get_order_operation";
 
     internal async Task Link(Login user, JsonElement body, CancellationToken ct)
     {
@@ -23,6 +24,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         await state.Check("link", new
         {
             id, user.Principal, actor.Account, actor.Actor, login = user.LoginKey, until,
+            reverify = body.Field("reverify").ValueKind == JsonValueKind.True,
             idle = cfg.Renew ? 1800 : 300, @sealed = vault.Seal("data/" + id, data)
         }, ct, 409);
     }
@@ -37,6 +39,13 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
     internal async Task Unlink(Login user, CancellationToken ct) =>
         _ = await state.Try("unlink", new { user.Principal, login = user.LoginKey }, ct);
 
+    private async Task VerifyActor(Login user, Session session, string access, CancellationToken ct)
+    {
+        if ((await identity.Account(access, ct)).Actor == session.Actor) return;
+        await state.Try("suspend", new { session.Id, user.Principal, login = user.LoginKey }, CancellationToken.None);
+        throw new Rejected();
+    }
+
     internal async Task<(Session Session, Credentials Data)> Current(Login user, Guid? pinned, CancellationToken ct)
     {
         for (int i = 0; i < 50; i++)
@@ -46,6 +55,8 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
             var data = vault.Open<Credentials>("data/" + session.Id, session.Sealed);
             if (session.Busy)
             {
+                if (i == 0 && await state.Try("abandon", new { session.Id, user.Principal, login = user.LoginKey }, ct))
+                    throw new Rejected();
                 await Task.Delay(100, ct);
                 continue;
             }
@@ -58,7 +69,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
                 try
                 {
                     var rotated = await identity.Authenticate(new { refresh_token = data.Refresh }, true, ct);
-                    Require((await identity.Account(rotated.Access, ct)).Actor == session.Actor);
+                    await VerifyActor(user, session, rotated.Access, ct);
                     await state.Check("rotate", new { session.Id, user.Principal, login = user.LoginKey, session.Generation,
                         lease, @sealed = vault.Seal("data/" + session.Id, rotated) }, ct);
                     return (session with { Generation = session.Generation + 1 }, rotated);
@@ -69,7 +80,8 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
                     throw;
                 }
             }
-            Require(data.Exp > identity.Now && (await identity.Account(data.Access, ct)).Actor == session.Actor);
+            Require(data.Exp > identity.Now);
+            await VerifyActor(user, session, data.Access, ct);
             return (session, data);
         }
         throw new Rejected(503);
@@ -99,15 +111,18 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         var parameters = body.Field("params");
         var name = method == "tools/call" ? parameters.Need("name") : null;
         var generic = name?.StartsWith("generic__", StringComparison.Ordinal) == true ? name[9..] : null;
+        if (request.Headers.TryGetValue("mcp-method", out var mirror)) Require(mirror == method, 400);
+        if (request.Headers.TryGetValue("mcp-name", out var mirroredName))
+            Require(name != null && mirroredName == name, 400);
         if (name != null)
         {
-            Require(generic != null ? Reads.Contains(generic) || Write(generic) :
+            Require(generic != null ? Reads.Contains(generic) || Privileged(generic) :
                 cfg.Rules.Any(r => r.Tool == name && r.Allows(user)));
             await state.Check("quota", new { session.Actor, limit = cfg.Limit }, ct, 429);
         }
+        if (Privileged(generic)) Require(cfg.Writes && user.CanWrite);
         if (Write(generic))
         {
-            Require(cfg.Writes && user.CanWrite);
             const string version = "2026-07-28";
             Require(request.Headers["mcp-protocol-version"] == version && request.Headers["mcp-method"] == method &&
                 request.Headers["mcp-name"] == name &&
@@ -170,7 +185,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
                 rule.Verify(parameters, g.Argument);
             }
             else Require(g.Tool == "generic__" + tool && g.Fingerprint == Fingerprint(parameters) &&
-                         (Reads.Contains(tool) || (Write(tool) && cfg.Writes)));
+                         (Reads.Contains(tool) || (Privileged(tool) && cfg.Writes)));
             await state.Check("consume", new { digest, row.Id, g.Principal, login = g.LoginKey }, ct);
         }
         else Require(method is "server/discover" or "initialize" or "notifications/initialized" or "ping" ||
@@ -179,7 +194,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         var user = await identity.Inspect(g.Bearer, ct);
         Require(user.Principal == g.Principal && user.LoginKey == g.LoginKey && user.Subject == g.Subject &&
                 (rule == null || rule.Allows(user)));
-        if (call && Write(parameters.Text("name"))) Require(user.CanWrite);
+        if (call && Privileged(parameters.Text("name"))) Require(user.CanWrite);
         var (session, data) = await Current(user, row.Id, ct);
         Require(session.Generation == g.Generation);
         await state.Check("live", new { digest, row.Id, g.Principal, g.Generation, login = g.LoginKey, call }, ct);

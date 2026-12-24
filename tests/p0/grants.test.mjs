@@ -36,10 +36,20 @@ createServer((req,res)=>{
     lookups++;
     res.end();
 }).listen(19081,'127.0.0.1');
-await import('../../src/GenericMcp.Delegation/server.mjs');
+import {verifyEntry} from './entry-contract.mjs';
+await import('./legacy/server.mjs');
 const send=async(path,headers,body)=> (await client('http://127.0.0.1:'+path,{method:'POST',
     headers:{'content-type':'application/json',...headers},body:JSON.stringify(body)})).status;
 const external={authorization:'Bearer '+bearer};
+test('shared HTTP entry contract',async()=>{
+    await verifyEntry(assert,async(path,body,opts={})=>{
+        const res=await client('http://127.0.0.1:8081'+path,{method:opts.method??'POST',
+            headers:{'content-type':'application/json',...(!opts.anonymous?external:{}),...opts.headers},
+            body:body && JSON.stringify(body)});
+        await res.arrayBuffer();
+        return res.status;
+    },{email:'user@example.invalid',password:random()});
+});
 const call=(name,args)=>({jsonrpc:'2.0',method:'tools/call',params:{name,arguments:args}});
 async function issue(){
     assert.equal(await send('8081/mcp',external,call('order__check_order',{orderId:id,expectedStatus:'paid'})),200);

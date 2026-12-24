@@ -77,9 +77,8 @@ app.Run(async context =>
     {
         if (!redeem && req.Method == "GET" && req.Path == "/healthz")
         {
-            await using var check = app.Services.GetRequiredService<NpgsqlDataSource>().CreateCommand(
-                "select has_function_privilege(current_user,'mcp_identity.apply(text,jsonb)','execute')");
-            Require(await check.ExecuteScalarAsync(ct) is true, 503);
+            var vault = app.Services.GetRequiredService<Vault>();
+            await app.Services.GetRequiredService<State>().Check("keys", new { ids = vault.KeyIds }, ct, 503);
             res.StatusCode = 204;
             return;
         }

@@ -25,6 +25,19 @@ public sealed class ContractTests
     }
 
     [Fact]
+    public void ReadinessAdvertisesOnlyConfiguredKeyIds()
+    {
+        var current = Key();
+        var previous = Key();
+        var ring = new Vault(current, previous);
+        Assert.Equal(2, ring.KeyIds.Count());
+        Assert.Contains(Vault.Hash(current), ring.KeyIds);
+        Assert.Contains(Vault.Hash(previous), ring.KeyIds);
+        Assert.DoesNotContain(current, ring.KeyIds);
+        Assert.DoesNotContain(Vault.Hash(previous), new Vault(current).KeyIds);
+    }
+
+    [Fact]
     public void ConfirmationBindsAllFieldsAndIgnoresDictionaryOrder()
     {
         static string Fingerprint(string source) => Delegation.Fingerprint(JsonSerializer.Deserialize<JsonElement>(source));

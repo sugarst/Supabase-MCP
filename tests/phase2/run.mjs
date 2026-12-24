@@ -162,7 +162,7 @@ try {
             AUTH_URL:url,EXCHANGE_CLIENT:'exchange',WEB_CLIENT:'desktop',ENABLE_MRTR:String(process.env.MCP_MRTR==='1'),
             GATEWAY:'https://lab:30443/mcp',GENERIC:'https://api:4443/data',NODE_EXTRA_CA_CERTS:'/identity/ca.crt',
             SECRETS_DIRECTORY:'/identity',CERTIFICATE_DIRECTORY:'/identity'},['--entrypoint','node','--user','1654',
-            ...mounted('adapter'),...mount('src/GenericMcp.Delegation/server.mjs','/adapter.mjs')],['/adapter.mjs']);
+            ...mounted('adapter'),...mount('tests/p0/legacy/server.mjs','/adapter.mjs')],['/adapter.mjs']);
     }else start('broker.test',inspector,{SESSIONS:json(users),PUBLIC_KEYS:publicKeys},
         ['--entrypoint','node',...mount('tests/phase2/broker.mjs','/broker.mjs')],['/broker.mjs']);
     const base={SSL_CERT_FILE:'/cert',DOTNET_ENVIRONMENT:'Development',Logging__LogLevel__Default:'Warning',

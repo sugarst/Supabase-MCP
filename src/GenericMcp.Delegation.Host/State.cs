@@ -32,6 +32,7 @@ internal sealed class Vault
 {
     private readonly Dictionary<string, byte[]> keys;
     private readonly string active;
+    internal IEnumerable<string> KeyIds => keys.Keys;
 
     public Vault(string current, string? previous = null)
     {
