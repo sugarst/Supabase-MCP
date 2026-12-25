@@ -1,11 +1,9 @@
 // Protected operator input only. Render from a verified archive. Never rewrite it or activate SQL.
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {parseAllDocuments} from 'yaml';
 import {strictJson} from './sources.mjs';
-import {verified} from './delivery.mjs';
+import {checkedRender,verified} from './delivery.mjs';
 
 // Keep Deployment spec hashes interoperable with business_release.deployment_spec.
 const hash = value => createHash('sha256').update(JSON.stringify(value,(_,v)=>
@@ -18,12 +16,7 @@ export function implementation({directory,manifest,environment,epoch,sdk}, appro
   const {policy,identity,contracts,images,manifest:archive} = verified(directory,manifest);
   assert(/^[a-z][a-z0-9-]{0,47}$/.test(environment));
   assert(epoch===null || Number.isSafeInteger(epoch) && epoch>=0);
-  const raw = execFileSync('kubectl',['kustomize',directory],{encoding:'utf8'});
-  verified(directory,manifest);
-  const objects = parseAllDocuments(raw).map(doc=>{
-    assert(!doc.errors.length && !doc.warnings.length);
-    return doc.toJS({maxAliasCount:100});
-  });
+  const {objects,isolation}=checkedRender(directory,manifest,{identity,manifest:archive});
   const services = Object.create(null);
   const normalized = structuredClone(objects);
   for (const workload of identity.workloads) {
@@ -44,7 +37,7 @@ export function implementation({directory,manifest,environment,epoch,sdk}, appro
       contract:hash(rules.map(r=>contracts[r.tool])),rights:hash({rules,workload})};
   }
   sameKeys(services,sdk);
-  const state = {environment,manifest,epoch,revision:policy.revision,active:archive.sha256['delegation.json'],
+  const state = {environment,manifest,isolation,epoch,revision:policy.revision,active:archive.sha256['delegation.json'],
     platform:hash(normalized),services:{...services}};
   if (approved) {
     // The protected ledger already checked compatibility and plan approval. Independently

@@ -8,6 +8,8 @@ import {z} from 'zod';
 import {loadSources, output, strictJson} from './sources.mjs';
 import {compile, policies, routeAndProxy, shadowOverlay} from './release.mjs';
 
+import {budget,capacity} from './isolation.mjs';
+
 const root = resolve(import.meta.dirname,'../..');
 const read = name => readFileSync(resolve(root,name),'utf8').replaceAll('\r\n','\n');
 const json = obj => JSON.stringify(obj,null,2)+'\n';
@@ -42,7 +44,7 @@ const dataProfile = z.strictObject({
 });
 const plan = z.strictObject({
   data:dataSchema,
-  contracts:z.array(contract),
+  contracts:z.array(contract.extend({isolation:z.literal('read-v1')})),
   releases:z.array(z.strictObject({revision:z.int().positive().max(2147483647),services:z.array(service)})).min(1)
 });
 
@@ -180,7 +182,7 @@ function auditSql(pairs,remove=false) {
 export function releases(input, images) {
   const {contracts,releases} = plan.parse(input.spec);
   distinct(contracts.map(c=>c.service));
-  const registry = new Map(contracts.map(c=>[c.service,bind(input.policy,c,input.snapshots.get(c.service))]));
+  const registry = new Map(contracts.map(({isolation,...c})=>[c.service,bind(input.policy,c,input.snapshots.get(c.service))]));
   let previous = [], last = 0;
   return releases.map(({revision,services:selection})=>{
     assert(revision>last,'a rollback also needs a fresh revision');
@@ -224,6 +226,7 @@ export function releases(input, images) {
       'prepare.sql':auditSql(pairs),'after-drain.sql':auditSql(retired,true),
       ...routeAndProxy(services,tools,scopes),'policies.yaml':policies(names)
     };
+    files['isolation.json']=json(capacity(names));
     render(files,names,pairs,images);
     // Optional WorkBuddy discovery must work from the standalone release archive.
     for (const script of ['discover.mjs','oauth.mjs'])
@@ -283,6 +286,17 @@ function render(files,names,pairs,images) {
     }
     item.patch = stringify(patch);
   }
+  // The governed profile reserves capacity once, independently of business rule releases.
+  const identityKeys=['Supabase__AnonKey','Auth__Supabase__Issuer','Supabase__Url',
+    'Database__ReadOnlyConnectionString','Audit__ConnectionString','Audit__CorrelationKey'];
+  sidecar.patches.push({patch:stringify({apiVersion:'apps/v1',kind:'Deployment',metadata:{name:'generic'},
+    spec:{template:{spec:{
+      volumes:[{name:'keys',secret:{items:identityKeys.map(key=>({key,path:key}))}}],
+      containers:[
+      {name:'generic',env:[{name:'RateLimit__Enabled',value:'true'},
+        {name:'RateLimit__PermitsPerMinute',value:String(budget.genericPerMinute)}]},
+      {name:'postgrest',env:[{name:'PGRST_DB_POOL',value:String(budget.pool)}]}
+    ]}}}})});
   for (const name of names) {
     const local = pairs.filter(p=>p.service===name);
     files[name+'.conf'] = template('service.conf').replaceAll('__SERVICE__',name)

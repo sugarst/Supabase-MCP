@@ -42,7 +42,9 @@ spec:
           env:
             - {name: SSL_CERT_FILE, value: "/tls/ca.crt"}
             - {name: SecretsDirectory, value: "/identity"}
-            - {name: RateLimit__MaxConcurrent, value: "16"}
+            - {name: RateLimit__Enabled, value: "true"}
+            - {name: RateLimit__MaxConcurrent, value: "1"}
+            - {name: RateLimit__PermitsPerMinute, value: "12"}
             - {name: Logging__LogLevel__Default, value: "Warning"}
             - {name: ASPNETCORE_URLS, value: "http://127.0.0.1:8181"}
             - {name: Delegation__Endpoint, value: "https://order:8444/mcp"}
@@ -68,6 +70,16 @@ spec:
         - name: tls
           secret: {secretName: order-tls, defaultMode: 0440}
         - name: keys
-          secret: {secretName: order-env, defaultMode: 0440}
+          secret:
+            secretName: order-env
+            defaultMode: 0440
+            # KeyPerFile takes precedence over env. Only project identity settings.
+            items:
+              - {key: Delegation__Issuer, path: Delegation__Issuer}
+              - {key: Delegation__JwksUrl, path: Delegation__JwksUrl}
+              - {key: Delegation__ExchangeClient, path: Delegation__ExchangeClient}
+              - {key: Delegation__WorkloadKey, path: Delegation__WorkloadKey}
+              - {key: Audit__OrderIngressKey, path: Audit__OrderIngressKey}
         - name: edge
           configMap: {name: order-edge}
+
