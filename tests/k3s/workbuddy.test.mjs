@@ -6,15 +6,16 @@ import { readFileSync } from 'node:fs';
 
 const protocolVersion = '2025-06-18';
 const tokens = n => ({ access_token: 'access-' + n, refresh_token: 'refresh-' + n, expires_in: 600 });
-async function fixture(t) {
+async function fixture(t, resource = null) {
   const s = { time: 0, rotations: 0, sessions: 0, calls: 0, ready: 0, errors: [] };
   const origin = 'https://example.invalid';
-  const bridge = createBridge({origin, tokens: tokens(0), now: () => s.time,
+  const bridge = createBridge({origin, resource, tokens: tokens(0), now: () => s.time,
     async request(url, opts) {
       assert.equal(opts.redirect, 'error');
       if (url === origin + '/realms/mcp-pilot/protocol/openid-connect/token') {
         assert.equal(opts.body.get('refresh_token'), tokens(s.rotations).refresh_token);
         assert.equal(opts.body.get('grant_type'), 'refresh_token');
+        assert.equal(opts.body.get('resource'),resource);
         assert.equal(opts.body.get('client_id'), 'desktop');
         s.rotations++;
         if (s.lost) throw Error('lost response');
@@ -69,6 +70,14 @@ test('every frozen read is forwarded and can recover from a single missing sessi
   assert.equal(s.calls, tools.length * 2);
   assert.equal((await s.rpc('tools/call', {name: 'generic__get_unregistered'})).status, 403);
   assert.equal(s.calls, tools.length * 2);
+});
+
+test('use the approved resource on refresh and refuse mismatched audiences', async t => {
+  const s = await fixture(t,'https://example.invalid/mcp');
+  s.time += 550000;
+  assert.equal((await s.rpc()).status,200);
+  assert.equal(s.rotations,1);
+  assert.throws(() => createBridge({origin:'https://example.invalid', resource:'https://other.invalid/mcp', tokens:tokens(0)}));
 });
 
 test('rotate once, reconnect using negotiated protocol and retain the local session', async t => {

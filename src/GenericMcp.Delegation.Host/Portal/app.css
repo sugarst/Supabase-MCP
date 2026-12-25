@@ -1,0 +1,73 @@
+:root{color-scheme:light;--ink:#102d33;--muted:#546970;--line:#d9e4e3;--green:#006c5b;--red:#a1292c}
+*{box-sizing:border-box}
+body{margin:0;background:#f3f7f6;color:var(--ink);font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+[hidden]{display:none!important}
+.wrap{max-width:1040px;margin:auto;padding:0 28px}
+header{background:#102d33;color:white}
+.bar,.actions,.brand,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.bar{justify-content:space-between}
+header .bar{height:74px;justify-content:flex-start}
+.brand{font-size:19px;letter-spacing:-.4px}
+svg{color:#62e1bb}
+header .muted{color:#bbd1ce;border-left:1px solid #456466;padding-left:14px}
+#environment{margin-left:auto;color:#9aebd3;font:14px monospace}
+main.wrap{padding-top:42px;padding-bottom:60px}
+h1,h2,h3,p{margin:0}
+h1{font-size:32px;line-height:1.35;margin:6px 0}
+h2{font-size:20px}
+h3{font-size:16px;margin-top:24px}
+small{font-size:13px;color:var(--muted)}
+small:has(+h1){font-size:12px;font-weight:700;color:var(--green);letter-spacing:2px}
+p{color:var(--muted);margin:6px 0 16px}
+button,a,input{font:inherit;border-radius:8px}
+button,a{font-weight:600;cursor:pointer}
+button,a.primary{display:inline-block;border:1px solid #cddada;padding:8px 16px;background:white;color:var(--ink);text-decoration:none}
+button:hover{border-color:var(--green);color:var(--green)}
+.primary{background:var(--green);border-color:var(--green);color:white}
+.primary:hover{background:#005647;color:white}
+button:disabled{cursor:default;opacity:.5}
+.danger{color:var(--red)}
+a{color:var(--green)}
+:focus-visible{outline:3px solid #d09236;outline-offset:3px}
+section,dialog{background:white;border:1px solid var(--line);border-radius:15px;padding:26px;margin-top:16px}
+#welcome{display:grid;grid-template-columns:1.5fr 1fr;padding:0;overflow:hidden;margin:7vh auto}
+.intro,.steps{padding:8%}
+.intro p{max-width:25em;margin:18px 0 30px}
+.steps{background:#dcf3ed;display:grid;align-content:center}
+.steps p{margin-left:34px}
+.overview,.fields,#options{display:grid;gap:18px}
+.overview{grid-template-columns:repeat(4,1fr)}
+.overview strong,label{display:block}
+.overview strong{margin-top:5px;overflow-wrap:anywhere}
+.endpoint{margin:0;background:#edf5f3;padding:14px 24px}
+code{font:14px/1.65 ui-monospace,monospace;overflow-wrap:anywhere}
+nav{margin-top:22px;border-bottom:1px solid var(--line)}
+nav button{border:0;background:none;border-radius:0;padding:12px 8px;color:var(--muted)}
+nav [aria-pressed=true]{box-shadow:inset 0 -3px var(--green);color:var(--green)}
+.fields,#options{grid-template-columns:1fr 1fr;margin:15px 0}
+#credentials{display:flex;gap:12px;align-items:end;flex-wrap:wrap}
+#credentials label{flex:1;min-width:180px}
+input:not([type=checkbox]){display:block;width:100%;padding:10px 12px;border:1px solid #bccdcb;margin-top:6px}
+input[type=checkbox]{width:17px;height:17px;accent-color:var(--green)}
+#options{gap:10px}
+#options label{display:flex;align-items:center;gap:12px;border:1px solid var(--line);padding:12px;border-radius:10px;cursor:pointer;overflow-wrap:anywhere}
+#options label:has(:checked){background:#e8faf4;border-color:#008671}
+#options small{display:block}
+article,#events div{border-top:1px solid var(--line);padding:16px 0;margin-top:10px;overflow-wrap:anywhere}
+article p,#events div{margin-bottom:6px;font-size:14px}
+article strong{font-size:17px}
+aside{padding:24px 4px}
+aside p{margin-bottom:0}
+#notice{color:#7a4910;background:#fff1d7;padding:12px 16px;border-radius:8px;margin-bottom:20px}
+#notice:empty{display:none}
+dialog{width:min(540px,94vw);margin:auto;color:var(--ink)}
+dialog::backdrop{background:#071e26a6}
+#value{display:block;padding:16px;background:#eff6f4;border-radius:8px;user-select:all}
+@media(max-width:700px){
+.wrap{padding:0 14px}main.wrap{padding-top:20px}h1{font-size:26px}
+section{padding:17px}header .muted{display:none}
+header .bar{height:auto;padding-block:14px;gap:8px}.brand{font-size:16px}
+.overview{grid-template-columns:1fr 1fr}#welcome,.fields,#options{grid-template-columns:1fr}
+#credentials{display:grid}nav{gap:5px}nav button{padding-inline:4px}
+button{padding:8px 12px}#environment{font-size:12px}
+}

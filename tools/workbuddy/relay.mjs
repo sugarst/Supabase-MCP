@@ -30,8 +30,9 @@ function matches(actual, expected) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-export function createBridge({ origin, tokens, request = fetch, now = Date.now }) {
+export function createBridge({ origin, resource = null, tokens, request = fetch, now = Date.now }) {
   if (new URL(origin).origin !== origin || !origin.startsWith('https://')) reject(400);
+  if (resource !== null && resource !== origin + '/mcp') reject(400);
   const policy = clientPolicy();
   const reads = new Set(policy.tools), retry = new Set(policy.retryOnSession404);
   const localKey = random(), sessions = new Map();
@@ -60,7 +61,7 @@ export function createBridge({ origin, tokens, request = fetch, now = Date.now }
     try {
       const response = await send('/realms/mcp-pilot/protocol/openid-connect/token', {
         method: 'POST', body: new URLSearchParams({
-          grant_type: 'refresh_token', client_id: 'desktop', refresh_token: current.refresh
+          grant_type: 'refresh_token', client_id: 'desktop', refresh_token: current.refresh, ...(resource ? {resource} : {})
         })
       });
       if (!response.ok) { await discard(response); reject(401); }

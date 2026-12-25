@@ -22,7 +22,7 @@ public sealed class IdentityTests
         }
     }
 
-    private static Identity Setup(bool renew, Func<object> claims)
+    private static Identity Setup(bool renew, Func<object> claims, bool discovery = false)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -31,6 +31,18 @@ public sealed class IdentityTests
             ["WEB_CLIENT"] = "desktop", ["RENEW_SESSIONS"] = renew.ToString(),
             ["RULES"] = """[{"service":"review","audience":"review-mcp","scope":"review.read","tool":"review__visible","from":"item","target":"get_orders"}]"""
         }).Build();
+        if (discovery)
+        {
+            config["CATALOG_MODE"] = "enforce";
+            config["CATALOG_FILE"] = HttpFixture.ReleaseFile;
+            config["CATALOG_SHA256"] = Vault.Hash(File.ReadAllText(HttpFixture.ReleaseFile));
+            config["CATALOG_APPROVED_SHA256"] = config["CATALOG_SHA256"];
+            config["GENERIC"] = "https://generic.invalid/mcp";
+            config["CAPABILITIES"] = "https://generic.invalid/internal/capabilities";
+            config["OAUTH_DISCOVERY_ENABLED"] = "true";
+            config["OAUTH_ADDITIONAL_CLIENTS"] = "native";
+            config["GATEWAY_TOKEN_AUDIENCE"] = "https://router.invalid/mcp";
+        }
         return new Identity(new Settings(config), new Stub(claims), TimeProvider.System);
     }
 
@@ -56,6 +68,36 @@ public sealed class IdentityTests
             var failure = await Assert.ThrowsAsync<Rejected>(() => service.Inspect("token", ct));
             Assert.Equal(403, failure.Status);
         }
+    }
+
+    [Fact]
+    public async Task DiscoveryDistinguishesInvalidAuthenticationFromMissingScope()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        foreach (var claims in new[] { Claims(active:false), Claims(exp:1), Claims(client:"unregistered"),
+            Claims(aud:["exchange"]), Claims(aud:[Resource,"exchange","https://router.invalid/mcp"]) })
+        {
+            var auth = Setup(true, () => claims, true);
+            Assert.Equal(401, (await Assert.ThrowsAsync<Rejected>(() => auth.Inspect("token",ct))).Status);
+        }
+        var missing = Setup(true, () => Claims(scope:"openid"), true);
+        var rejected = await Assert.ThrowsAsync<Rejected>(() => missing.Inspect("token",ct));
+        Assert.Equal(403,rejected.Status);
+        Assert.Equal("generic.read",rejected.RequiredScope);
+    }
+
+    [Fact]
+    public async Task NativeLoginIsNotAManagementCredentialAndCannotReuseDesktopBindingSession()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = "native";
+        var auth = Setup(true, () => Claims(client:client), true);
+        var native = await auth.Inspect("token",ct);
+        Assert.Equal(403, (await Assert.ThrowsAsync<Rejected>(() => auth.Inspect("token",ct,management:true))).Status);
+        client = "desktop";
+        var desktop = await auth.Inspect("token",ct,management:true);
+        Assert.Equal(native.Principal,desktop.Principal);
+        Assert.NotEqual(native.LoginKey,desktop.LoginKey);
     }
 
     [Fact]

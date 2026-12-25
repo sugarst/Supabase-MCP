@@ -22,7 +22,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         Require(user.Exp > identity.Now && until > identity.Now);
         await state.Check("link", new
         {
-            id, user.Principal, actor.Account, actor.Actor, login = user.LoginKey, until,
+            id, user.Principal, user.AuthTime, actor.Account, actor.Actor, login = user.LoginKey, until,
             reverify = body.Field("reverify").ValueKind == JsonValueKind.True,
             idle = cfg.Renew ? 1800 : 300, @sealed = vault.Seal("data/" + id, data)
         }, ct, 409);
@@ -55,7 +55,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
             var data = vault.Open<Credentials>("data/" + session.Id, session.Sealed);
             if (session.Busy)
             {
-                if (i == 0 && await state.Try("abandon", new { session.Id, user.Principal, login = user.LoginKey }, ct))
+                if (user.Pat == null && i == 0 && await state.Try("abandon", new { session.Id, user.Principal, login = user.LoginKey }, ct))
                     throw new Rejected();
                 await Task.Delay(100, ct);
                 continue;
@@ -117,6 +117,12 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
             Require(method is "initialize" or "notifications/initialized" or "ping" or "tools/list" or "tools/call");
         var decision = cfg.Governed || name != null || method == "tools/list" || (cfg.Enforce && method == "initialize")
             ? await authorization.Evaluate(user, accountId, data.Access, "issue", name, null, ct) : null;
+        if (user.Pat != null)
+        {
+            Require(cfg.AcceptPat && cfg.Enforce && user.Source == AuthenticationSource.Delegated &&
+                user.Rights != null && (name == null || !Privileged(generic)));
+            if (decision != null) decision = TokenRight.Restrict(decision, user.Rights!, name);
+        }
         if (name != null)
         {
             Require(cfg.Enforce ? decision!.Tools.Contains(name) :
@@ -144,12 +150,17 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
             var digest = Vault.Hash(reference);
             var until = Math.Min(user.Exp, Math.Min(expiry, session.Until));
             Require(until > identity.Now);
+            var allowed = decision?.Tools.ToArray();
+            // One business call may authorize its approved dependency only inside
+            // this exact mTLS ticket. The public directory and direct ticket never gain it.
+            if (user.Pat != null && name != null && rule != null)
+                allowed = [rule.Tool, "generic__" + rule.Target];
             var grant = new Grant(session.Id, session.Generation, token, user.Principal, user.LoginKey, user.Subject, name,
                 rule?.Version, rule == null ? null : parameters.Field("arguments").Text(rule.From),
                 generic == null ? null : Fingerprint(parameters), cfg.ActiveDigest,
-                decision?.Tools.ToArray(), decision?.Resources,
-                cfg.Enforce ? name == null ? "discovery" : rule == null ? "direct" : "nested" : null, decision?.Epoch);
-            await state.Check("issue", new { digest, session.Id, user.Principal, login = user.LoginKey,
+                allowed, decision?.Resources,
+                cfg.Enforce ? name == null ? "discovery" : rule == null ? "direct" : "nested" : null, decision?.Epoch, user.Pat);
+            await state.Check("issue", new { digest, session.Id, user.Principal, user.Pat, login = user.LoginKey,
                 environment = cfg.EnvironmentName, policy = cfg.ActiveDigest, epoch = decision?.Epoch,
                 until, @sealed = vault.Seal("grant/" + digest, grant) }, ct);
         }
@@ -208,13 +219,20 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
             else Require(g.Tool == "generic__" + tool && g.Fingerprint == Fingerprint(parameters) &&
                          (cfg.Enforce ? g.Allowed?.Contains(g.Tool) == true :
                             Reads.Contains(tool) || (Privileged(tool) && cfg.Writes)));
-            await state.Check("consume", new { digest, row.Id, g.Principal, login = g.LoginKey,
+            await state.Check("consume", new { digest, row.Id, g.Principal, g.Pat, login = g.LoginKey,
                 environment = cfg.EnvironmentName, policy = cfg.ActiveDigest, g.Epoch }, ct);
         }
         else Require(method is "server/discover" or "initialize" or "notifications/initialized" or "ping" ||
                      (!nested && method == "tools/list"));
 
-        var user = await identity.Inspect(g.Bearer, ct);
+        Require(g.Pat == null || cfg.AcceptPat);
+        var user = g.Pat == null ? await identity.Inspect(g.Bearer, ct)
+            : await identity.InspectDelegated(g.Bearer, g.Principal, ct);
+        if (g.Pat != null)
+        {
+            Require(user.Has("offline_access") && g.LoginKey == "pat:" + g.Pat.Value.ToString("D"));
+            user = user with { LoginKey = g.LoginKey, Pat = g.Pat };
+        }
         Require(user.Principal == g.Principal && user.LoginKey == g.LoginKey && user.Subject == g.Subject &&
                 (rule == null || rule.Allows(user)));
         if (call && Privileged(parameters.Text("name"))) Require(user.CanWrite);
@@ -238,7 +256,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
                     effective.Resources, g.Epoch, cfg.Governed ? g.Release : null, cfg.Governed ? rule?.Tool : null, cfg.EnvironmentName);
             }
         }
-        await state.Check("live", new { digest, row.Id, g.Principal, g.Generation, login = g.LoginKey, call,
+        await state.Check("live", new { digest, row.Id, g.Principal, g.Pat, g.Generation, login = g.LoginKey, call,
             environment = cfg.EnvironmentName, policy = cfg.ActiveDigest, g.Epoch }, ct);
         Require(user.Exp > identity.Now && data.Exp > identity.Now);
         return (data.Access, nested || !cfg.Writes || !user.CanWrite, restriction);

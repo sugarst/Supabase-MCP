@@ -10,7 +10,7 @@ while (root != null && !File.Exists(Path.Combine(root.FullName, "GenericMcp.slnx
 if (root == null) throw new InvalidOperationException("Run from the source checkout.");
 var bin = Environment.GetEnvironmentVariable("MCP_PG_BIN") ?? throw new InvalidOperationException("Set MCP_PG_BIN.");
 var migration = Path.Combine(root.FullName, "docs", "migrations");
-foreach (var scenario in new[] { "inventory", "extension", "upgrade" })
+foreach (var scenario in new[] { "inventory", "extension", "upgrade", "governed" })
 {
     var temp = Directory.CreateTempSubdirectory("mcp-db-");
     var data = Path.Combine(temp.FullName, "pgdata");
@@ -67,6 +67,23 @@ foreach (var scenario in new[] { "inventory", "extension", "upgrade" })
 
         const string tests = "../../tests/DatabaseChecks/";
         await Sql(tests + "provider.sql");
+        if (scenario == "governed")
+        {
+            foreach (var line in File.ReadLines(Path.Combine(migration, "platform", "install.sql")))
+                if (line.StartsWith(@"\ir ", StringComparison.Ordinal) && !line.EndsWith("/024_identity_guard.sql", StringComparison.Ordinal) &&
+                    !line.EndsWith("/025_personal_tokens.sql", StringComparison.Ordinal) &&
+                    !line.EndsWith("/026_portal_sessions.sql", StringComparison.Ordinal))
+                    await Sql(Path.Combine("platform", line[4..].Trim()));
+            await Sql(tests + "governance.sql");
+            await Sql("024_identity_guard.sql");
+            await Sql("025_personal_tokens.sql");
+            await Sql("026_portal_sessions.sql");
+            await Sql(tests + "after-governed.sql");
+            await Sql(tests + "personal-tokens.sql");
+            await Sql(tests + "portal.sql");
+            Console.WriteLine("PASS identity cutover with pre-existing catalog, blocks and pending grant");
+            continue;
+        }
         if (scenario == "upgrade")
         {
             foreach (var file in new[] { "001_exposed_tables", "002_readonly_role", "003_rls_policies",
@@ -82,6 +99,9 @@ foreach (var scenario in new[] { "inventory", "extension", "upgrade" })
             await Sql(tests + "before-upgrade.sql");
             await Sql("022_platform_upgrade.sql");
             await Sql("023_catalog_governance.sql");
+            await Sql("024_identity_guard.sql");
+            await Sql("025_personal_tokens.sql");
+            await Sql("026_portal_sessions.sql");
             await Sql(tests + "after-upgrade.sql");
         }
         else
@@ -109,6 +129,9 @@ foreach (var scenario in new[] { "inventory", "extension", "upgrade" })
             await Sql(tests + "reconciliation.sql");
             await AuditCheck.Run(db, connection);
         }
+        await Sql(tests + "identity-guard.sql");
+        await Sql(tests + "personal-tokens.sql");
+        await Sql(tests + "portal.sql");
         await Sql(tests + "audit.sql");
         await Sql(tests + "governance.sql");
         await GovernanceCheck.Run(db, connection);

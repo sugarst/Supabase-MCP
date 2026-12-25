@@ -14,3 +14,6 @@
 \ir ../020_identity_upgrade.sql
 \ir ../022_platform_upgrade.sql
 \ir ../023_catalog_governance.sql
+\ir ../024_identity_guard.sql
+\ir ../025_personal_tokens.sql
+\ir ../026_portal_sessions.sql

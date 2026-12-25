@@ -24,6 +24,11 @@ if (expected !== example) assert(!access.includes(example + '/'));
 assert(access.includes('18764/mcp') && access.includes('TableAllowWrite') && access.includes('128.50'));
 assert(access.includes('3rd party check iframe') && access.includes('DELETE /pilot/session'));
 
+const oauth = pages.get(route('docs/MCP-统一认证-M4-OAuth自动发现与客户端接入.md'));
+assert(access.includes('-AutoDiscover') && access.includes('insufficient_scope'));
+assert(oauth.includes('/.well-known/oauth-protected-resource/mcp') && oauth.includes('GATEWAY_TOKEN_AUDIENCE'));
+assert(oauth.includes('OAUTH_DISCOVERY_ENABLED') && oauth.includes('DELETE /pilot/session'));
+
 let count = 0;
 for (const [path, html] of pages) {
   assert(pages.get(base + '/').includes('href="' + path + '"'), 'Missing navigation for ' + path);

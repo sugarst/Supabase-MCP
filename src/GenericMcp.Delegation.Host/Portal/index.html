@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>开发者门户 · Supabase MCP</title>
+<link rel="stylesheet" href="/console/app.css">
+<script type="module" src="/console/app.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <strong class="brand"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 29 9v14l-13 7-13-7V9Z M3 9l13 7 13-7M16 16v14M10 6l13 7v6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/></svg>Supabase MCP</strong>
+  <span class="muted">开发者门户</span><span id="environment"></span>
+  <button id="logout" hidden>退出门户</button>
+</div></header>
+<main class="wrap">
+<div id="notice" role="status">正在检查登录状态…</div>
+<section id="welcome" hidden>
+  <div class="intro"><small>DEVELOPER ACCESS</small><h1>连接你的 MCP 工具</h1>
+  <p>使用企业账号登录，验证数据身份，再为每个客户端单独创建一枚只读令牌。</p>
+  <a class="primary" href="/console/login">使用 Keycloak 登录　→</a></div>
+  <div class="steps"><b>01　验证身份</b><p>确认当前账号和租户</p>
+  <b>02　按需授权</b><p>选择允许使用的工具和数据表</p>
+  <b>03　连接客户端</b><p>复制一次性显示的 PAT，验证连接</p></div>
+</section>
+<div id="desk" hidden>
+  <div class="bar"><div><small>DEVELOPER ACCESS</small><h1>个人访问令牌</h1></div>
+  <a href="/console/login" id="fresh">重新登录</a></div>
+  <section class="overview">
+    <div><small>登录身份 · 短标识</small><strong id="identity"></strong></div>
+    <div><small>Supabase 账号</small><strong id="account"></strong></div>
+    <div><small>租户</small><strong id="tenant"></strong></div>
+    <div><small>长期委托</small><strong id="until"></strong></div>
+  </section>
+  <section class="bar endpoint"><code id="endpoint"></code><button id="copyUrl">复制地址</button></section>
+  <nav aria-label="管理功能">
+    <button data-page="tokens">我的令牌</button>
+    <button data-page="create">创建令牌</button>
+    <button data-page="access">授权与活动</button>
+  </nav>
+  <section id="proof" hidden>
+    <h2 id="proofTitle"></h2><p id="proofNote"></p>
+    <form id="credentials">
+    <label>Supabase 邮箱<input type="email" name="email" autocomplete="username" required></label>
+    <label>密码<input type="password" name="password" autocomplete="current-password" required></label>
+    <button class="primary">验证数据账号</button>
+    </form>
+  </section>
+  <section id="consent" hidden>
+    <h2>允许后台只读访问</h2>
+    <p>允许 MCP 在客户端离线时续期你的身份凭据，最长 30 天。仅在单独签发 PAT 并选定权限后才能使用。重新授权会断开现有 PAT 连接，请重新握手。</p>
+    <button id="authorize" class="primary">前往 Keycloak 授权</button>
+  </section>
+  <section id="tokens" hidden>
+    <div class="bar"><h2 id="count"></h2><button id="refresh">刷新列表</button></div>
+    <div id="list"></div>
+  </section>
+  <section id="create" hidden>
+    <h2>为一个客户端签发令牌</h2>
+    <form id="mint">
+      <div class="fields"><label>用途<input name="name" maxlength="64" required placeholder="例如 WorkBuddy 开发环境"></label>
+      <label>有效天数<input name="ttl" type="number" min="1" max="30" required value="7"></label></div>
+      <p id="deadline"></p>
+      <h3>工具与资源</h3><p>仅勾选需要的权限。嵌套读取仅供业务工具内部使用。</p>
+      <div id="options"></div>
+      <div class="bar"><strong id="selected"></strong><button class="primary" id="issue" disabled>创建 PAT</button></div>
+    </form>
+  </section>
+  <section id="access" hidden>
+    <h2>授权与活动</h2><p id="impact"></p>
+    <div class="actions"><button id="renew">重新授权</button><button class="danger" id="revokeAll">撤销全部个人委托</button></div>
+    <h3>最近活动</h3><div id="events"></div>
+  </section>
+  <aside><b>连接 WorkBuddy</b><p>选择 Streamable HTTP，粘贴上方地址，在 Bearer 栏仅填 PAT 原文。轮换后替换旧值，重新连接并刷新工具目录。退出门户不会撤销已签发的 PAT。</p></aside>
+</div>
+</main>
+<dialog id="secret" aria-labelledby="resultTitle">
+<h2 id="resultTitle">请立即保存令牌</h2>
+<p>完整 PAT 仅显示这一次。关闭后无法找回，请存入客户端的凭据栏。</p>
+<code id="value"></code>
+<p id="diagnosis" role="status"></p>
+<div class="actions"><button id="copy" class="primary">复制 PAT</button><button id="test">测试连接</button><button id="close">已保存，关闭</button></div>
+</dialog>
+</body></html>

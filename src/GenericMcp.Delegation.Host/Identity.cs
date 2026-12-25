@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 using static GenericMcp.Delegation.Rejected;
 
 namespace GenericMcp.Delegation;
@@ -17,7 +19,7 @@ internal static class Fields
             ? value.Field("aud").EnumerateArray().Select(a => a.GetString() ?? "").ToArray() : [value.Need("aud")];
 }
 
-internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimeProvider clock)
+internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimeProvider clock, IdentityGuard? guard = null)
 {
     internal long Now => clock.GetUtcNow().ToUnixTimeSeconds();
 
@@ -43,20 +45,103 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
         return Request(cfg.Issuer + "/protocol/openid-connect/" + path, new FormUrlEncodedContent(parameters), ct);
     }
 
-    internal async Task<Login> Inspect(string token, CancellationToken ct)
+    internal async Task<Credentials> AgentToken(Dictionary<string, string> fields, string principal, CancellationToken ct)
     {
+        Require(cfg.Personal);
+        fields.Add("client_id", cfg.Agent!);
+        fields.Add("client_secret", cfg.Required("DELEGATED_SECRET"));
+        var result = await Request(cfg.Issuer + "/protocol/openid-connect/token",
+            new FormUrlEncodedContent(fields), ct);
+        var access = result.Need("access_token");
+        var login = await InspectDelegated(access, principal, ct);
+        Require(login.Has("offline_access"));
+        return new(access, result.Need("refresh_token"), login.Exp);
+    }
+
+    internal Task<Login> InspectPortal(string token, CancellationToken ct)
+    {
+        Require(cfg.Portal);
+        return AuthenticateUser(token, AuthenticationSource.Portal, ct);
+    }
+
+    internal async Task<(string Access, Login Login)> PortalCode(string code, string verifier, string nonce, CancellationToken ct)
+    {
+        Require(cfg.Portal);
+        var endpoint = cfg.Issuer + "/protocol/openid-connect/";
+        var result = await Request(endpoint + "token", new FormUrlEncodedContent(new Dictionary<string,string>
+        {
+            ["client_id"] = cfg.PortalClient, ["client_secret"] = cfg.Required("PORTAL_SECRET"),
+            ["grant_type"] = "authorization_code", ["redirect_uri"] = cfg.Origin + "/console/login/callback",
+            ["code"] = code, ["code_verifier"] = verifier
+        }), ct);
+        var access = result.Need("access_token");
+        var login = await InspectPortal(access, ct);
+        var keys = new JsonWebKeySet((await Request(endpoint + "certs", null, ct)).GetRawText());
+        var validation = await new JsonWebTokenHandler().ValidateTokenAsync(result.Need("id_token"),
+            new TokenValidationParameters {
+                ValidIssuer = cfg.Issuer, ValidAudience = cfg.PortalClient,
+                ValidateIssuerSigningKey = true, IssuerSigningKeys = keys.GetSigningKeys(),
+                ValidAlgorithms = [SecurityAlgorithms.RsaSha256], ClockSkew = TimeSpan.Zero
+            });
+        Require(validation.IsValid && validation.SecurityToken is JsonWebToken id &&
+            id.Subject == login.Subject && id.Audiences.SequenceEqual([cfg.PortalClient]) &&
+            id.TryGetPayloadValue<string>("nonce", out var challenge) && challenge == nonce &&
+            id.TryGetPayloadValue<string>("azp", out var party) && party == cfg.PortalClient);
+        return (access, login);
+    }
+
+    internal Task<Login> Inspect(string token, CancellationToken ct, bool management = false) =>
+        AuthenticateUser(token, AuthenticationSource.OAuth, ct, management);
+
+    internal async Task<Login> InspectDelegated(string token, string owner, CancellationToken ct)
+    {
+        Require(cfg.Guarded && cfg.Agent != null);
+        var login = await AuthenticateUser(token, AuthenticationSource.Delegated, ct);
+        Require(login.Principal == owner);
+        return login;
+    }
+
+    private async Task<Login> AuthenticateUser(string token, AuthenticationSource source, CancellationToken ct, bool management = false)
+    {
+        Require(!token.StartsWith("mcp_pat_", StringComparison.OrdinalIgnoreCase), 401);
+        var client = source switch
+        {
+            AuthenticationSource.OAuth => cfg.Web,
+            AuthenticationSource.Portal => cfg.PortalClient,
+            AuthenticationSource.Delegated => cfg.Agent!,
+            _ => throw new Rejected()
+        };
         Require(token.Length is > 0 and < 16384 && !token.Any(char.IsWhiteSpace), 401);
         var c = await OAuth("token/introspect", new() { ["token"] = token }, ct);
-        Require(c.Field("active").ValueKind == JsonValueKind.True && c.Need("iss") == cfg.Issuer &&
-            (c.Text("azp") ?? c.Text("client_id")) == cfg.Web);
+        var discover = cfg.Discovery && source == AuthenticationSource.OAuth;
+        var invalid = discover ? 401 : 403;
+        var presenter = c.Text("azp") ?? c.Text("client_id");
+        if (discover && presenter != null && cfg.AdditionalClients.Contains(presenter))
+        {
+            Require(!management);
+            client = presenter;
+        }
+        Require(c.Field("active").ValueKind == JsonValueKind.True && c.Text("iss") == cfg.Issuer &&
+            presenter == client, invalid);
+        Require(!cfg.Discovery || c.Field("aud").ValueKind == JsonValueKind.Array, invalid);
         var aud = c.Audiences();
-        Require(aud.Contains(cfg.Resource) && aud.Contains(cfg.Exchange) && !cfg.Rules.Any(r => aud.Contains(r.Audience)));
+        Require(aud.Contains(cfg.Resource) && aud.Contains(cfg.Exchange) && !cfg.Rules.Any(r => aud.Contains(r.Audience)) &&
+            (!cfg.SignGateway || !aud.Contains(cfg.Required("GATEWAY_TOKEN_AUDIENCE"))), invalid);
         var sub = c.Need("sub");
         var principal = Vault.Key(cfg.Issuer, sub, cfg.Auth);
-        var user = new Login(principal, Vault.Key(principal, c.Need("sid"), cfg.Web, cfg.Resource,
-            cfg.Renew ? "" : Vault.Hash(token)), sub, c.Field("exp").GetInt64(), c.Need("scope"),
-            c.Text("pilot") == "enabled", c.Text("writer") == "enabled");
-        Require(user.Has("generic.read") && user.Exp > Now);
+        var authTime = c.Field("mcp_auth_time");
+        if (authTime.ValueKind == JsonValueKind.Undefined) authTime = c.Field("auth_time");
+        long timestamp = 0;
+        if (cfg.Guarded)
+            Require(authTime.ValueKind == JsonValueKind.Number && authTime.TryGetInt64(out timestamp) &&
+                    timestamp > 0 && timestamp <= Now + 5);
+        var user = new Login(principal, Vault.Key(principal, c.Need("sid"), client, cfg.Resource,
+            cfg.Renew ? "" : Vault.Hash(token)), sub, c.Field("exp").GetInt64(), c.Text("scope") ?? "",
+            c.Text("pilot") == "enabled", c.Text("writer") == "enabled" && source == AuthenticationSource.OAuth, timestamp, source);
+        Require(user.Exp > Now, invalid);
+        if (!user.Has("generic.read")) throw new Rejected(403, discover ? cfg.Candidate!.EntryScope : null);
+        if (cfg.Guarded)
+            await (guard ?? throw new Rejected(503)).Check(user, ct);
         return user;
     }
 
@@ -67,6 +152,14 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
         var account = Vault.Key(cfg.Auth, c.Need("id"));
         var tenant = c.Field("app_metadata").Field("tenant_id");
         return (account, Vault.Key(account, tenant.ValueKind == JsonValueKind.Undefined ? "null" : tenant.GetRawText()), c.Need("id"));
+    }
+
+    internal async Task<(string Mask, string Tenant)> Display(string access, CancellationToken ct)
+    {
+        var account = await Request(cfg.Auth + "/user", null, ct, true, access);
+        var email = account.Text("email");
+        return (email is { Length: > 0 } ? email[..1] + "***" : "已验证",
+            account.Field("app_metadata").Text("tenant_id") ?? "未设置");
     }
 
     internal async Task<Credentials> Authenticate(object fields, bool refresh, CancellationToken ct)

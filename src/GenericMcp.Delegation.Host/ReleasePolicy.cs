@@ -142,6 +142,8 @@ internal sealed class ReleaseAuthorization(Settings cfg, State state, IHttpClien
                     (rule.Table == null || result.Resources.Contains("public." + rule.Table)))
                     result.Tools.Add(rule.Tool);
 
+            if (cfg.Discovery && stage == "issue" && requested != null)
+                OAuthDiscovery.CheckScope(policy, user, requested, status, result);
             if (cfg.Enforce) return result with { Epoch = status?.Epoch };
             var previous = Delegation.Reads.Select(t => "generic__" + t)
                 .Concat(cfg.Rules.Where(r => r.Allows(user)).Select(r => r.Tool)).ToHashSet(StringComparer.Ordinal);
