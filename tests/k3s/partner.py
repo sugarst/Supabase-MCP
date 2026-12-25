@@ -8,26 +8,26 @@ import governed as g
 from governed import lab, m0, m1, m3, m4, OUT, read, load_plan, check_head
 
 
-def realm(config):
+def realm(config, service="partner"):
     g.realm(config)
-    config["clientScopes"].append(dict(name="partner.check", protocol="openid-connect",
+    config["clientScopes"].append(dict(name=service + ".check", protocol="openid-connect",
         attributes={"include.in.token.scope": "true"}))
     for client in config["clients"]:
         if client["clientId"] in ("desktop", m0.AGENT, "mcp-console", "exchange"):
-            client["optionalClientScopes"].append("partner.check")
+            client["optionalClientScopes"].append(service + ".check")
         if client["clientId"] == "exchange":
             mapper = copy.deepcopy(client["protocolMappers"][-1])
             assert mapper["config"]["included.client.audience"] == "inventory-mcp"
-            mapper["name"] = mapper["config"]["included.client.audience"] = "partner-mcp"
+            mapper["name"] = mapper["config"]["included.client.audience"] = service + "-mcp"
             client["protocolMappers"].append(mapper)
-    config["clients"].append(dict(clientId="partner-mcp", protocol="openid-connect", bearerOnly=True))
+    config["clients"].append(dict(clientId=service + "-mcp", protocol="openid-connect", bearerOnly=True))
 
 
-def access_rule(enabled):
+def access_rule(enabled, service="partner"):
     # Do not re-apply unrelated rules or take ownership of API ingress as a whole.
     policy = json.loads(lab.k("get","networkpolicy/api","-o","json"))
     entries = policy["spec"]["ingress"]
-    rule = {"from":[{"podSelector":{"matchLabels":{"app":"partner"}}}],"ports":[{"port":8443,"protocol":"TCP"}]}
+    rule = {"from":[{"podSelector":{"matchLabels":{"app":service}}}],"ports":[{"port":8443,"protocol":"TCP"}]}
     assert entries.count(rule)<=1
     if (rule in entries) == enabled:
         return
@@ -39,10 +39,12 @@ def access_rule(enabled):
     assert after == (entries+[rule] if enabled else [e for e in entries if e!=rule])
 
 
-def deploy(revision):
+def deploy(revision, service="partner", *, active=None):
     release = load_plan(revision)
     services = tuple(release["state"]["services"])
-    assert services == (("order","partner") if revision in (5,7,9) else ("order",))
+    if active is None:
+        active = revision in (5,7,9)
+    assert set(services) == ({"order", service} if active else {"order"})
     if g.head() is None or g.head()["revision"] != revision:
         g.activate(release)
     check_head(release)
@@ -56,7 +58,7 @@ def deploy(revision):
     if revision==1:
         m0.restrict()
     else:
-        access_rule("partner" in services)
+        access_rule(active, service)
     print("PASS deployed revision", revision, flush=True)
 
 

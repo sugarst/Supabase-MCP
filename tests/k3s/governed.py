@@ -227,11 +227,14 @@ def run(stage):
         raise ValueError(stage)
 
 
-def observe(revision, order_image, *, snapshot=None):
+def observe(revision, order_image, *, snapshot=None, target="order"):
     release = load_plan(revision)
     current = check_head(release)
     refs = read("refs.json")
-    lab.images.update(generic=refs["generic"],inventory=refs["inventory"],order=order_image)
+    services = tuple(release["state"]["services"])
+    assert target in services
+    lab.images.update(generic=refs["generic"], inventory=refs["inventory"], order=refs["a"])
+    lab.images[target] = order_image
     objects = json.loads(lab.k("get","deploy,pods,cm,networkpolicy,svc,resourcequota,hpa","-o","json"))["items"]
     protected, pods, deployments = {}, [], {}
     state = copy.deepcopy(release["state"])
@@ -241,53 +244,53 @@ def observe(revision, order_image, *, snapshot=None):
         key = kind + "/" + name
         if kind == "Pod":
             if meta.get("deletionTimestamp"):
-                assert meta["labels"]["app"] == "order"
+                assert meta["labels"]["app"] == target
                 continue
             service = meta["labels"]["app"]
             pod = obj["spec"]
             assert not pod.get("initContainers"), name
             for c in pod["containers"]:
-                if c["name"] in ("generic","delegation",*SERVICES):
+                if c["name"] in ("generic","delegation",*services):
                     assert not c.get("command") and not c.get("args")
                     assert all(m["mountPath"] in ("/catalog","/tls","/identity") and m.get("readOnly")
                                for m in c.get("volumeMounts",[])), name
             if service == "delegation":
                 pods.append(obj["status"]["podIP"])
-            if service != "order":
+            if service != target:
                 protected[key] = [meta["uid"], sorted((c["name"],c["imageID"],c["restartCount"],c["ready"])
                                                        for c in obj["status"]["containerStatuses"])]
         elif kind == "Deployment":
             deployments[name] = obj
-            if name in SERVICES:
+            if name in services:
                 item = state["services"][name]
                 spec, _, image = deployment_spec(obj,item)
                 assert image == lab.images[name]
                 item.update(spec=spec,image=image)
-            if name == "order":
+            if name == target:
                 protected[key] = [meta["uid"],spec]
             else:
                 protected[key] = [meta["uid"],meta["generation"],obj["spec"]]
         else:
             protected[key] = [meta["uid"],meta["resourceVersion"],obj.get("spec"),obj.get("data")] if kind == "ConfigMap" else [
                 meta["uid"],obj.get("spec")]
-    assert len(pods)==2 and all(name in deployments for name in (*SERVICES,"generic","delegation"))
+    assert len(pods)==2 and all(name in deployments for name in (*services,"generic","delegation"))
     assert all(d["spec"]["replicas"] == (2 if name=="delegation" else 1)
-               for name,d in deployments.items() if name in (*SERVICES,"generic","delegation"))
+               for name,d in deployments.items() if name in (*services,"generic","delegation"))
     for app, field in (("delegation","CATALOG_SHA256"),("generic","Catalog__DelegationSha256")):
         container, = [c for c in deployments[app]["spec"]["template"]["spec"]["containers"] if c["name"]==app]
         assert next(e["value"] for e in container["env"] if e["name"]==field) == current["active"]
     check_live(state, objects)
-    images = m0.runtime_images(m0.IMAGES | {"inventory"})
+    images = m0.runtime_images(m0.IMAGES | set(services))
     protected["database"] = current
-    protected["images"] = {k:v for k,v in images.items() if k!="order"}
+    protected["images"] = {k:v for k,v in images.items() if k!=target}
     if snapshot is not None:
         snapshot.update(protected)
-    if revision == 4:
+    if revision == 4 and target == "order":
         # The platform plan permits replacement only of the two policy readers.
         state["platform"] = digest(platform_view(protected))
     else:
         state["platform"] = digest(protected)
-    return state, deployments["order"], pods
+    return state, deployments[target], pods
 
 
 def check_business(traces, count):
@@ -309,7 +312,7 @@ def check_stock(traces,count):
         and count(*) filter(where service='inventory' and tool='check_stock')=1) a""") == str(count)
 
 
-def client(state,pods,steps,control,scenario="",*,fault=None):
+def client(state,pods,steps,control,scenario="",*,fault=None,probe=None):
     source = (m0.BASE / "governed-client.mjs").read_text(encoding="utf8")
     if scenario:
         source = source.split("async function execute()")[0] + (m0.BASE / scenario).read_text(encoding="utf8")
@@ -320,7 +323,7 @@ def client(state,pods,steps,control,scenario="",*,fault=None):
     lab.sql("delete from mcp_identity.bindings")
     stock = lab.sql("select id from public.stock_items where sku='LAB'")
     values = dict(password=lab.read_secret("bootstrap")["admin"],orders=m0.orders(),stock=stock,
-                  pods=pods,policy=state["active"],fault=fault)
+                  pods=pods,policy=state["active"],fault=fault,probe=probe)
     return m0.run_client(values,{},profile="m2",steps=steps,handle=control,scenario=source)
 
 

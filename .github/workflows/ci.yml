@@ -97,6 +97,8 @@ jobs:
           for fixture in tests/k3s/*.mjs tools/workbuddy/*.mjs; do node --check "$fixture"; done
           dotnet publish src/GenericMcp.Delegation.Host -c Release --no-build --no-restore -o artifacts/delegation
           python3 -m unittest discover -s tests/governance -v
+          python3 -m py_compile tests/k3s/lifecycle.py tests/k3s/lifecycle_run.py
+          python3 -m unittest discover -s tests/k3s -p 'test_lifecycle.py' -v
       - name: Publish without the sample extension and verify clean install, writes and upgrade
         run: |
           if ! command -v pg_config >/dev/null || ! test -x "$(pg_config --bindir)/initdb"; then
