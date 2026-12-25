@@ -11,7 +11,7 @@ const hash = text => createHash('sha256').update(text).digest('hex');
 const byName = (a,b) => a.publicName < b.publicName ? -1 : a.publicName > b.publicName ? 1 : 0;
 const check = (condition, message) => { if (!condition) throw new Error(message); };
 
-function routeAndProxy(services, tools, scopes) {
+export function routeAndProxy(services, tools, scopes) {
   // Only reuse the common router infrastructure. No service endpoints or policies are copied.
   const docs = parseAllDocuments(readFileSync(resolve(import.meta.dirname, '../../deploy/k3s/phase2/route.yaml'), 'utf8'))
     .map(doc => { check(!doc.errors.length, 'invalid router infrastructure'); return doc.toJS(); });
@@ -60,7 +60,7 @@ function routeAndProxy(services, tools, scopes) {
   return {'route.yaml':router,'gateway.conf':pools.join('')+edge+listeners.join('')};
 }
 
-function policies(business) {
+export function policies(business) {
   const pod = app => ({podSelector:{matchLabels:{app}}});
   const dns = {to:[{namespaceSelector:{matchLabels:{'kubernetes.io/metadata.name':'kube-system'}},
     podSelector:{matchLabels:{'k8s-app':'kube-dns'}}}],ports:['UDP','TCP'].map(protocol=>({port:53,protocol}))};
@@ -85,7 +85,7 @@ function policies(business) {
   return yaml([...items.values()]);
 }
 
-function shadowOverlay(files) {
+export function shadowOverlay(files) {
   const deployment = (name,settings,additional=[]) => {
     const volume = 'catalog-'+name;
     const container = {name,env:[...Object.entries(settings).map(([name,value])=>({name,value})),...additional],

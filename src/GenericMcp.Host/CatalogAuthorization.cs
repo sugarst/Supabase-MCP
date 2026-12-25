@@ -22,8 +22,7 @@ internal sealed class CatalogAuthorization(ToolCatalog catalog, ISchemaIntrospec
             request.Tools.Any(t => t is null || !t.StartsWith("generic__", StringComparison.Ordinal) ||
                 catalog.Find(t[9..]) == null) ||
             (request.Kind == "nested" && (request.Tools.Length != 1 || request.Resources.Length != 1 ||
-                catalog.Find(request.Tools[0][9..]) is not { Operation: "row.get", Table: var target } ||
-                request.Resources[0] != "public." + target)) ||
+                !ValidNestedTarget(catalog.Find(request.Tools[0][9..]), request.Resources[0]))) ||
             request.Resources.Any(r => r is null || !r.StartsWith("public.", StringComparison.Ordinal) ||
                 (!profile.Tables.ContainsKey(r[7..]) && !profile.Views.ContainsKey(r[7..]))) ||
             request.Tools.Distinct(StringComparer.Ordinal).Count() != request.Tools.Length ||
@@ -37,6 +36,13 @@ internal sealed class CatalogAuthorization(ToolCatalog catalog, ISchemaIntrospec
         requirements.All(scope => scope == "role:authenticated"
             ? principal.Claims.FindAll("role").ToArray() is [{ Value: "authenticated" }]
             : principal.HasScope(scope));
+
+    private bool ValidNestedTarget(CatalogTool? tool, string? resource) => tool switch
+    {
+        { Operation: "row.get", Table: var target } => resource == "public." + target,
+        { Operation: "metadata.describe" } => resource is { Length: > 7 } && profile!.Tables.ContainsKey(resource[7..]),
+        _ => false
+    };
 
     private bool Includes(string name) =>
         restriction == null || restriction.Resources.Contains("public." + name, StringComparer.Ordinal);

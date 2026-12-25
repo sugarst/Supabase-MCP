@@ -1,0 +1,73 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: __SERVICE__
+spec:
+  selector: {app: __SERVICE__}
+  ports:
+    - {name: https-8443, port: 8443, targetPort: 8443}
+    - {name: https-8444, port: 8444, targetPort: 8444}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: __SERVICE__
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  minReadySeconds: 5
+  strategy:
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels: {app: __SERVICE__}
+  template:
+    metadata:
+      labels: {app: __SERVICE__}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        seccompProfile: {type: RuntimeDefault}
+        fsGroup: 1654
+        runAsNonRoot: true
+      containers:
+        - name: __SERVICE__
+          image: registry.example.invalid/mcp/__SERVICE__:candidate
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 80m, memory: 128Mi}
+            limits: {cpu: "1", memory: 512Mi}
+          env:
+            - {name: SSL_CERT_FILE, value: "/tls/ca.crt"}
+            - {name: SecretsDirectory, value: "/identity"}
+            - {name: RateLimit__MaxConcurrent, value: "16"}
+            - {name: Logging__LogLevel__Default, value: "Warning"}
+            - {name: ASPNETCORE_URLS, value: "http://127.0.0.1:8181"}
+            - {name: Delegation__Endpoint, value: "https://__SERVICE__:8444/mcp"}
+            - {name: Delegation__CertificateDirectory, value: "/tls"}
+          volumeMounts:
+            - {name: keys, mountPath: /identity, readOnly: true}
+            - {name: tls, mountPath: /tls, readOnly: true}
+        - name: edge
+          image: registry.example.invalid/mcp/edge:candidate
+          command: [nginx, -c, /config/nginx.conf, -g, "daemon off;"]
+          securityContext: *locked
+          volumeMounts:
+            - {name: edge, mountPath: /config, readOnly: true}
+            - {name: tls, mountPath: /tls, readOnly: true}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 250m, memory: 64Mi}
+          readinessProbe:
+            httpGet: {path: /ready, port: 8099}
+            periodSeconds: 5
+            timeoutSeconds: 3
+      volumes:
+        - name: tls
+          secret: {secretName: __SERVICE__-tls, defaultMode: 0440}
+        - name: keys
+          secret: {secretName: __SERVICE__-env, defaultMode: 0440}
+        - name: edge
+          configMap: {name: __SERVICE__-edge}

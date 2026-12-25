@@ -28,7 +28,7 @@
 | GenericMcp.Host | 入口认证、目录过滤、调用授权、Supabase 官方客户端、持久审计实现 | [服务注册](../src/GenericMcp.Host/Program.cs) · [MCP 过滤器](../src/GenericMcp.Host/McpEndpoints.cs) |
 | GenericMcp.Generator | 从允许暴露的基础表生成 PostgREST 模型和工具 | [生成器](../tools/GenericMcp.Generator/Program.cs) |
 | GenericMcp.Delegation.Host | .NET 10 负责绑定、内省、换票与单次委托，PostgreSQL 共享状态 | [服务](../src/GenericMcp.Delegation.Host) · [.NET 10 委托测试](../tests/GenericMcp.Delegation.Tests) |
-| OrderMcp.Host | 校验专用受众与委托，只调用受限的 `get_orders` 并进行领域核对 | [独立解决方案](../samples/OrderMcp/OrderMcp.slnx) · [下游客户端](../samples/OrderMcp/OrderMcp.Host/GenericOrdersClient.cs) |
+| OrderMcp.Host | 校验专用受众与委托，只调用受限的 `get_orders` 并进行领域核对 | [独立解决方案](../samples/OrderMcp/OrderMcp.slnx) · [下游客户端](../samples/BusinessMcp/SingleReadClient.cs) |
 
 通用服务不承担库存、支付、退款或审批规则。订单服务不直接连接业务数据库，不依赖通用 Host 或 Tools 的工程内部类型。网关负责聚合和限定工具范围，数据访问权限由通用 Host、PostgREST 和 PostgreSQL 共同执行。
 

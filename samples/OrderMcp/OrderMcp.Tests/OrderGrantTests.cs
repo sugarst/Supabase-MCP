@@ -1,6 +1,6 @@
 using System.Security.Claims;
 using GenericMcp.Core.Auth;
-using OrderMcp.Host;
+using BusinessMcp;
 
 namespace OrderMcp.Tests;
 
@@ -17,13 +17,13 @@ public class OrderGrantTests
     public void BindsWithoutChangingVerifiedClaims()
     {
         var user = Principal(Valid());
-        var bound = OrderGrant.Bind(user, "exchange");
+        var bound = OrderCatalog.Policy.Bind(user, "exchange");
         Assert.NotNull(bound);
         Assert.Matches("^[a-f0-9]{64}$", Assert.Single(bound.Claims.FindAll("order_grant")).Value);
         Assert.Empty(user.Claims.FindAll("order_grant"));
-        Assert.Null(OrderGrant.Bind(user, "different"));
-        Assert.Null(OrderGrant.Bind(user with { UserId = Guid.Empty.ToString() }, "exchange"));
-        Assert.Null(OrderGrant.Bind(user with { Scopes = new HashSet<string>() }, "exchange"));
+        Assert.Null(OrderCatalog.Policy.Bind(user, "different"));
+        Assert.Null(OrderCatalog.Policy.Bind(user with { UserId = Guid.Empty.ToString() }, "exchange"));
+        Assert.Null(OrderCatalog.Policy.Bind(user with { Scopes = new HashSet<string>() }, "exchange"));
     }
 
     [Theory]
@@ -32,19 +32,19 @@ public class OrderGrantTests
     [InlineData("jti")]
     public void RequiresExactlyOneClaim(string name)
     {
-        Assert.Null(OrderGrant.Bind(Principal(Valid().Where(c => c.Type != name).ToArray()), "exchange"));
-        Assert.Null(OrderGrant.Bind(Principal([.. Valid(), new Claim(name, "other")]), "exchange"));
+        Assert.Null(OrderCatalog.Policy.Bind(Principal(Valid().Where(c => c.Type != name).ToArray()), "exchange"));
+        Assert.Null(OrderCatalog.Policy.Bind(Principal([.. Valid(), new Claim(name, "other")]), "exchange"));
     }
 
     [Fact]
     public void CannotSupplyAnExchangedGrant()
     {
         var grant = new Claim("order_grant", new string('f', 64));
-        Assert.Null(OrderGrant.Bind(Principal([.. Valid(), grant]), "exchange"));
-        Assert.Null(OrderGrant.Bind(Principal(grant), null));
-        Assert.Null(OrderGrant.Bind(Principal(Valid()), null));
-        Assert.Null(OrderGrant.Bind(Principal(Valid()), " "));
-        Assert.Null(OrderGrant.Bind(Principal(grant, grant), null));
-        Assert.Null(OrderGrant.Bind(Principal(new Claim("order_grant", "invalid")), null));
+        Assert.Null(OrderCatalog.Policy.Bind(Principal([.. Valid(), grant]), "exchange"));
+        Assert.Null(OrderCatalog.Policy.Bind(Principal(grant), null));
+        Assert.Null(OrderCatalog.Policy.Bind(Principal(Valid()), null));
+        Assert.Null(OrderCatalog.Policy.Bind(Principal(Valid()), " "));
+        Assert.Null(OrderCatalog.Policy.Bind(Principal(grant, grant), null));
+        Assert.Null(OrderCatalog.Policy.Bind(Principal(new Claim("order_grant", "invalid")), null));
     }
 }

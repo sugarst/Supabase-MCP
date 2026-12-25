@@ -5,7 +5,7 @@ using System.Text.Json;
 using GenericMcp.Core.Auditing;
 using GenericMcp.Core.Auth;
 using Microsoft.Extensions.Logging.Abstractions;
-using OrderMcp.Host;
+using BusinessMcp;
 
 namespace OrderMcp.Tests;
 
@@ -36,7 +36,7 @@ public class BoundaryTests
         using var handler = new Handler((_, _) => throw new InvalidOperationException());
         using var http = handler.CreateClient("orders");
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            new GenericOrdersClient(http).GetAsync(User(null), Guid.NewGuid(), Token));
+            new SingleReadClient(http, OrderCatalog.Policy).GetAsync(User(null), Guid.NewGuid(), Token));
         Assert.Equal(0, handler.Calls);
     }
 
@@ -55,7 +55,7 @@ public class BoundaryTests
         });
         using var http = handler.CreateClient("orders");
         await Assert.ThrowsAsync<HttpRequestException>(() =>
-            new GenericOrdersClient(http).GetAsync(user, Guid.NewGuid(), Token));
+            new SingleReadClient(http, OrderCatalog.Policy).GetAsync(user, Guid.NewGuid(), Token));
         Assert.Equal(1, handler.Calls);
     }
 
@@ -71,14 +71,15 @@ public class BoundaryTests
         });
         using var http = handler.CreateClient("orders");
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            new GenericOrdersClient(http).GetAsync(User(RandomKey()), Guid.NewGuid(), cancel.Token));
+            new SingleReadClient(http, OrderCatalog.Policy).GetAsync(User(RandomKey()), Guid.NewGuid(), cancel.Token));
         Assert.Equal(1, handler.Calls);
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AuditSendsOnlyAllowlistedFields(bool success)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task AuditSendsOnlyAllowlistedFields(bool success, bool legacy)
     {
         var key = RandomKey();
         var record = new AuditRecord("check_order", "private-actor", "private-tenant", "private-params",
@@ -86,7 +87,7 @@ public class BoundaryTests
             { TraceId = new string('a', 32), SpanId = new string('b', 16) };
         using var handler = new Handler(async (request, ct) =>
         {
-            Assert.Equal("/internal/order-audit", request.RequestUri!.AbsolutePath);
+            Assert.Equal(legacy ? "/internal/order-audit" : "/internal/order-audit/check_order", request.RequestUri!.AbsolutePath);
             Assert.Equal(key, request.Headers.Authorization!.Parameter);
             var body = await request.Content!.ReadAsStringAsync(ct);
             Assert.DoesNotContain("private-", body);
@@ -97,7 +98,7 @@ public class BoundaryTests
             Assert.Matches("^[a-f0-9]{64}$", sent.ActorRef);
             return new HttpResponseMessage(HttpStatusCode.NoContent);
         });
-        var sink = new OrderAuditSink(handler, new LoggingAuditSink(NullLogger<LoggingAuditSink>.Instance), key);
+        var sink = new WorkloadAuditSink(handler, new LoggingAuditSink(NullLogger<LoggingAuditSink>.Instance), OrderCatalog.Policy, key, legacy);
         await sink.WriteAsync(record, Token);
         await Assert.ThrowsAsync<InvalidOperationException>(() => sink.WriteAsync(record with { ToolName = "other" }, Token));
         Assert.Equal(1, handler.Calls);

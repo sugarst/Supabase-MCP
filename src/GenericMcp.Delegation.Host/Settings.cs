@@ -25,7 +25,9 @@ internal sealed record Rule(string Service, string Audience, string Tool, string
             : Table == null && Target != "get_order_operation" &&
                 Regex.IsMatch(Target ?? "", @"^get_[a-z][a-z0-9_]{0,62}\z");
         if (!allowed || (To != null && !Regex.IsMatch(To, @"^[a-zA-Z][a-zA-Z0-9_]{0,63}\z")) ||
-            (WorkloadKeyRef != null && WorkloadKeyRef != (Service == "order" ? "WORKLOAD_KEY" : Service.ToUpperInvariant() + "_WORKLOAD_KEY")) || !Regex.IsMatch(Service ?? "", @"^[a-z][a-z0-9]{0,23}\z") ||
+            !Regex.IsMatch(Service ?? "", @"^[a-z][a-z0-9]{0,23}\z") ||
+            (WorkloadKeyRef != null && WorkloadKeyRef != Service!.ToUpperInvariant() + "_WORKLOAD_KEY" &&
+                !(Service == "order" && WorkloadKeyRef == "WORKLOAD_KEY")) ||
             Service is "generic" or "gateway" or "delegation" ||
             !Regex.IsMatch(Tool ?? "", "^" + Service + @"__[a-z][a-z0-9_]{0,63}\z") ||
             !Regex.IsMatch(From ?? "", @"^[a-zA-Z][a-zA-Z0-9_]{0,63}\z") ||
@@ -85,6 +87,8 @@ internal sealed class Settings(IConfiguration config)
         if (keys.Count != 3) throw new InvalidOperationException("Reuse of secrets");
         var tools = new HashSet<string>(StringComparer.Ordinal);
         var services = new HashSet<string>(StringComparer.Ordinal);
+        if (config["WORKLOAD_KEY"] != null && config["ORDER_WORKLOAD_KEY"] != null)
+            throw new InvalidOperationException("Choose one workload credential format.");
         if (legacy.Any(r => r.To != null || r.WorkloadKeyRef != null))
             throw new InvalidOperationException("Compiled fields require a release policy.");
         foreach (var rule in Rules)

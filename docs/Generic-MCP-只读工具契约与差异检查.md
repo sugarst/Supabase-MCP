@@ -27,12 +27,13 @@
 
 ## 2. 如何本地复现
 
-使用 .NET 10 SDK、Node.js 24 和 PowerShell 7，在仓库根目录执行。首次准备依赖需要可用的软件包源或完整的本机缓存。Order 独立使用本地打包的 Core。
+使用 .NET 10 SDK、Node.js 24 和 PowerShell 7，在仓库根目录执行。首次准备依赖需要可用的软件包源或完整的本机缓存。Order 与 Inventory 两个独立解决方案都使用本地打包的 Core。第四步的部署检查还需要带 Kustomize 的 kubectl。
 
 ```powershell
 dotnet restore GenericMcp.slnx --locked-mode
 dotnet pack src/GenericMcp.Core -c Release --no-restore -o artifacts/phase2/feed
 ./tests/phase2/Restore-Order.ps1
+./tests/phase2/Restore-Order.ps1 -Solution InventoryMcp
 npm --prefix tools/GenericMcp.Catalog ci --ignore-scripts --no-audit --no-fund
 ```
 
@@ -42,11 +43,12 @@ npm --prefix tools/GenericMcp.Catalog ci --ignore-scripts --no-audit --no-fund
 npm --prefix tools/GenericMcp.Catalog run verify
 ```
 
-[本地验收程序](../tools/GenericMcp.Catalog/capture.mjs) 为每次运行新建 `artifacts/catalog/run-*` 目录，打印完整路径，执行两套解决方案中名称包含 `CatalogSnapshot` 的测试，再运行比对和反例。它适合开发时复核，完整回归由 [CI](../.github/workflows/ci.yml) 中的全部测试承担。
+[本地验收程序](../tools/GenericMcp.Catalog/capture.mjs) 为每次运行新建 `artifacts/catalog/run-*` 目录，打印完整路径，执行三套解决方案中名称包含 `CatalogSnapshot` 的测试，再运行比对、反例和[业务接入与退出](Generic-MCP-独立业务接入与退出.md)的离线模板检查。它适合开发时复核，完整回归由 [CI](../.github/workflows/ci.yml) 中的全部测试承担。
 
 | 文件 | 数据来源和用途 |
 | --- | --- |
 | `generic.json`、`generic-extended.json` | [Generic HTTP 测试](../tests/GenericMcp.Tests/ReadOnlyHttpIntegrationTests.cs) 经真实注册、过滤和序列化得到两套工具描述、样例及实际授权映射 |
+| `stock.json`、`inventory.json` | 额外比对库存表的四个生成工具和独立库存服务的实际 SDK 输入、结果、身份及单次读取参数。原有八项基线不变 |
 | `order.json` | [Order 测试](../samples/OrderMcp/OrderMcp.Tests/CatalogTests.cs) 复用服务的注册入口，通过 SDK 取目录并调用工具，捕获发往模拟下游的实际工具名和参数 |
 | `delegation.json` | [委托测试](../tests/GenericMcp.Delegation.Tests/ContractTests.cs) 从运行中的 .NET 代码导出直接读取名单。[HTTP 测试](../tests/GenericMcp.Delegation.Tests/HttpContractTests.cs) 另核对签发、兑换、入口 scope 和 pilot 限制 |
 | `report.json` | 校验器输出状态、清单摘要及差异。通过时列出全量工具名和无效参数样例数，失败时命令返回非零状态 |

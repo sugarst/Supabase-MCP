@@ -5,6 +5,15 @@ import {readFileSync} from 'node:fs';
 import {createHash,createPublicKey,verify,randomBytes,randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 
+const directory={tools:[{name:'visible',description:'Visibility check',
+            inputSchema:{type:'object',properties:{item:{type:'string'}},required:['item'],additionalProperties:false}},
+            {name:'schema',description:'Check the approved inventory schema',
+            inputSchema:{type:'object',properties:{resource:{type:'string'}},required:['resource'],additionalProperties:false}}]};
+if (process.argv[2] === '--catalog') {
+    process.stdout.write(JSON.stringify(directory));
+    process.exit(0);
+}
+
 const tls={key:readFileSync('/tls/tls.key'),cert:readFileSync('/tls/tls.crt'),ca:readFileSync('/tls/ca.crt')};
 const issuer='https://api/realms/mcp';
 const keys=(await (await fetch(issuer+'/protocol/openid-connect/certs')).json()).keys;
@@ -52,7 +61,7 @@ function audit(trace,sub,start,schema=false){
     const payload=JSON.stringify({callId,traceId:trace,spanId:randomBytes(8).toString('hex'),
         actorRef:createHash('sha256').update(sub).digest('hex'),durationMs:Date.now()-start,outcome:'ok'});
     return new Promise((resolve,reject)=>{
-        const op=request('https://generic:8444/internal/review-audit'+(schema?'/schema':''),{...tls,method:'POST',headers:{
+        const op=request('https://generic:8444/internal/review-audit'+(schema?'/schema':process.env.SCOPED_AUDIT==='true'?'/visible':''),{...tls,method:'POST',headers:{
             authorization:'Bearer '+(schema?process.env.SCHEMA_AUDIT:process.env.AUDIT),'content-type':'application/json','content-length':Buffer.byteLength(payload)
         }},r=>{r.resume(); if(r.statusCode===204)resolve(callId);else reject(new Error('audit rejected'));});
         op.on('error',reject);
@@ -85,10 +94,7 @@ createServer({...tls,requestCert:true,rejectUnauthorized:true},async(req,res)=>{
         let result;
         if(method==='initialize')result={protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'review',version:'1'}};
         else if(method==='notifications/initialized')return res.writeHead(202).end();
-        else if(method==='tools/list')result={tools:[{name:'visible',description:'Visibility check',
-            inputSchema:{type:'object',properties:{item:{type:'string'}},required:['item'],additionalProperties:false}},
-            {name:'schema',description:'Check the approved inventory schema',
-            inputSchema:{type:'object',properties:{resource:{type:'string'}},required:['resource'],additionalProperties:false}}]};
+        else if(method==='tools/list')result=directory;
         else {
             assert(method==='tools/call'&&['visible','schema'].includes(params.name));
             const schema=params.name==='schema';

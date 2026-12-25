@@ -32,6 +32,7 @@ dotnet test GenericMcp.slnx -c Release --no-restore
 | 想做什么 | 阅读入口 |
 | --- | --- |
 | 运行默认只读 Host | [数据库基础配置](#数据库基础配置) · [配置与启动](#配置与启动) |
+| 独立业务 MCP 接入与退出 | [第四阶段指南](docs/Generic-MCP-独立业务接入与退出.md) · [业务服务登记](catalog/business/services.json) · [库存样例](samples/InventoryMcp/InventoryMcp.slnx) |
 | 核对委托、网关和客户端联动 | [影子比对与切换指南](docs/Generic-MCP-委托服务与网关联动.md) · [候选发布清单](catalog/releases/phase2-readonly-v1/manifest.json) |
 | 配置 Generic 统一授权与可见列 | [运行规则及库存接入示例](docs/Generic-MCP-统一授权与列投影.md) · [只读资源清单](catalog/stock-items.example.json) |
 | 核对统一入口的 8 个只读工具 | [登记清单](catalog/phase2-readonly.json) · [契约冻结与差异检查](docs/Generic-MCP-只读工具契约与差异检查.md) |

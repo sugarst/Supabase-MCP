@@ -1,0 +1,8 @@
+{
+  "service": "review",
+  "scope": "review.read",
+  "tools": [
+    { "name": "visible", "from": "item", "target": "get_orders" },
+    { "name": "schema", "from": "resource", "target": "describe_table", "table": "lab_inventory" }
+  ]
+}

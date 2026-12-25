@@ -126,8 +126,9 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
             if (cfg.Enforce && generic == null)
             {
                 var mapped = cfg.Rules.Single(r => r.Tool == name);
-                Require(Guid.TryParseExact(parameters.Field("arguments").Text(mapped.From), "D", out var key) &&
-                    key != Guid.Empty, 400);
+                var argument = parameters.Field("arguments").Text(mapped.From);
+                Require(mapped.Table != null ? argument == mapped.Table :
+                    Guid.TryParseExact(argument, "D", out var key) && key != Guid.Empty, 400);
             }
             await state.Check("quota", new { session.Actor, limit = cfg.Limit }, ct, 429);
         }

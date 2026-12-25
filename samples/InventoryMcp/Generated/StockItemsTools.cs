@@ -8,14 +8,14 @@ using GenericMcp.Core;
 using GenericMcp.Core.Auth;
 using GenericMcp.Core.Csv;
 using GenericMcp.Tools;
-using GenericMcp.Tests.StockFixture.Models;
+using GenericMcp.Tools.Generated.Stock.Models;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Supabase.Postgrest;
 using Supabase.Postgrest.Interfaces;
 
-namespace GenericMcp.Tests.StockFixture;
+namespace GenericMcp.Tools.Generated.Stock;
 
 [McpServerToolType]
 [GeneratedTableContract(TableName, Projection, "id", "stock-example-v1")]

@@ -13,7 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
-using OrderMcp.Host;
+using BusinessMcp;
 
 namespace OrderMcp.Tests;
 
@@ -66,7 +66,7 @@ public sealed class CatalogTests
         builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
         builder.Services.AddSingleton<IAuditSink, LoggingAuditSink>();
         builder.Services.AddSingleton<ToolGuard>();
-        builder.Services.AddSingleton(new GenericOrdersClient(http));
+        builder.Services.AddSingleton(new SingleReadClient(http, OrderCatalog.Policy));
         OrderCatalog.Register(builder.Services);
         await using var app = builder.Build();
         app.Use(async (ctx, next) =>
@@ -117,7 +117,8 @@ public sealed class CatalogTests
                 lookup = new { name = nested.GetProperty("name"), arguments = nested.GetProperty("arguments") }
             } };
             await File.WriteAllTextAsync(Path.Combine(output, "order.json"),
-                JsonSerializer.Serialize(new { tools = new[] { tool }, samples }), ct);
+                JsonSerializer.Serialize(new { tools = new[] { tool }, samples,
+                    workload = new { service = OrderCatalog.Policy.Service, scope = OrderCatalog.Policy.Scope } }), ct);
         }
     }
 }

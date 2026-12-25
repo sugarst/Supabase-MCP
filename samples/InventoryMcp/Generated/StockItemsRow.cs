@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 using Supabase.Postgrest.Attributes;
 using Supabase.Postgrest.Models;
 
-namespace GenericMcp.Tests.StockFixture.Models;
+namespace GenericMcp.Tools.Generated.Stock.Models;
 
 [Table("stock_items")]
 public sealed class StockItemsRow : BaseModel

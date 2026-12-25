@@ -5,7 +5,8 @@ using System.Text.RegularExpressions;
 namespace GenericMcp.Delegation;
 
 internal sealed record DirectRead(string Tool, string Operation, string Resource, string[] Scopes, string? Key = null);
-internal sealed record ReleasePolicy(string ReleaseId, string EntryScope, DirectRead[] Direct, Rule[] Rules)
+internal sealed record ReleasePolicy(string ReleaseId, string EntryScope, DirectRead[] Direct, Rule[] Rules,
+    int Revision = 0, Dictionary<string, string[]>? Metadata = null)
 {
     internal static readonly JsonSerializerOptions Json = new()
     {
@@ -54,11 +55,20 @@ internal sealed record ReleasePolicy(string ReleaseId, string EntryScope, Direct
             Direct.Select(t => t.Tool).Distinct().Count() != Direct.Length ||
             Rules.Any(r => r == null) || Rules.Select(r => r.Tool).Distinct().Count() != Rules.Length)
             throw new InvalidOperationException("Invalid or duplicate release entry.");
+        if (Revision < 0 || (Revision > 0 && Rules.Any(r => r.WorkloadKeyRef == "WORKLOAD_KEY")) ||
+            Metadata?.Any(m => !Regex.IsMatch(m.Key, @"^[a-z][a-z0-9_]{0,62}\z") ||
+                m.Value == null || !m.Value.Contains(EntryScope) ||
+                m.Value.Any(s => s == null || !Regex.IsMatch(s, @"^[a-z][a-z0-9]*\.[a-z]+\z")) ||
+                Direct.Any(t => t.Resource == "public." + m.Key && m.Value.Except(t.Scopes).Any())) == true)
+            throw new InvalidOperationException("Invalid policy revision or metadata scope.");
         foreach (var rule in Rules)
         {
             rule.Validate();
             var target = Direct.SingleOrDefault(t => t.Tool == "generic__" + rule.Target);
-            if (target?.Operation != "row.get" || rule.To != target.Key ||
+            var validTarget = rule.Table != null
+                ? target?.Operation == "metadata" && rule.To == "tableName" && Metadata?.ContainsKey(rule.Table) == true
+                : target?.Operation == "row.get" && rule.To == target.Key;
+            if (!validTarget ||
                 rule.WorkloadKeyRef == null || Rules.Any(r => r.Service == rule.Service &&
                     (r.Scope != rule.Scope || r.Audience != rule.Audience || r.WorkloadKeyRef != rule.WorkloadKeyRef)))
                 throw new InvalidOperationException("Invalid nested read or ambiguous discovery ticket.");
@@ -93,12 +103,16 @@ internal sealed class ReleaseAuthorization(Settings cfg, IHttpClientFactory clie
             var candidates = policy.Direct.Where(t => t.Scopes.All(user.Has) &&
                 (nested == null || t.Tool == "generic__" + nested.Target)).ToArray();
             var tools = candidates.Select(t => t.Tool).ToArray();
-            var resources = candidates.Select(t => t.Resource).Where(r => r != "public").Distinct().ToArray();
+            var metadata = (policy.Metadata ?? []).Where(m => m.Value.All(user.Has) &&
+                (nested == null || nested.Table == m.Key)).Select(m => "public." + m.Key);
+            var resources = candidates.Select(t => t.Resource).Where(r => r != "public")
+                .Union(metadata, StringComparer.Ordinal).ToArray();
             var query = new CapabilityQuery(policy.ReleaseId, subject, nested == null ? "direct" : "nested", true, tools, resources);
-            var result = nested != null && tools.Length == 0
+            var result = nested != null && (tools.Length == 0 || resources.Length != 1)
                 ? new Decision([], []) : await Query(query, access, deadline.Token);
             foreach (var rule in policy.Rules)
-                if (rule.Allows(user) && result.Tools.Contains("generic__" + rule.Target))
+                if (rule.Allows(user) && result.Tools.Contains("generic__" + rule.Target) &&
+                    (rule.Table == null || result.Resources.Contains("public." + rule.Table)))
                     result.Tools.Add(rule.Tool);
 
             if (cfg.Enforce) return result;

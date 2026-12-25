@@ -9,7 +9,7 @@
     "verify": "node capture.mjs",
     "compile": "node check.mjs --write-candidate",
     "check": "node check.mjs",
-    "test": "node --test catalog.test.mjs"
+    "test": "node --test catalog.test.mjs business.test.mjs"
   },
   "dependencies": {
     "yaml": "2.9.1",

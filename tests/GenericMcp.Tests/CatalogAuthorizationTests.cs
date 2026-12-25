@@ -12,7 +12,7 @@ using GenericMcp.Core.Auth;
 using GenericMcp.Core.RateLimiting;
 using GenericMcp.Generator;
 using GenericMcp.Host;
-using GenericMcp.Tests.StockFixture;
+using GenericMcp.Tools.Generated.Stock;
 using GenericMcp.Tools;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -31,13 +31,22 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         new("available", "integer", false, false, null), new("private_note", "text", true, false, null)], true);
 
     [Fact]
-    public void CompiledFixtureMatchesApprovedProjectionAndGenerator()
+    public void CatalogSnapshotOfStockProjectionAndGenerator()
     {
         var plan = TablePlan.From(Stock, ReadCatalog.Parse(Example));
         Assert.False(plan.AllowWrite);
-        const string ns = "GenericMcp.Tests.StockFixture";
+        const string ns = "GenericMcp.Tools.Generated.Stock";
         Verify("StockItemsRow", TableModelEmitter.Emit(plan, ns + ".Models"));
         Verify("StockItemsTools", TableToolsEmitter.Emit(plan, ns, ns + ".Models"));
+
+        if (Environment.GetEnvironmentVariable("MCP_CATALOG_OUTPUT") is { Length: > 0 } output)
+        {
+            Directory.CreateDirectory(output);
+            var tools = new ToolCatalog(new(), ReadCatalog.Parse(Example), [typeof(StockItemsTools)]);
+            var reads = tools.Tools.Where(t => tools.Find(t.ProtocolTool.Name)?.Table == Stock.Name)
+                .Select(t => new { sdk = t.ProtocolTool, operation = tools.Find(t.ProtocolTool.Name)!.Operation });
+            File.WriteAllText(Path.Combine(output, "stock.json"), JsonSerializer.Serialize(reads));
+        }
 
         static void Verify(string name, string source)
         {
@@ -410,6 +419,9 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         await Send(http, input with { Kind = "nested", Tools = ["generic__list_stock_items"] }, HttpStatusCode.Forbidden);
         Assert.Contains("generic__get_stock_items", await Send(http,
             input with { Kind = "nested", Tools = ["generic__get_stock_items"] }, HttpStatusCode.OK));
+        Assert.Contains("public.stock_items", await Send(http,
+            input with { Kind = "nested", Tools = ["generic__describe_table"] }, HttpStatusCode.OK));
+        await Send(http, input with { Kind = "nested", Tools = ["generic__list_tables"] }, HttpStatusCode.Forbidden);
         await Send(http, input with { Tools = ["generic__get_orders"] }, HttpStatusCode.Forbidden);
         await Send(http, input with { Tools = [input.Tools[0], input.Tools[0]] }, HttpStatusCode.Forbidden);
         await Send(http, input with { Resources = ["public.unapproved"] }, HttpStatusCode.Forbidden);

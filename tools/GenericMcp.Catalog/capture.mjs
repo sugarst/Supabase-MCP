@@ -1,4 +1,4 @@
-// Local shortcut. CI already exports the same evidence during both full test runs.
+// Local shortcut. CI already exports the same evidence during full test runs.
 import {spawnSync} from 'node:child_process';
 import {mkdirSync, mkdtempSync} from 'node:fs';
 import {join, resolve} from 'node:path';
@@ -17,9 +17,10 @@ function run(command, args) {
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
-for (const solution of ['GenericMcp.slnx', 'samples/OrderMcp/OrderMcp.slnx']) {
+for (const solution of ['GenericMcp.slnx', 'samples/OrderMcp/OrderMcp.slnx', 'samples/InventoryMcp/InventoryMcp.slnx']) {
   run('dotnet', ['test', solution, '--no-restore', '-c', 'Release', '-warnaserror',
     '--filter', 'FullyQualifiedName~CatalogSnapshot']);
 }
 run(process.execPath, [join(import.meta.dirname, 'check.mjs')]);
-run(process.execPath, ['--test', join(import.meta.dirname, 'catalog.test.mjs')]);
+run(process.execPath, ['--test', join(import.meta.dirname, 'catalog.test.mjs'), join(import.meta.dirname, 'business.test.mjs')]);
+run(process.execPath, [join(import.meta.dirname, 'business.mjs')]);

@@ -1,4 +1,4 @@
-"""List locked dependencies without contacting registries. Run after both restores."""
+"""List locked dependencies without contacting registries. Run after all solution restores."""
 from pathlib import Path
 import csv
 import json

@@ -5,18 +5,24 @@ using GenericMcp.Core.RateLimiting;
 
 namespace GenericMcp.Host;
 
+internal interface IWorkloadAuditSink : IAuditSink
+{
+    Task RecordWorkloadAsync(string service, string tool, ReadAuditResult value, CancellationToken ct);
+}
+
 internal static class WorkloadAuditIngress
 {
     // Nothing is mapped on the regular MCP listener. Binding 8082 is a separate opt-in.
     internal static void UseWorkloadAudit(this WebApplication app, IAuditSink audit)
     {
         var registry = new Dictionary<string, (string Service, string Tool, byte[] Proof)>(StringComparer.Ordinal);
+        var identities = new HashSet<(string, string)>();
         var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         void Register(string service, string? tool, string? key, bool scoped = false)
         {
             if (service is "generic" || !System.Text.RegularExpressions.Regex.IsMatch(service, @"^[a-z][a-z0-9]{0,23}\z")
                 || !System.Text.RegularExpressions.Regex.IsMatch(tool ?? "", @"^[a-z][a-z0-9_]{0,63}\z")
-                || key is not { Length: 64 } || !key.All(char.IsAsciiHexDigit) || !keys.Add(key))
+                || key is not { Length: 64 } || !key.All(char.IsAsciiHexDigit) || !keys.Add(key) || !identities.Add((service, tool!)))
                 throw new InvalidOperationException("Invalid audit workload or reused key.");
             var path = "/internal/" + service + "-audit" + (scoped ? "/" + tool : "");
             registry.Add(path, (service, tool!, Encoding.ASCII.GetBytes("Bearer " + key)));
@@ -34,7 +40,7 @@ internal static class WorkloadAuditIngress
                 Register(item.Key, tool.Key, tool["Key"], scoped: true);
         }
         if (registry.Count == 0) return;
-        if (audit is not PostgresAuditSink sink)
+        if (audit is not IWorkloadAuditSink sink)
             throw new InvalidOperationException("Workload audit requires PostgreSQL audit.");
         var limiter = app.Services.GetRequiredService<IRateLimiter>();
         var development = app.Environment.IsDevelopment();
@@ -61,7 +67,7 @@ internal static class WorkloadAuditIngress
             using var lease = await limiter.AcquireAsync("workload/" + workload.Service + "-audit", ct);
             if (!lease.IsAcquired) { context.Response.StatusCode = 429; return; }
             ReadAuditResult? value;
-            try { value = await request.ReadFromJsonAsync<ReadAuditResult>(ct); }
+            try { value = await request.ReadFromJsonAsync<ReadAuditResult>(EventJson, ct); }
             catch (System.Text.Json.JsonException) { value = null; }
             if (value is null || value.CallId == Guid.Empty || !Hex(value.TraceId, 32) || !Hex(value.SpanId, 16)
                 || !Hex(value.ActorRef, 64) || value.DurationMs is < 0 or > 60000
@@ -74,6 +80,12 @@ internal static class WorkloadAuditIngress
             context.Response.StatusCode = 204;
         }));
     }
+
+    private static readonly System.Text.Json.JsonSerializerOptions EventJson = new(System.Text.Json.JsonSerializerDefaults.Web)
+    {
+        AllowDuplicateProperties = false,
+        RespectRequiredConstructorParameters = true
+    };
 
     private static bool Hex(string? value, int length) =>
         value?.Length == length && value.All(char.IsAsciiHexDigitLower);

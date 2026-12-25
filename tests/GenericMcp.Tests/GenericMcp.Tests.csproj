@@ -15,8 +15,10 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Compile Include="../../samples/BusinessMcp/Workload.cs;../../samples/BusinessMcp/WorkloadAuditSink.cs" />
     <None Include="../../catalog/releases/phase2-readonly-v1/generic.json" Link="generic-candidate.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="StockFixture/*.cs" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../../samples/InventoryMcp/Generated/*.cs" Condition="'$(IncludeStockExample)' != 'true'" />
+    <None Include="../../samples/InventoryMcp/Generated/*.cs" Link="StockFixture/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../catalog/stock-items.example.json" Link="stock-items.example.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
