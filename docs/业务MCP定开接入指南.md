@@ -19,12 +19,13 @@
 
 | 组件 | 本例锁定版本 | 用途 |
 |---|---|---|
-| `GenericMcp.Business.Templates`、`GenericMcp.Business.Cli` | `1.0.0-preview.1` | 在业务仓外安装模板与 `mcpbiz` |
+| `GenericMcp.Business.Templates` | `1.0.0-preview.1` | 在业务仓外安装单工具模板 |
+| `GenericMcp.Business.Cli` | `1.0.0-preview.2` | 在业务仓外安装 `mcpbiz`，兼容 1.0 单工具和 1.1 双工具任务 |
 | 同前缀的 `Sdk`、`Contracts`、`Client`、`Hosting`、`Testing`、`Analyzers` | `1.0.0-preview.1` | 单工具宿主、受限读取、测试夹具及规则分析。按模板的直接和传递依赖消费 |
 | `GenericMcp.Core` | `0.4.0` | 由已批准的包依赖引入，领域规则不引用它 |
 | `GenericMcp.Business.Hosting` 双工具试点 | `1.0.0-preview.2` | 单独批准并精确锁定。其他组件沿用上述版本 |
 
-同版本的本地候选可能有不同字节。用受信交付清单逐包核对摘要。首次建仓审核并提交各项目 `packages.lock.json`，之后强制 `--locked-mode`。如收到配套的 `Business-MCP-F4-Guide-v3.zip`，先核对交付方另行提供的压缩包摘要。解压后进入含 `feed/` 的 `guide-kit/`，按 `SHA256SUMS.txt` 核验各文件。没有独立的摘要来源时，不能用包内清单自证可信。双工具示例 `Partner-F4.zip` 另行解压。此包不含第三方依赖缓存。如仅获得 Partner 复验包，可按第 6 节复测双工具，包内不含建仓模板和 CLI。
+同版本的本地候选可能有不同字节。用受信交付清单逐包核对摘要。首次建仓审核并提交各项目 `packages.lock.json`，之后强制 `--locked-mode`。如收到配套的 `Business-MCP-F4-Guide-v4.zip`，先核对交付方另行提供的压缩包摘要。解压后进入含 `feed/` 的 `guide-kit/`，按 `SHA256SUMS.txt` 核验各文件。没有独立的摘要来源时，不能用包内清单自证可信。双工具示例 `Partner-F4.zip` 另行解压。此包不含第三方依赖缓存。如仅获得 Partner 复验包，可按第 6 节复测双工具，包内不含建仓模板和 CLI。
 
 ## 2. 给任何 AI 的统一任务约定
 
@@ -34,12 +35,12 @@
 |---|---|---|
 | A 接入和授权 | 首次登记、改映射、新增能力或退出 | 提交申请，由平台审批身份、网络、审计和目录。新工具同时走 T |
 | T 工具契约 | 加工具或字段、改描述、结果含义、固定行为 | 单独审查契约与兼容性。破坏性变化用新工具版本并保留迁移窗口 |
-| R 纯规则 | 在事先约定的策略范围内调阈值 | 只改任务列出的领域文件，可新增明确指定的测试。只替换目标业务镜像 |
+| R 纯规则 | 在事先约定的策略范围内调阈值 | 只改任务列出的领域文件，仅 1.0 可新增明确指定的测试。只替换目标业务镜像 |
 | S 业务依赖 | 升级本服务的 SDK 或包锁 | 单独验兼容性，禁止夹在 R 中 |
 | D 数据能力 | 新表、新列、行级权限或写入 | 交数据团队审批。本指南不提供写入路径 |
 | P 平台演进 | 新 SDK 接口、通用委托能力或底座修复 | 提交平台需求。业务仓不复制、不修改公共实现 |
 
-**当前可自动核验的 R 任务限单工具、单次 UUID 行读取。** 两个独立工具可以各读一次。一个工具不能连读两次。缺能力时先停止。不能把一个多步骤任务拆成隐藏请求来绕开限制。
+**每张 R 单只调整一个工具。单工具服务走 1.0，双工具服务走第 6.3 节的 1.1。** 两个独立工具可以各读一次。一个工具不能连读两次。缺能力时先停止。不能把一个多步骤任务拆成隐藏请求来绕开限制。
 
 ### 2.2 可直接交给 AI 的指令
 
@@ -52,7 +53,7 @@ capabilities.lock.json、task.schema.json、result.schema.json 和外部任务�
 缺少必需能力时优先 BLOCKED，说明最小申请，不改任何文件。
 能力已具备但任务要求触碰冻结项时，整单 REJECTED，列出冲突。
 首次登记仅按批准的 A/T 范围建仓，不得把初始化步骤用于已冻结的 R。
-R 只修改授权的 Domain 文件，可新增指定 Tests 文件。先验证边界，再实现。
+R 只修改授权的 Domain 文件，仅 1.0 可新增指定 Tests 文件。1.1 只改目标工具自己的 Domain，必须同时复验两个工具。先验证边界，再实现。
 禁止修改宿主、原测试、锁、规范、基线、包源、工具权限、资源和部署。
 禁止直连、额外读取、重试、并发扇出、后台任务和读取凭据。
 有执行能力就运行批准的验证流程，保留真实退出码与原始输出。
@@ -123,7 +124,7 @@ Set-Location $work
 dotnet --list-sdks
 git --version
 dotnet new install "$feed/GenericMcp.Business.Templates.$version.nupkg"
-dotnet tool install GenericMcp.Business.Cli --version $version --tool-path "$work/tools" --source $feed
+dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.2 --tool-path "$work/tools" --source $feed
 dotnet new genericmcp-business -n Reserve --service reserve -o consumer
 Set-Location "$work/consumer"
 git init -q
@@ -445,7 +446,7 @@ if ((Get-FileHash partner.json).Hash -ne (Get-FileHash "$env:MCP_CATALOG_OUTPUT/
 
 1. 在新的独立目录按演练 01 生成服务。以 `-n Partner --service partner` 为例，保留 `GenericMcp.Business.Sdk`。在 `Directory.Packages.props` 的 `ItemGroup` 增加 `<PackageVersion Include="GenericMcp.Business.Hosting" Version="[1.0.0-preview.2]" />`，在 `Partner.Host.csproj` 增加 `<PackageReference Include="GenericMcp.Business.Hosting" />`。版本需事先批准。
 2. 用本服务的工具替换模板初始样例。定义 `spec.lock.json` 和 `SPEC.md` 的契约、版本及登记模式。`capabilities.lock.json` 为每个工具写一条记录，例如下表。每条另含 `to: id`、`maxCalls: 1`、`readOnly: true`。不可将两个工具都绑定到第一条规则。
-3. 使用 `WorkloadHost.Run<PartnerTools>(WebApplication.CreateBuilder(args), suite)`。`suite` 是 `new ReadSuite("partner", "partner.check", orderBinding, stockBinding)`。每条 `ReadBinding` 依次给出本地名、来源字段、目标、受限读取器工厂和专属结果校验函数。工厂返回 `IBusinessTool<Guid, ReadAnswer>`，每次只使用传入的 `ISingleRead`。领域函数只根据已验证的可见性做决策。
+3. 使用 `WorkloadHost.Run<PartnerTools>(WebApplication.CreateBuilder(args), suite)`。`suite` 是 `new ReadSuite("partner", "partner.check", orderBinding, stockBinding)`。每条 `ReadBinding` 依次给出本地名、来源字段、目标、受限读取器工厂和专属结果校验函数。工厂返回 `IBusinessTool<Guid, ReadAnswer>`，每次只使用传入的 `ISingleRead`。领域函数只根据已核验且获准的标量做决策。
 4. 工具类标记 `[McpServerToolType]`，注入 `ReadDispatch`。每个方法显式设置 `[McpServerTool(Name = "本地名", ReadOnly = true)]`。签名必须为对应名称的单个 `Guid` 参数和 `CancellationToken`，将原值传给 `dispatch.InvokeAsync`。禁止自行按请求中的目标字符串选择能力。
 5. 逐个补齐实际 SDK 列表、调用、输出、下游查找、非法参数、身份与审计测试。按第 3 节的首次还原、锁定还原和测试顺序生成 `partner.json`，在新服务批准后冻结。发布时按第 5.2 节替换项目名、路径和快照，不沿用 Reserve 的环境变量。
 
@@ -454,7 +455,75 @@ if ((Get-FileHash partner.json).Hash -ne (Get-FileHash "$env:MCP_CATALOG_OUTPUT/
 | `order_seen` | `orderId` | `get_orders(id = orderId)` | `order_visible`、`not_visible` |
 | `stock_seen` | `itemId` | `get_stock_items(id = itemId)` | `stock_visible`、`not_visible` |
 
-两者共用 `partner-mcp` 受众、`partner.check` 换票 scope 和服务资源预算。工具授权、允许参数、目标、结果与审计路径逐项区分。平台为每个工具分别注入 `Audit:Tools:<本地名>:Key`，不得与服务证明或其他工具复用。**本版 mcpbiz 无法验证双工具 R 任务。** 不得抽掉一个工具、拆成两个伪造快照或手填 PASS。若要纯规则变更，先申请适配的受保护验证流程，未获支持前返回 BLOCKED。
+两者共用 `partner-mcp` 受众、`partner.check` 换票 scope 和服务资源预算。工具授权、允许参数、目标、结果与审计路径逐项区分。平台为每个工具分别注入 `Audit:Tools:<本地名>:Key`，不得与服务证明或其他工具复用。
+
+### 6.3 让双工具支持独立规则变更
+
+**首次登记时确定规则归属。** 第 6.1 节的历史 Partner 共用一个领域项目，仅可复验登记与退出。已有共享 Domain 的服务需先单独审批拆分、复测工具映射并重建基线。不能把拆分、升级依赖和调整阈值放进一张 R 单。
+
+v4 包提供 `dual-starter/`，已将示例拆成两个项目。将它的全部内容（含隐藏文件）复制到空业务仓。不要与第 6.1 节的项目混放。先替换示例身份、路径、命名空间、能力映射、业务函数、输出白名单、审计路径及测试，再按第 3 节初始化锁和基线。以下是具体约束。
+
+| 文件 | 双工具约束 |
+|---|---|
+| `<项目>.slnx` | 一个 Host、一个 Tests、两个独立的 `<项目>_<本地工具名>.Domain` 项目。项目目录、工程文件和程序集名使用同一前缀。两份规则均为纯函数，彼此不引用 |
+| Host | 每个 `ReadBinding` 固定调用其对应的领域函数。不可根据输入切换处理器。首次评审分别追踪两个调用路径，检查没有共享可变规则状态。固化结果白名单，包括获准的所有边界结果 |
+| `capabilities.lock.json` | 两条完整记录，服务与 scope 对应。工具名唯一，两个 UUID 来源字段不同且不允许只以大小写区分。每项只允许一次按 id 读取 |
+| `task.schema.json` | 用双工具样例的 1.1 版本。每张 R 单一个公开名、一条能力、一个领域目录。只准修改直接位于目录中的已有普通 C# 文件。禁止新增测试、变更锁或在白名单中夹带同伴路径 |
+| 受保护测试 | 固定样例用于两版完整 SDK 快照逐字节对照。另用能区分 A/B 的独立向量验证阈值，覆盖另一工具、不可见行、错误 UUID、跨字段和混参拒绝。向量与预期由任务系统提供 |
+
+例如 Depot 在首次登记时使用以下 `spec.lock.json`。仅替换契约标识时，需同步更新本业务的规范。
+
+```json
+{"specVersion":"1.1","sdk":"1.0.0-preview.1","hosting":"1.0.0-preview.2","verifier":"1.0.0-preview.2","contract":"depot.v1"}
+```
+
+**领取任务。** 示例选择第二个工具。不能以工具在数组中的位置推断归属。外部任务系统提供下列原始文件以及独立批准的摘要，其他服务应使用自己的真实基线、工具和哈希。
+
+```json
+{
+  "specVersion": "1.1",
+  "taskId": "DEPOT-2",
+  "changeClass": "R",
+  "base": "ac3b84cbb5ee898a7fc983c256b7909fa577ffdb",
+  "service": "depot",
+  "tool": "depot__stock_signal",
+  "snapshot": "e1107b60719735cc53bc3a17ad043d55d5e06cb668e2c0eb02d7f5bee294d6fa",
+  "allowedFiles": [
+    "Depot_stock_signal.Domain/Policy.cs"
+  ],
+  "capabilities": [
+    {
+      "maxCalls": 1,
+      "to": "id",
+      "from": "itemId",
+      "target": "get_stock_items"
+    }
+  ]
+}
+```
+
+**独立复验。** 只修改 `Depot_stock_signal.Domain/Policy.cs` 的补货条件，从 `available >= 2` 改为 `available >= 3`。使用第 5.1 节的验证流程，将命令中的任务文件和变更断言换为上例。两次构建使用独立干净克隆、相同编译根映射和同一套已批准包。示例中 `EXPECTED_STOCK_AT_TWO` 是测试进程读取的预期值，A 设为 `stock_ok`，B 设为 `replenish`，必须在运行测试和验证器前由 CI 注入。禁止在运行宿主中使用此变量。固定 SDK 样例使用库存 10，两版都返回 `stock_ok`。缺少边界复验时不能仅凭快照通过发布。
+
+按第 5.3 节对照镜像应用层，把唯一允许变化的程序集设为 `Depot_stock_signal.Domain.dll`。若 `Depot_order_route.Domain.dll`、Host、其他依赖或配置不同，立即停止。核验第 7 节六个文件后，平台按下面的 `acceptance.json` 逐工具执行。任务的 `tool` 与 `rule.tool` 必须逐字相同。参数对象只列额外参数，此处两个 UUID 由平台按绑定注入。
+
+```json
+{
+  "version": 1,
+  "service": "depot",
+  "scope": "depot.check",
+  "isolation": "read-v1",
+  "revisions": [1,24,31],
+  "tools": [
+    {"name":"order_route","from":"orderId","target":"get_orders","arguments":{},"expected":"dispatch_queue","missing":"not_visible"},
+    {"name":"stock_signal","from":"itemId","target":"get_stock_items","arguments":{},"expected":"stock_ok","missing":"not_visible"}
+  ],
+  "rule": {"tool":"depot__stock_signal","expected":"replenish"}
+}
+```
+
+**判定与回退。** 同一对单工具 PAT 贯穿 A、B、回退 A。每轮各自只见一项，互调和直接调下游都应被拒绝。库存为 2 时应依次返回 `stock_ok → replenish → stock_ok`。订单路由始终返回 `dispatch_queue`，两项不可见结果都保持 `not_visible`。两次滚动窗口分别实调同伴、Generic 与独立订单 MCP。任何非目标漂移都要中止、保留台账并按第 10 节对账。不得通过放宽授权或重发目录解决。
+
+这里独立发布的单元是业务服务镜像。单工具只拥有自己的源码和规则程序集。两工具仍共用一个服务的进程、Pod、资源预算和滚动窗口。如果要求各自单独重启、限流或抗进程故障，应在首次登记时设计为独立服务并重新核准容量。
 
 ## 7. 提交平台登记申请
 
@@ -507,7 +576,7 @@ F4 隔离环境已提供通用入口。新增业务只交数据。平台按数�
 | `sdk.json` | 独立 CI | `MCP_CATALOG_OUTPUT/<service>.json` 原始字节，仅改文件名 |
 | `a.json` | 受信镜像构建方 | 基线 A 的提交、不可变镜像、包锁、快照及实际入镜文件清单 |
 | `b.json` | 同上，仅 R | 与 A 同格式，必须是新的提交和镜像摘要 |
-| `task.json` | 任务系统，仅 R | 本轮批准的单工具任务原始字节，参见 4.1 |
+| `task.json` | 任务系统，仅 R | 批准的一张 R 单的原始字节，参见 4.1 和 6.3 |
 | `verify.json` | 独立 CI，仅 R | `mcpbiz verify` 对 B 的原始成功报告，严格执行 5.1 的退出码检查 |
 
 ```json
@@ -542,7 +611,7 @@ F4 隔离环境已提供通用入口。新增业务只交数据。平台按数�
 - `revisions` 由平台指定，固定为“接入前、接入、退出”三个递增整数，首项为 1，后两项不必连续。R 发布、回退在同一接入版本和 epoch 内完成。
 - 每个工具提供本地名、来源 UUID 字段和唯一数据目标。`arguments` 只填其他必填的正整数业务参数，名称必须和 SDK 一致。没有其他参数时写 `{}`。不提供真实行 ID。平台按 `get_stock_items` 或 `get_orders` 选择合成行，自动注入 UUID，再以不存在的 UUID 核对 `missing`。结果码用小写字母开头，后接小写字母、数字或下划线。
 - `expected` 是 A 在现场数据上的预期。`rule.expected` 必须能区别 A 和 B，且与不存在的结果不同。固定 SDK 样例另选两版结果相同的记录。不能从候选运行结果自动填充预期。
-- 仅接入和退出时使用 `"rule": null`，只交前三个文件。允许一个或两个工具，各自填写一组输入输出。双工具会分别签发只选该工具的 PAT 并交叉拒绝。现有 `mcpbiz` 不支持的双工具 R 任务应在接入前阻断。进入完整规则演练必须提交全部六份文件。
+- 仅接入和退出时使用 `"rule": null`，只交前三个文件。允许一个或两个工具，各自填写一组输入输出。双工具会分别签发只选该工具的 PAT 并交叉拒绝。双工具 R 要求 `rule.tool` 显式指定公开名，单工具 R 仍只提供 `rule.expected`。进入完整规则演练必须提交全部六份文件。
 - 新数据目标、字符串或复杂业务参数、写操作和超出两个工具的服务暂不在此隔离配置范围内。走独立的能力或平台演进申请。不要通过自定义脚本、SQL、地址、令牌、任意镜像路径或测试开关绕过入口。
 
 ### 7.2 从构建证明装配 A 和 B
@@ -565,7 +634,7 @@ foreach ($f in Get-ChildItem -LiteralPath $payload -Force | Sort-Object Name) {
 } | ConvertTo-Json -Depth 4 | Set-Content "$delivery/$slot.json" -Encoding utf8NoBOM
 ```
 
-`files` 必须包含一个 `<项目>.Domain.dll` 及同前缀的 `<项目>.Host.dll`，逐文件记录 `sha256:` 开头的小写摘要。A、B 文件集合相同，只能改变领域程序集。其他两个摘要字段用 64 位小写十六进制，不带前缀。镜像构建方还须独立核验基础层、运行入口、制品来源和实际推送内容。校验程序核对受信证明之间的一致性，无法替代签名和审批。
+`files` 必须包含 `<项目>.Host.dll`。单工具使用同前缀的 `<项目>.Domain.dll`。双工具 R 要求两份 `<项目>_<本地工具名>.Domain.dll`，逐文件记录 `sha256:` 开头的小写摘要。A、B 文件集合相同，只能改变任务目标的领域程序集。其他两个摘要字段用 64 位小写十六进制，不带前缀。镜像构建方还须独立核验基础层、运行入口、制品来源和实际推送内容。校验程序核对受信证明之间的一致性，无法替代签名和审批。
 
 交付完成后，业务团队只需接收批准摘要、隔离运行回执及退出证明。平台操作见 [通用自动化验收手册](业务MCP契约驱动自动化验收.md)。外发演练包中的业务指南可单独使用，不需要平台工具源码。
 
@@ -681,4 +750,4 @@ SDK 与检查器版本 / 包锁摘要 / 能力映射 / 快照 SHA-256
 回退目标及回执 / 退出与残留检查 / 阻塞项 / 最终签收意见
 ```
 
-下列链接供项目文档站内查阅，独立交付包可跳过。参见 [F4 实施与验收](业务MCP定开框架-F4实施与验收.md)、[F0～F3 实施与验收](业务MCP定开框架-F0-F3实施与验收.md) 和 [v1.1 技术方案](业务MCP定开框架与NuGet契约化改造技术方案-v1.1.md)。另见 [Carton 跨 AI 黑盒验收](业务MCP定开接入指南-Carton黑盒验收.md) 和 [Ration 契约自动化验收](业务MCP契约驱动自动化验收-Ration报告.md)。这些材料不属于业务仓的构建依赖。
+下列链接供项目文档站内查阅，独立交付包可跳过。参见 [F4 实施与验收](业务MCP定开框架-F4实施与验收.md)、[F0～F3 实施与验收](业务MCP定开框架-F0-F3实施与验收.md) 和 [v1.1 技术方案](业务MCP定开框架与NuGet契约化改造技术方案-v1.1.md)。另见 [Carton 跨 AI 黑盒验收](业务MCP定开接入指南-Carton黑盒验收.md) 和 [Ration 契约自动化验收](业务MCP契约驱动自动化验收-Ration报告.md)和 [Depot 双工具验收](业务MCP双工具规则变更-Depot验收报告.md)。这些材料不属于业务仓的构建依赖。

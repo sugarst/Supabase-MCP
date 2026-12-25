@@ -54,4 +54,20 @@ try {
     git commit -qam 'Edit sibling'
     Test-RuleDecision @{} 2 'AI001'
     Test-RuleDecision @{allowedFiles=@($rule,$peer)} 2 'AI001'
+    # Prove selection works in either direction. This is an equivalent-source CLI check only.
+    git switch --detach --quiet $task.base
+    $env:EXPECTED_STOCK_AT_TWO='stock_visible'
+    (Get-Content $peer -Raw).Replace('=> "order_visible";','=> string.Concat("order_", "visible");') | Set-Content $peer
+    git commit -qam 'Select the first tool'
+    Test-RuleDecision @{tool='partner__order_seen';allowedFiles=@($peer)
+        capabilities=@(@{target='get_orders';from='orderId';to='id';maxCalls=1})} 0 'verified'
+    # Even a frozen base with a wrong sibling mapping must fail the live SDK check.
+    git switch --detach --quiet $task.base
+    (Get-Content capabilities.lock.json -Raw).Replace('get_orders','get_unrelated') | Set-Content capabilities.lock.json
+    git commit -qam 'Misconfigured sibling in synthetic baseline'
+    $wrongBase=git rev-parse HEAD
+    $env:EXPECTED_STOCK_AT_TWO='replenish'
+    (Get-Content $rule -Raw).Replace('>= 2','>= 3') | Set-Content $rule
+    git commit -qam 'Change only the second tool'
+    Test-RuleDecision @{base=$wrongBase} 2 'AI004: SDK binding differs for order_seen'
 } finally { Pop-Location }
