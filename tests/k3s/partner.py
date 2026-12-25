@@ -21,8 +21,9 @@ def add_identity(config, service):
         if client["clientId"] in ("desktop", m0.AGENT, "mcp-console", "exchange"):
             client["optionalClientScopes"].append(service + ".check")
         if client["clientId"] == "exchange":
-            mapper = copy.deepcopy(client["protocolMappers"][-1])
-            assert mapper["config"]["included.client.audience"] == "inventory-mcp"
+            template, = [m for m in client["protocolMappers"]
+                         if m["config"].get("included.client.audience") == "inventory-mcp"]
+            mapper = copy.deepcopy(template)
             mapper["name"] = mapper["config"]["included.client.audience"] = service + "-mcp"
             client["protocolMappers"].append(mapper)
     config["clients"].append(dict(clientId=service + "-mcp", protocol="openid-connect", bearerOnly=True))
