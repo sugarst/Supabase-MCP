@@ -46,12 +46,12 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         throw new Rejected();
     }
 
-    internal async Task<(Session Session, Credentials Data, string AccountId)> Current(Login user, Guid? pinned, CancellationToken ct)
+    internal async Task<(Session Session, Credentials Data, string AccountId)> Current(Login user, Grant? pinned, CancellationToken ct)
     {
         for (int i = 0; i < 50; i++)
         {
             var session = await state.Get(user, ct);
-            Require(pinned == null || pinned == session.Id);
+            Require(pinned == null || (pinned.Session == session.Id && pinned.Generation == session.Generation));
             var data = vault.Open<Credentials>("data/" + session.Id, session.Sealed);
             if (session.Busy)
             {
@@ -60,7 +60,9 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
                 await Task.Delay(100, ct);
                 continue;
             }
-            if (data.Refresh != null && cfg.Renew && data.Exp <= identity.Now + 60)
+            // Only a new request may rotate credentials. An in-flight grant must use
+            // its original, still-valid generation through the final live check.
+            if (pinned == null && data.Refresh != null && cfg.Renew && data.Exp <= identity.Now + 60)
             {
                 var lease = Guid.NewGuid();
                 var claim = new { session.Id, user.Principal, login = user.LoginKey, session.Generation, lease };
@@ -148,7 +150,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         async Task Save(string reference, long expiry, Rule? rule)
         {
             var digest = Vault.Hash(reference);
-            var until = Math.Min(user.Exp, Math.Min(expiry, session.Until));
+            var until = Math.Min(Math.Min(user.Exp, data.Exp), Math.Min(expiry, session.Until));
             Require(until > identity.Now);
             var allowed = decision?.Tools.ToArray();
             // One business call may authorize its approved dependency only inside
@@ -236,8 +238,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         Require(user.Principal == g.Principal && user.LoginKey == g.LoginKey && user.Subject == g.Subject &&
                 (rule == null || rule.Allows(user)));
         if (call && Privileged(parameters.Text("name"))) Require(user.CanWrite);
-        var (session, data, accountId) = await Current(user, row.Id, ct);
-        Require(session.Generation == g.Generation);
+        var (session, data, accountId) = await Current(user, g, ct);
         CapabilityQuery? restriction = cfg.Enforce
             ? new(cfg.Candidate!.ReleaseId, accountId, "direct", true, [], [], g.Epoch, cfg.Governed ? g.Release : null, Environment: cfg.EnvironmentName) : null;
         if (call || method == "tools/list")
