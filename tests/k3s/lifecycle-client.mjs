@@ -102,7 +102,6 @@ async function execute() {
                 // Envoy may return HTTP 500 when this backend has no endpoints. The controller
                 // independently requires zero Pods and no successful tool audit in this window.
                 requireOk([500,502,503,504].includes(res.status),'unexpected-outage-'+res.status);
-                await res.arrayBuffer();
             }
             failures.push(res.status);
             await deny(peer,names[i],args(i));
