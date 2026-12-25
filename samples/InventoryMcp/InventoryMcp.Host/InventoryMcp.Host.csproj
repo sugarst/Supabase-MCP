@@ -1,10 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
-    <Compile Include="../../BusinessMcp/*.cs" Link="BusinessMcp/%(Filename)%(Extension)" />
-    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
-    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
-    <PackageReference Include="GenericMcp.Core" />
-    <PackageReference Include="ModelContextProtocol.AspNetCore" />
+    <PackageReference Include="GenericMcp.Business.Hosting" />
     <InternalsVisibleTo Include="InventoryMcp.Tests" />
   </ItemGroup>
 </Project>

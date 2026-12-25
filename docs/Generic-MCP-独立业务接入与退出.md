@@ -15,7 +15,7 @@
 
 [Inventory](../samples/InventoryMcp/InventoryMcp.Host/Program.cs) 接收非空 UUID 和正整数数量。一次核对至多发出一次单行查询。只向下游传主键，数量仅在业务服务内比较。成功响应只含 `result` 和 `traceId`。库存正好够用返回 `sufficient`，不足返回 `insufficient`，记录缺失和 RLS 不可见都返回 `not_visible`。错行、数量格式异常或下游出错均视为错误。参见 [SDK 输入与调用样例](../catalog/business/inventory.v1.json) 和 [结果契约](../catalog/business/check_stock.result.v1.json)。
 
-[生成的库存读取代码](../samples/InventoryMcp/Generated/StockItemsTools.cs)只选择 `id,sku,available`。测试会逐字比对生成器输出，防止 `private_note` 出现在结构、筛选或导出中。业务服务只引用打包的 Core 和[公共接入代码](../samples/BusinessMcp/WorkloadHost.cs)，不持有数据库账号、Supabase 访问令牌或 Generic 管理凭据。
+[生成的库存读取代码](../samples/InventoryMcp/Generated/StockItemsTools.cs)只选择 `id,sku,available`。测试会逐字比对生成器输出，防止 `private_note` 出现在结构、筛选或导出中。业务服务只引用打包的 Core 和[公共接入代码](../sdk/GenericMcp.Business.Hosting/WorkloadHost.cs)，不持有数据库账号、Supabase 访问令牌或 Generic 管理凭据。
 
 ## 2. 登记和验证
 

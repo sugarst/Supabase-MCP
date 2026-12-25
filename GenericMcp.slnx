@@ -1,4 +1,9 @@
 <Solution>
+  <Folder Name="/sdk/">
+    <Project Path="sdk/GenericMcp.Business.Contracts/GenericMcp.Business.Contracts.csproj" />
+    <Project Path="sdk/GenericMcp.Business.Client/GenericMcp.Business.Client.csproj" />
+    <Project Path="sdk/GenericMcp.Business.Hosting/GenericMcp.Business.Hosting.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/GenericMcp.Core/GenericMcp.Core.csproj" />
     <Project Path="src/GenericMcp.Delegation.Host/GenericMcp.Delegation.Host.csproj" />

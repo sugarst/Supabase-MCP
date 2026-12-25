@@ -12,7 +12,7 @@ for path in sorted(p for d in projects for p in (root / d).rglob("packages.lock.
     assets = json.loads((path.parent / 'obj/project.assets.json').read_text(encoding='utf-8-sig'))
     for framework in json.loads(path.read_text(encoding='utf-8-sig'))['dependencies'].values():
         for name, info in framework.items():
-            if info['type'].lower() == 'project' or name == 'GenericMcp.Core':
+            if info['type'].lower() == 'project' or name == 'GenericMcp.Core' or name.startswith('GenericMcp.Business.'):
                 continue
             version = info['resolved']
             for folder in assets['packageFolders']:

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0-preview.1</Version>
+    <Description>Generic MCP business workload Client</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/GenericMcp.Core/GenericMcp.Core.csproj" />
+    <ProjectReference Include="../GenericMcp.Business.Contracts/GenericMcp.Business.Contracts.csproj" />
+    <PackageReference Include="ModelContextProtocol.Core" />
+  </ItemGroup>
+</Project>

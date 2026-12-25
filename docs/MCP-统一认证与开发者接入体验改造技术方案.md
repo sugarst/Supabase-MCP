@@ -71,7 +71,7 @@ flowchart TD
 | [DelegationEndpoint](../src/GenericMcp.Delegation.Host/DelegationEndpoint.cs) | 在公开端口按路径和凭据类型分派，增加管理 API 的独立认证管线 | 内部 8080 兑换接口继续要求客户端证书。禁止从公网访问 |
 | [Identity](../src/GenericMcp.Delegation.Host/Identity.cs)、[State](../src/GenericMcp.Delegation.Host/State.cs) | 分离桌面内省、受托用户内省、长期授权、密封存储和刷新租约 | 不放宽现有 `desktop` 校验，不把用户密码或长期凭据发往下游 |
 | [ReleaseAuthorization](../src/GenericMcp.Delegation.Host/ReleasePolicy.cs)、[CatalogResponse](../src/GenericMcp.Delegation.Host/CatalogResponse.cs) | 在签发、目录过滤和兑换时加入 PAT 上限，分开直接调用和嵌套权限 | JSON、SSE、分页和缓存旧目录都服从相同约束 |
-| [Generic 授权](../src/GenericMcp.Host/CatalogAuthorization.cs)与[业务宿主](../samples/BusinessMcp/WorkloadHost.cs) | 继续消费现有协议，补充跨认证方式契约测试 | Generic 复核资源和列投影，业务服务核验受众，数据访问始终受 RLS 限制 |
+| [Generic 授权](../src/GenericMcp.Host/CatalogAuthorization.cs)与[业务宿主](../sdk/GenericMcp.Business.Hosting/WorkloadHost.cs) | 继续消费现有协议，补充跨认证方式契约测试 | Generic 复核资源和列投影，业务服务核验受众，数据访问始终受 RLS 限制 |
 
 ## 4. 长期委托怎样工作
 

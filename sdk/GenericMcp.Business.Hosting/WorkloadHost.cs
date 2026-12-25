@@ -8,9 +8,9 @@ using GenericMcp.Core.RateLimiting;
 
 namespace BusinessMcp;
 
-internal static class WorkloadHost
+public static class WorkloadHost
 {
-    internal static void Run(WebApplicationBuilder builder, Workload workload,
+    public static void Run(WebApplicationBuilder builder, Workload workload,
         Action<IServiceCollection> register, string? legacyKey = null)
     {
         if (builder.Configuration["SecretsDirectory"] is { } directory)
