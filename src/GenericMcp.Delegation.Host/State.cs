@@ -19,7 +19,7 @@ internal sealed class Rejected(int status = 403) : Exception
 internal enum AuthenticationSource { OAuth, Delegated }
 
 internal sealed record Login(string Principal, string LoginKey, string Subject, long Exp, string Scope, bool Pilot, bool Writer,
-    long AuthTime = 0, AuthenticationSource Source = AuthenticationSource.OAuth)
+    long AuthTime = 0, AuthenticationSource Source = AuthenticationSource.OAuth, Guid? Pat = null, TokenRight[]? Rights = null)
 {
     internal bool Has(string scope) => Scope.Split(' ').Contains(scope);
     internal bool CanWrite => Pilot && Writer && Has("generic.write");
@@ -31,7 +31,7 @@ internal sealed record Credentials(string Access, string? Refresh, long Exp)
 internal sealed record Session(Guid Id, string Actor, string Sealed, long Generation, long Until, bool Busy);
 internal sealed record Grant(Guid Session, long Generation, string Bearer, string Principal, string LoginKey, string Subject,
     string? Tool, string? Policy, string? Argument, string? Fingerprint,
-    string? Release = null, string[]? Allowed = null, string[]? Resources = null, string? Kind = null, long? Epoch = null);
+    string? Release = null, string[]? Allowed = null, string[]? Resources = null, string? Kind = null, long? Epoch = null, Guid? Pat = null);
 internal sealed record Receipt(Guid Id, string Sealed);
 
 // The key ring is mounted independently of the database. New envelopes always use the active key.
@@ -83,7 +83,7 @@ internal abstract class State
         Rejected.Require(await Try(op, payload, ct), code);
 
     internal async Task<Session> Get(Login user, CancellationToken ct) =>
-        await Execute<Session>("authorized_session", new { user.Principal, login = user.LoginKey }, ct) ?? throw new Rejected();
+        await Execute<Session>("authorized_session", new { user.Principal, login = user.LoginKey, user.Pat }, ct) ?? throw new Rejected();
 }
 
 internal sealed class PostgresState(NpgsqlDataSource db, Settings? cfg = null) : State

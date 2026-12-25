@@ -49,7 +49,7 @@ class ReleaseTests(unittest.TestCase):
         for migration in ("012_identity_bindings", "013_delegation_sessions", "014_delegation_grants",
                           "015_delegation_lifecycle", "017_binding_recovery", "018_workload_audit",
                           "020_identity_upgrade", "021_workload_tools", "022_platform_upgrade", "023_catalog_governance",
-                          "024_identity_guard"):
+                          "024_identity_guard", "025_personal_tokens"):
             path = f"migrations/{migration}.sql"
             self.assertTrue((root / "docs" / path).is_file(), path)
             link = f"]({path})"

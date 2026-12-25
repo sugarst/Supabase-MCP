@@ -27,7 +27,7 @@ IMAGES = {"db", "auth", "kc", "adapter", "edge", "postgrest", "router", "generic
 
 
 def attach(action, name, profile="m0"):
-    if profile not in ("m0", "m1"):
+    if profile not in ("m0", "m1", "m2"):
         raise ValueError("Unsupported lab profile")
     prefix = "mcp-verify-" + profile + "-"
     directory = Path("artifacts") / profile
@@ -328,8 +328,8 @@ COUNT = """select count(distinct s.id) from auth.sessions s join auth.users u on
            where u.email='alice@example.com'"""
 
 
-def check_audit(traces):
-    assert len(traces) == len(set(traces)) == 8 and all(re.fullmatch("[0-9a-f]{32}", t) for t in traces)
+def check_audit(traces, expected=8):
+    assert len(traces) == len(set(traces)) == expected and all(re.fullmatch("[0-9a-f]{32}", t) for t in traces)
     ids = ",".join("'" + t + "'" for t in traces)
     assert lab.sql(f"""select count(*) from (
         select trace_id from mcp_private.audit_events where trace_id in ({ids})
@@ -337,7 +337,7 @@ def check_audit(traces):
             and bool_and(phase='result' and outcome='ok' and actor_ref is not null)
             and count(*) filter(where service='generic' and tool='internal/capabilities')=1
             and count(*) filter(where service='generic' and tool='get_orders')=1
-            and count(*) filter(where service='order' and tool='check_order')=1) a""") == "8"
+            and count(*) filter(where service='order' and tool='check_order')=1) a""") == str(expected)
 
 
 def control(stage, traces, baseline):
@@ -384,14 +384,19 @@ def run_client(values, baseline, *, profile='m0', steps=STEPS, handle=control):
     const input = await read();
     async function step(stage, traces=[]) {
         console.log(JSON.stringify({stage,traces}));
-        if (await read() !== stage) throw Error('stage');
+        const reply = await read();
+        if (reply === stage) return;
+        if (reply?.stage !== stage) throw Error('stage');
+        return reply.data;
     }
     """
     shared = (BASE / "client.mjs").read_text(encoding="utf-8").split("for (const u of input.users)")[0]
     contract = (BASE / (profile + "-contract.mjs")).read_text(encoding="utf-8")
     client = (BASE / "m0-client.mjs").read_text(encoding="utf-8")
-    if profile == "m1":
-        client = client.split("async function execute()")[0] + (BASE / "m1-client.mjs").read_text(encoding="utf-8")
+    if profile in ("m1", "m2"):
+        client = client.split("async function execute()")[0] + (BASE / (profile + "-client.mjs")).read_text(encoding="utf-8")
+    if profile == "m2":
+        shared = shared.replace("return fetch(base+path,", "return onReplica(path,")
     source = header + shared + contract + client + """
     try {
         const metrics = await execute();
@@ -407,8 +412,8 @@ def run_client(values, baseline, *, profile='m0', steps=STEPS, handle=control):
         process.exit(1);
     }
     """
-    if profile == "m1":
-        source = source.replace("validateM0(metrics)", "validateM1(metrics)")
+    if profile in ("m1", "m2"):
+        source = source.replace("validateM0(metrics)", "validate" + profile.upper() + "(metrics)")
     lab.k("exec", "-i", "deploy/client", "--", "node", "-e",
           "require('fs').writeFileSync('/tmp/m0.mjs', require('fs').readFileSync(0))", data=source)
     with subprocess.Popen(["kubectl", "-n", lab.ns, "exec", "-i", "deploy/client", "--", "node", "/tmp/m0.mjs"],
@@ -423,13 +428,13 @@ def run_client(values, baseline, *, profile='m0', steps=STEPS, handle=control):
                     raise AssertionError(f"client {event['error']} at line {event['line']}")
                 if expected == "done":
                     assert proc.wait(timeout=15) == 0
-                    assert event["recovery"] in (("enforced",) if profile == "m1" else
+                    assert event["recovery"] in (("verified",) if profile == "m2" else ("enforced",) if profile == "m1" else
                         ("platform-revocation-required", "no-reactivation-observed"))
                     return event
                 assert event.get("stage") == expected, "missing client stage " + expected
-                handle(expected, event["traces"], baseline)
+                data = handle(expected, event["traces"], baseline)
                 print("PASS", expected, flush=True)
-                values = expected
+                values = expected if data is None else {"stage": expected, "data": data}
         finally:
             timer.cancel()
             if proc.poll() is None:

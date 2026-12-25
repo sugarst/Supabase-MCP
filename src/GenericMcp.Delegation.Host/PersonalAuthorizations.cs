@@ -4,7 +4,7 @@ using static GenericMcp.Delegation.Rejected;
 
 namespace GenericMcp.Delegation;
 
-// Internal consent storage only. There is no public issuance route in M1.
+// Only server-side OAuth and GoTrue exchanges supply these credentials.
 internal sealed class PersonalAuthorizations(Settings cfg, Identity identity, State state, Vault vault)
 {
     internal sealed record Envelopes(string Keycloak, string Supabase, long Until);
@@ -13,13 +13,19 @@ internal sealed class PersonalAuthorizations(Settings cfg, Identity identity, St
         public override string ToString() => "[personal authorization]";
     }
 
+    internal string Context(string principal, string actor, Guid id, long until, string source, long generation = 0) =>
+        Vault.Key("personal/v2", cfg.PatEnvironment, cfg.Resource, cfg.Agent!, principal, actor,
+            id.ToString("D"), until.ToString(System.Globalization.CultureInfo.InvariantCulture), source,
+            generation.ToString(System.Globalization.CultureInfo.InvariantCulture));
+
     private string Context(Login owner, Session session, Guid id, long until, string source) =>
+        cfg.Personal ? Context(owner.Principal, session.Actor, id, until, source) :
         Vault.Key("personal/v1", cfg.Resource, cfg.Agent!, owner.Principal, session.Actor,
                   id.ToString("D"), until.ToString(System.Globalization.CultureInfo.InvariantCulture), source);
 
     // Only use this extra restriction on tokens authenticated by GoTrue. Different
     // access/refresh bytes alone might be a rotation of the same desktop session.
-    private static Guid SessionId(string access)
+    internal static Guid SessionId(string access)
     {
         var parts = access.Split('.');
         Require(parts.Length == 3);
@@ -34,7 +40,7 @@ internal sealed class PersonalAuthorizations(Settings cfg, Identity identity, St
                 owner.Exp > identity.Now);
     }
 
-    internal async Task<Guid> Create(Login owner, Session session, Pair pair, CancellationToken ct)
+    internal async Task<Guid> Create(Login owner, Session session, Pair pair, CancellationToken ct, TokenRight[]? permitted = null)
     {
         RequireOwner(owner);
         Require(pair.Until > identity.Now && pair.Until <= identity.Now + 30 * 86400 &&
@@ -47,7 +53,9 @@ internal sealed class PersonalAuthorizations(Settings cfg, Identity identity, St
         Require((await identity.Account(pair.Supabase.Access, ct)).Actor == session.Actor);
         Require(SessionId(desktop.Access) != SessionId(pair.Supabase.Access));
         var id = Guid.NewGuid();
-        await state.Check("authorize", new {
+        Require(!cfg.Personal || permitted is { Length: > 0 });
+        await state.Check(cfg.Personal ? "pat_consent" : "authorize", new {
+            patEnvironment = cfg.Personal ? cfg.PatEnvironment : null, policy = cfg.ActiveDigest, permitted,
             owner.Principal, login = owner.LoginKey, session = session.Id, session.Actor, cfg.Resource, id, pair.Until,
             keycloak = vault.Seal(Context(owner, session, id, pair.Until, "keycloak"), pair.Keycloak),
             supabase = vault.Seal(Context(owner, session, id, pair.Until, "supabase"), pair.Supabase)

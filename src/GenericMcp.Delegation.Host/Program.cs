@@ -42,6 +42,12 @@ if (cfg.Guarded)
 }
 builder.Services.AddSingleton<Identity>();
 builder.Services.AddSingleton<PersonalAuthorizations>();
+if (cfg.Personal)
+{
+    builder.Services.AddSingleton<PersonalKeys>();
+    builder.Services.AddSingleton<PersonalRuntime>();
+    builder.Services.AddSingleton<PersonalManagement>();
+}
 builder.Services.AddSingleton<ReleaseAuthorization>();
 builder.Services.AddSingleton<Delegation>();
 foreach (var name in new[] { "identity", "upstream" })

@@ -203,20 +203,22 @@ psql -XqAt -v ON_ERROR_STOP=1
     install = migrations / "platform/install.sql"
     base = [install.parent / line[4:] for line in install.read_text(encoding="utf-8").splitlines()
             if line.startswith("\\ir ")]
-    assert base[-1].resolve() == MIGRATION.resolve()
+    next_migration = migrations / "025_personal_tokens.sql"
+    assert base[-2].resolve() == MIGRATION.resolve() and base[-1].resolve() == next_migration.resolve()
     historical = [migrations / (name + ".sql") for name in (
         "001_exposed_tables", "002_readonly_role", "003_rls_policies", "005_read_only_launch",
         "optional/006_select_rows", "optional/007_order_writes", "009_tool_rbac", "010_audit_events",
         "011_audit_lifecycle", "012_identity_bindings", "013_delegation_sessions", "014_delegation_grants",
         "015_delegation_lifecycle", "optional/016_atomic_order_writes", "017_binding_recovery",
         "018_workload_audit", "optional/019_order_receipt", "020_identity_upgrade", "021_workload_tools")]
-    regular = [checks / "identity-guard.sql", checks / "governance.sql"]
+    regular = [checks / "identity-guard.sql", checks / "personal-tokens.sql", checks / "governance.sql"]
     cases = {
         "empty": [*base, checks / "empty.sql", *regular],
         "upgrade": [checks / "historical-table.sql", *historical, checks / "before-upgrade.sql",
                     migrations / "022_platform_upgrade.sql", migrations / "023_catalog_governance.sql",
-                    MIGRATION, checks / "after-upgrade.sql", *regular],
-        "governed": [*base[:-1], checks / "governance.sql", MIGRATION, checks / "after-governed.sql"],
+                    MIGRATION, next_migration, checks / "after-upgrade.sql", *regular],
+        "governed": [*base[:-2], checks / "governance.sql", MIGRATION, next_migration,
+                     checks / "after-governed.sql", checks / "personal-tokens.sql"],
     }
     for scenario, files in cases.items():
         sql = "-- M1\nset client_min_messages=warning;\n" + "\n".join(

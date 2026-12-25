@@ -66,8 +66,8 @@ jobs:
           node tools/GenericMcp.Catalog/rehearse.mjs
       - name: Publish delegation and test release safeguards
         run: |
-          node --test tests/k3s/gate.test.mjs tests/k3s/order-contract.test.mjs tests/k3s/workbuddy.test.mjs tests/k3s/m0-contract.test.mjs tests/k3s/m1-contract.test.mjs
-          python3 -m py_compile tests/k3s/lab.py tests/k3s/m0.py tests/k3s/m1.py
+          node --test tests/k3s/gate.test.mjs tests/k3s/order-contract.test.mjs tests/k3s/workbuddy.test.mjs tests/k3s/m0-contract.test.mjs tests/k3s/m1-contract.test.mjs tests/k3s/m2-contract.test.mjs
+          python3 -m py_compile tests/k3s/lab.py tests/k3s/m0.py tests/k3s/m1.py tests/k3s/m2.py
           for fixture in tests/k3s/*.mjs; do node --check "$fixture"; done
           dotnet publish src/GenericMcp.Delegation.Host -c Release --no-build --no-restore -o artifacts/delegation
           python3 -m unittest discover -s tests/governance -v

@@ -64,6 +64,11 @@ internal sealed class Settings(IConfiguration config)
     internal string Web => Required("WEB_CLIENT");
     internal string Exchange => Required("EXCHANGE_CLIENT");
     internal bool Writes => config.GetValue<bool>("ENABLE_MRTR");
+    internal bool AcceptPat => config.GetValue<bool>("PAT_ACCEPT_ENABLED");
+    internal bool IssuePat => config.GetValue<bool>("PAT_ISSUANCE_ENABLED");
+    internal bool Personal => AcceptPat || IssuePat;
+    internal string PatEnvironment => Required("PAT_ENVIRONMENT");
+    internal string? PreviousHmac => config["PAT_PREVIOUS_HMAC_KEY"];
     internal bool Guarded => config.GetValue<bool>("IDENTITY_GUARD");
     internal string? Agent => config["DELEGATED_CLIENT"];
     internal bool Renew => config.GetValue<bool>("RENEW_SESSIONS");
@@ -89,8 +94,22 @@ internal sealed class Settings(IConfiguration config)
         if (Limit is < 1 or > 10000 || Web == Exchange) throw new InvalidOperationException("Invalid limits or client");
         var keys = new HashSet<string> { Required("EXCHANGE_SECRET"), Required("ANON_KEY"), Required("SEAL_KEY") };
         if (keys.Count != 3) throw new InvalidOperationException("Reuse of secrets");
-        if (config.GetValue<bool>("PAT_ACCEPT_ENABLED") || config.GetValue<bool>("PAT_ISSUANCE_ENABLED"))
-            throw new InvalidOperationException("PAT endpoints are not available in this release.");
+        if (Personal)
+        {
+            if (!Guarded || !Enforce || Writes || !Renew || Agent == null ||
+                !Regex.IsMatch(PatEnvironment, @"^[a-z][a-z0-9-]{0,47}\z") ||
+                Governed && EnvironmentName != PatEnvironment ||
+                !keys.Add(Required("DELEGATED_SECRET")))
+                throw new InvalidOperationException("PAT requires guarded, read-only, renewable identities.");
+            if (IssuePat && (!Uri.TryCreate(Required("DELEGATED_REDIRECT"), UriKind.Absolute, out var callback) ||
+                callback.Scheme != "https" || callback.Fragment + callback.UserInfo + callback.Query != ""))
+                throw new InvalidOperationException("Expected a fixed HTTPS callback.");
+            foreach (var key in new[] { Required("PAT_HMAC_KEY"), PreviousHmac }.OfType<string>())
+                if (!Regex.IsMatch(key, @"^[0-9a-f]{64}\z") || !keys.Add(key) ||
+                    string.Equals(key, config["PREVIOUS_SEAL_KEY"], StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(key, Required("SEAL_KEY"), StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("Expected an independent 256-bit PAT key.");
+        }
         if (Agent != null && (!Guarded || string.IsNullOrWhiteSpace(Agent) || Agent == Web || Agent == Exchange))
             throw new InvalidOperationException("Delegated client requires a distinct, guarded identity.");
         if (Guarded)

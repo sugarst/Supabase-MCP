@@ -63,11 +63,18 @@ internal static class DelegationEndpoint
                     if (cfg.Guarded) Require(app.Services.GetRequiredService<IdentityGuard>().Ready, 503);
                     var vault = app.Services.GetRequiredService<Vault>();
                     await app.Services.GetRequiredService<State>().Check("keys", new { ids = vault.KeyIds }, ct, 503);
+                    if (cfg.Personal)
+                    {
+                        var keys = app.Services.GetRequiredService<PersonalKeys>();
+                        await app.Services.GetRequiredService<State>().Check("pat_keys", new { ids = keys.Ids }, ct, 503);
+                    }
                     res.StatusCode = 204;
                     return;
                 }
+                var control = !redeem && cfg.Personal && req.Path.StartsWithSegments("/console/api", StringComparison.Ordinal)
+                    && req.Path.Value!.Length > "/console/api/".Length;
                 Require(!req.QueryString.HasValue && (redeem ? req.Path.Value is "/mcp" or "/generic" :
-                    req.Path.Value is "/mcp" or "/link" or "/session"), 404);
+                    control || req.Path.Value is "/mcp" or "/link" or "/session"), 404);
                 Require(redeem ? req.Method == "POST" : req.Method is "POST" or "GET" or "DELETE", 405);
                 Require(!req.Headers.ContainsKey("Content-Encoding"), 400);
                 if (!redeem) Require(!req.Headers.Keys.Any(h => h.StartsWith("x-", StringComparison.OrdinalIgnoreCase)), 400);
@@ -90,6 +97,10 @@ internal static class DelegationEndpoint
                 foreach (var key in new[] { "accept", "mcp-method", "mcp-name", "mcp-protocol-version" })
                     if (req.Headers.TryGetValue(key, out var values)) message.Headers.TryAddWithoutValidation(key, values.ToArray());
 
+                PersonalRuntime.Connection? personal = null;
+                PersonalRuntime? runtime = null;
+                var handle = req.Headers["mcp-session-id"].ToString();
+                bool initializing = false;
                 Decision? decision = null;
                 string? directorySubject = null;
                 Func<bool, CancellationToken, Task>? recheck = null;
@@ -110,9 +121,42 @@ internal static class DelegationEndpoint
                 else
                 {
                     var header = req.Headers.Authorization.ToString();
-                    Require(header.StartsWith("Bearer ", StringComparison.Ordinal), 401);
+                    Require(req.Headers.Authorization.Count == 1 && !header.Contains(',') &&
+                        header.StartsWith("Bearer ", StringComparison.Ordinal), 401);
                     var token = header[7..];
-                    var user = await auth.Inspect(token, ct);
+                    Login user;
+                    if (token.StartsWith("mcp_pat_", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Require(cfg.AcceptPat && req.Path == "/mcp", 401);
+                        Require(!req.Headers.ContainsKey("last-event-id") && req.Headers["mcp-session-id"].Count <= 1, 400);
+                        initializing = req.Method == "POST" && body.Text("method") == "initialize";
+                        Require(initializing ? !req.Headers.ContainsKey("mcp-session-id") : handle.Length != 0, 404);
+                        runtime = app.Services.GetRequiredService<PersonalRuntime>();
+                        personal = await runtime.Connect(token, ct);
+                        token = personal.Access;
+                        user = personal.Login;
+                        if (!initializing)
+                        {
+                            var upstream = await runtime.Resolve(personal, handle, ct);
+                            if (req.Method == "DELETE")
+                            {
+                                Require(await runtime.Drop(personal, handle, ct), 404);
+                                res.StatusCode = 204;
+                                return;
+                            }
+                            message.Headers.Add("mcp-session-id", upstream);
+                        }
+                    }
+                    else
+                    {
+                        Require(!handle.StartsWith(PersonalRuntime.Prefix, StringComparison.Ordinal), 404);
+                        user = await auth.Inspect(token, ct);
+                    }
+                    if (control)
+                    {
+                        await app.Services.GetRequiredService<PersonalManagement>().Handle(context, user, body, ct);
+                        return;
+                    }
                     if (req.Path == "/session")
                     {
                         Require(req.Method == "DELETE", 405);
@@ -131,7 +175,8 @@ internal static class DelegationEndpoint
                         res.StatusCode = 204;
                         return;
                     }
-                    var (session, data, accountId) = await service.Current(user, null, ct);
+                    var (session, data, accountId) = personal == null ? await service.Current(user, null, ct) :
+                        (personal.Session, personal.Data, personal.AccountId);
                     directorySubject = accountId;
                     if (cfg.Guarded)
                     {
@@ -140,15 +185,22 @@ internal static class DelegationEndpoint
                         {
                             if (upstream)
                             {
-                                var current = await auth.Inspect(token, cancel);
-                                Require(current.LoginKey == user.LoginKey);
+                                if (personal == null)
+                                    Require((await auth.Inspect(token, cancel)).LoginKey == user.LoginKey);
+                                else
+                                {
+                                    await auth.InspectDelegated(token, user.Principal, cancel);
+                                    Require((await auth.Account(data.Access, cancel)).Actor == session.Actor);
+                                    if (!initializing) await runtime!.Resolve(personal, handle, cancel);
+                                }
                             }
                             Require(user.Exp > auth.Now && (await store.Get(user, cancel)).Id == session.Id);
                         };
                     }
                     message.Headers.Authorization = new("Bearer", token);
-                    foreach (var key in new[] { "mcp-session-id", "last-event-id" })
-                        if (req.Headers.TryGetValue(key, out var values)) message.Headers.TryAddWithoutValidation(key, values.ToArray());
+                    if (personal == null)
+                        foreach (var key in new[] { "mcp-session-id", "last-event-id" })
+                            if (req.Headers.TryGetValue(key, out var values)) message.Headers.TryAddWithoutValidation(key, values.ToArray());
                     if (req.Method == "POST")
                         decision = await service.Issue(req, message, body, user, token, session, data, accountId, ct);
                 }
@@ -158,7 +210,19 @@ internal static class DelegationEndpoint
                 res.StatusCode = (int)response.StatusCode;
                 res.ContentType = response.Content.Headers.ContentType?.ToString();
                 foreach (var key in new[] { "mcp-session-id", "mcp-protocol-version", "www-authenticate", "retry-after", "cache-control" })
-                    if (response.Headers.TryGetValues(key, out var v)) res.Headers[key] = v.ToArray();
+                    if ((personal == null || key != "mcp-session-id") && response.Headers.TryGetValues(key, out var v))
+                        res.Headers[key] = v.ToArray();
+                if (personal != null)
+                {
+                    res.Headers.CacheControl = "no-store";
+                    if (initializing && response.IsSuccessStatusCode)
+                    {
+                        Require(response.Headers.TryGetValues("mcp-session-id", out var ids), 502);
+                        res.Headers["mcp-session-id"] = await runtime!.Save(personal, ids!.Single(), ct);
+                    }
+                    else if (response.StatusCode == System.Net.HttpStatusCode.NotFound && !initializing)
+                        await runtime!.Drop(personal, handle, ct);
+                }
                 if (!redeem && cfg.Enforce && body.Text("method") == "tools/list")
                 {
                     if (!response.IsSuccessStatusCode) return;

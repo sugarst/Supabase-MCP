@@ -43,6 +43,19 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
         return Request(cfg.Issuer + "/protocol/openid-connect/" + path, new FormUrlEncodedContent(parameters), ct);
     }
 
+    internal async Task<Credentials> AgentToken(Dictionary<string, string> fields, string principal, CancellationToken ct)
+    {
+        Require(cfg.Personal);
+        fields.Add("client_id", cfg.Agent!);
+        fields.Add("client_secret", cfg.Required("DELEGATED_SECRET"));
+        var result = await Request(cfg.Issuer + "/protocol/openid-connect/token",
+            new FormUrlEncodedContent(fields), ct);
+        var access = result.Need("access_token");
+        var login = await InspectDelegated(access, principal, ct);
+        Require(login.Has("offline_access"));
+        return new(access, result.Need("refresh_token"), login.Exp);
+    }
+
     internal Task<Login> Inspect(string token, CancellationToken ct) =>
         AuthenticateUser(token, AuthenticationSource.OAuth, ct);
 

@@ -70,11 +70,14 @@ foreach (var scenario in new[] { "inventory", "extension", "upgrade", "governed"
         if (scenario == "governed")
         {
             foreach (var line in File.ReadLines(Path.Combine(migration, "platform", "install.sql")))
-                if (line.StartsWith(@"\ir ", StringComparison.Ordinal) && !line.EndsWith("/024_identity_guard.sql", StringComparison.Ordinal))
+                if (line.StartsWith(@"\ir ", StringComparison.Ordinal) && !line.EndsWith("/024_identity_guard.sql", StringComparison.Ordinal) &&
+                    !line.EndsWith("/025_personal_tokens.sql", StringComparison.Ordinal))
                     await Sql(Path.Combine("platform", line[4..].Trim()));
             await Sql(tests + "governance.sql");
             await Sql("024_identity_guard.sql");
+            await Sql("025_personal_tokens.sql");
             await Sql(tests + "after-governed.sql");
+            await Sql(tests + "personal-tokens.sql");
             Console.WriteLine("PASS identity cutover with pre-existing catalog, blocks and pending grant");
             continue;
         }
@@ -94,6 +97,7 @@ foreach (var scenario in new[] { "inventory", "extension", "upgrade", "governed"
             await Sql("022_platform_upgrade.sql");
             await Sql("023_catalog_governance.sql");
             await Sql("024_identity_guard.sql");
+            await Sql("025_personal_tokens.sql");
             await Sql(tests + "after-upgrade.sql");
         }
         else
@@ -122,6 +126,7 @@ foreach (var scenario in new[] { "inventory", "extension", "upgrade", "governed"
             await AuditCheck.Run(db, connection);
         }
         await Sql(tests + "identity-guard.sql");
+        await Sql(tests + "personal-tokens.sql");
         await Sql(tests + "audit.sql");
         await Sql(tests + "governance.sql");
         await GovernanceCheck.Run(db, connection);

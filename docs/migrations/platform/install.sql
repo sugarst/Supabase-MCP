@@ -15,3 +15,4 @@
 \ir ../022_platform_upgrade.sql
 \ir ../023_catalog_governance.sql
 \ir ../024_identity_guard.sql
+\ir ../025_personal_tokens.sql
