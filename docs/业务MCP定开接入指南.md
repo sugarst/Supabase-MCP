@@ -1,0 +1,549 @@
+# 业务 MCP 定开接入指南
+
+适用对象为独立业务团队、编码助手、命令行 Agent 和自动化数字员工。本文按 v1.1 方案的 F4 实施版本编写。**业务仓只消费已批准的 NuGet 包。你不需要克隆平台仓库，也不需要数据库账号、集群管理权限或真实用户令牌。**
+
+如果你第一次接入，按第 1～5 节从空仓做出可验收的业务制品，再按第 7～9 节申请登记和上线。只改已有规则时，从第 2 节领取任务，直接进入第 4～5 节。单服务双工具另看第 6 节。第 10 节给出回退与退出步骤。
+
+> **先分清交付和上线。** 本地可以独立建仓、实现、测试、生成验证报告及发布目录。上线需要平台提供受保护的复验、镜像仓库、审批和部署通道。F4 已在隔离 k3s 验证接入与退出，仍待独立团队签收。本文使用预览包，不代表已在公共 NuGet 源上架或已开放生产自助发布。
+
+## 1. 开始前领取什么
+
+| 向谁领取 | 交付物 | 缺少时怎么办 |
+|---|---|---|
+| 业务负责人 | 服务名、工具名、用户故事、字段与结果语义、固定样例、允许变化的规则区间、负责人及退出条件 | 暂停编码，请对方给出能区分正确与错误的输入和预期结果 |
+| 平台负责人 | 受信包源或本地 `feed/`、版本及独立可核验的摘要、已批准读取能力、服务身份与权限映射、资源档位 | 返回 `BLOCKED`，列明缺包、缺目标或缺审批。不要从其他项目复制 DLL |
+| 任务系统或质量负责人 | 新服务的登记单，或已有服务的外部 `task.json`、基线提交、快照摘要、验收向量及独立 CI 入口 | 不自行签发任务，不用当前代码更新批准值 |
+| 发布负责人 | 隔离环境、镜像构建入口、业务和数据审批渠道、对照服务、回退版本和观察窗口 | 可完成本地候选，暂停上线 |
+
+开发机需要 .NET 10 **SDK**、Git 和 PowerShell 7.4 或以上。先配置好自己的 Git 提交身份。模板按 `NuGet.Config` 将 `GenericMcp.*` 映射到 `MCP_BUSINESS_FEED`，其他依赖从 NuGet.org 还原。受限网络需由平台提供受信镜像或离线依赖。不要在规则任务中改包源。
+
+| 组件 | 本例锁定版本 | 用途 |
+|---|---|---|
+| `GenericMcp.Business.Templates`、`GenericMcp.Business.Cli` | `1.0.0-preview.1` | 在业务仓外安装模板与 `mcpbiz` |
+| 同前缀的 `Sdk`、`Contracts`、`Client`、`Hosting`、`Testing`、`Analyzers` | `1.0.0-preview.1` | 单工具宿主、受限读取、测试夹具及规则分析。按模板的直接和传递依赖消费 |
+| `GenericMcp.Core` | `0.4.0` | 由已批准的包依赖引入，领域规则不引用它 |
+| `GenericMcp.Business.Hosting` 双工具试点 | `1.0.0-preview.2` | 单独批准并精确锁定。其他组件沿用上述版本 |
+
+同版本的本地候选可能有不同字节。用受信交付清单逐包核对摘要。首次建仓审核并提交各项目 `packages.lock.json`，之后强制 `--locked-mode`。如收到配套的 `Business-MCP-F4-Guide.zip`，先核对交付方另行提供的压缩包摘要。解压后进入含 `feed/` 的 `guide-kit/`，按 `SHA256SUMS.txt` 核验各文件。双工具示例 `Partner-F4.zip` 另行解压。此包不含第三方依赖缓存。如仅获得 Partner 复验包，可按第 6 节复测双工具，包内不含建仓模板和 CLI。
+
+## 2. 给任何 AI 的统一任务约定
+
+### 2.1 先判定变更类型
+
+| 类型 | 例子 | 可以做什么 |
+|---|---|---|
+| A 接入和授权 | 首次登记、改映射、新增能力或退出 | 提交申请，由平台审批身份、网络、审计和目录。新工具同时走 T |
+| T 工具契约 | 加工具或字段、改描述、结果含义、固定行为 | 单独审查契约与兼容性。破坏性变化用新工具版本并保留迁移窗口 |
+| R 纯规则 | 在事先约定的策略范围内调阈值 | 只改任务列出的领域文件，可新增明确指定的测试。只替换目标业务镜像 |
+| S 业务依赖 | 升级本服务的 SDK 或包锁 | 单独验兼容性，禁止夹在 R 中 |
+| D 数据能力 | 新表、新列、行级权限或写入 | 交数据团队审批。本指南不提供写入路径 |
+| P 平台演进 | 新 SDK 接口、通用委托能力或底座修复 | 提交平台需求。业务仓不复制、不修改公共实现 |
+
+**当前可自动核验的 R 任务限单工具、单次 UUID 行读取。** 两个独立工具可以各读一次。一个工具不能连读两次。缺能力时先停止。不能把一个多步骤任务拆成隐藏请求来绕开限制。
+
+### 2.2 可直接交给 AI 的指令
+
+将以下内容连同脱敏需求、任务单、业务仓文件或最小代码片段交给工具。不要依赖它自动加载 `AGENTS.md`。
+
+```text
+只在本业务仓工作。先读 SPEC.md、AGENTS.md、spec.lock.json、
+capabilities.lock.json、task.schema.json、result.schema.json 和外部任务。
+先列出变更类型、验收边界、允许文件、下游目标、参数映射及次数。
+缺少必需能力时优先 BLOCKED，说明最小申请，不改任何文件。
+能力已具备但任务要求触碰冻结项时，整单 REJECTED，列出冲突。
+首次登记仅按批准的 A/T 范围建仓，不得把初始化步骤用于已冻结的 R。
+R 只修改授权的 Domain 文件，可新增指定 Tests 文件。先验证边界，再实现。
+禁止修改宿主、原测试、锁、规范、基线、包源、工具权限、资源和部署。
+禁止直连、额外读取、重试、并发扇出、后台任务和读取凭据。
+有执行能力就运行批准的验证流程，保留真实退出码与原始输出。
+无法执行只交 PATCH_ONLY、补丁和待运行步骤。未执行的检查逐项写明。
+禁止自批、自发版或声称验证器未证明的结论。报告实际差异和剩余风险。
+```
+
+纯文本工具可返回统一 diff 或一段明确定位到文件及原表达式的替换建议。由受信执行方在同一批准基线应用并复验。下面是不能执行时的**人工交接记录**，满足模板的结果字段约束。`code: 4` 表示证据未齐，不能把它当成 CLI 实际执行记录。已知的摘要应据实填写。
+
+```json
+{
+  "status": "PATCH_ONLY",
+  "code": 4,
+  "changes": ["Reserve.Domain/StockPolicy.cs"],
+  "reason": "已附单文件补丁。未执行还原、测试和独立验证。",
+  "taskId": "INV-042",
+  "taskHash": null,
+  "commit": null,
+  "snapshot": null
+}
+```
+
+缺能力的示例答复为 `BLOCKED`，原因写明“已有一次 `get_stock_items(itemId → id)`，还需一次 `get_orders(orderId → id)`。请审批第二次读取、orderId 的可信来源、可见字段和总预算。现有单读契约无法完成。”不得猜测地址、增加 scope 或自行签发授权。
+
+## 3. 从空仓创建单工具服务
+
+下面的 **Reserve 演练** 从一套独立的 NuGet 包开始。按编号在同一个全新 PowerShell 会话执行。起始目录只需有已核验的 `feed/`，不要在平台仓库或其他仓库内操作。示例创建唯一工作目录，任务、缓存、工具、测试证据与成品均保留在业务仓外。所有数据均为合成数据。
+
+### 3.1 安装和生成
+
+```powershell
+# 演练 01
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$feed = (Resolve-Path ./feed).Path
+$env:MCP_BUSINESS_FEED = $feed
+$work = (New-Item -ItemType Directory -Path (Join-Path $PWD ("lab-" + [guid]::NewGuid()))).FullName
+$env:DOTNET_CLI_HOME = $work
+$env:NUGET_PACKAGES = "$work/cache"
+$version = '1.0.0-preview.1'
+Set-Location $work
+dotnet --list-sdks
+git --version
+dotnet new install "$feed/GenericMcp.Business.Templates.$version.nupkg"
+dotnet tool install GenericMcp.Business.Cli --version $version --tool-path "$work/tools" --source $feed
+dotnet new genericmcp-business -n Reserve --service reserve -o consumer
+Set-Location "$work/consumer"
+git init -q
+Get-Content SPEC.md, AGENTS.md, spec.lock.json, capabilities.lock.json
+```
+
+`-n Reserve` 决定项目名前缀，`--service reserve` 决定服务身份。生成后的 `consumer/` 就是独立仓根。模板自带库存样例，更换服务名不会自动生成新的业务语义。
+
+| 位置 | 职责 | 规则任务边界 |
+|---|---|---|
+| `Reserve.Domain/StockPolicy.cs` | 纯函数，只处理标量、比较和业务决策 | 本例唯一允许修改的文件 |
+| `Reserve.Host/Program.cs` | 工具名、说明、参数验证、结果白名单及绑定 | 冻结 |
+| `Reserve.Host/CheckStock.cs` | 调用 `ISingleRead`，核对返回行、转换为领域输入 | 冻结 |
+| `Reserve.Tests/` | 单次读取、非法输入、真实 SDK 快照和规则边界测试 | 保留原测试。只能按任务增加新测试文件 |
+| 仓根规范、Schema、依赖、构建文件和项目包锁 | 约束 AI、SDK、能力和构建 | 冻结 |
+
+### 3.2 把需求写成可审查的契约
+
+示例需求为“核对可见库存扣除所需数量后是否仍保有批准的安全库存”。服务名用 `^[a-z][a-z0-9]{0,23}$`，本地工具名用 `^[a-z][a-z0-9_]{0,63}$` 且不可含双下划线。请平台查重并排除 `generic`、`gateway`、`delegation` 等保留名。
+
+| 合同项 | 本例 |
+|---|---|
+| 服务、内部受众、换票 scope | `reserve`、`reserve-mcp`、`reserve.check` |
+| 本地工具与对外名称 | `check_stock_v2` 与 `reserve__check_stock_v2`。双下划线由目录组合 |
+| 输入 | 必填 `itemId` 为非空 UUID，`quantity` 为 1 到 2147483647 的整数。不接受额外字段 |
+| 只读映射 | 仅一次 `get_stock_items`，传入 `id = itemId`。数量只用于本地比较。需平台确认现有库存投影和数据读取权限 |
+| 可见行 | 校验返回的 `id` 与请求一致，`available` 为非负整数。仅输出 `sufficient` 或 `insufficient` |
+| 不可见与错误 | 不存在或无权查看统一为 `not_visible`。错行、字段损坏、读取失败均按错误处理，不伪装为库存不足 |
+| 输出 | 仅 `result` 和宿主生成的 `traceId`。不返回原行、令牌、私有字段或原始异常 |
+| 可变规则 | `available - quantity >= 安全库存量`。本次允许值为 5 或 10，初始为 5。库存 12、需求 2 始终满足，库存 1、需求 2 始终不足 |
+
+对其他业务，先做同样的契约表。将 `capabilities.lock.json` 中的 `service/scope/tools` 与宿主的 `Workload(service, scope, tool, target)` 对齐。工具方法用 `ReadOnly = true` 并校验参数集合，在 `BusinessExecution.RunAsync` 绑定原始 UUID 和输出白名单。适配器通过 `reader.ReadAsync(原始UUID, ct)` 取得一次结果，校验后只把必要值传给 Domain。用 `CancellationToken` 传递取消，不捕获后重试。身份、换票、限流、审计、跟踪由宿主处理。测试必须实际观察发出的请求，不能只复述登记表。
+
+### 3.3 创建 v2 基线并冻结
+
+**只在尚未登记的全新模板执行一次。** 这是模拟已批准的 A/T 初始化。已有 `check_stock` 的 v1 契约承诺“库存等于需求即充足”，直接增加保留量会破坏原语义。已上线的 v1 应保留，另行审批新工具并安排迁移。禁止对已冻结业务执行以下替换。
+
+```powershell
+# 演练 02
+$rule = 'Reserve.Domain/StockPolicy.cs'
+$hostFile = 'Reserve.Host/Program.cs'
+$catalogTest = 'Reserve.Tests/CatalogTests.cs'
+function Set-ReserveFixtureText([string]$Path, [string]$Old, [string]$New) {
+    $text = Get-Content -LiteralPath $Path -Raw -Encoding utf8
+    if (!$text.Contains($Old)) { throw "模板或基线不匹配 $Path" }
+    $text.Replace($Old, $New) | Set-Content -LiteralPath $Path -NoNewline -Encoding utf8NoBOM
+}
+foreach ($file in $hostFile, $catalogTest, 'capabilities.lock.json') {
+    Set-ReserveFixtureText $file 'check_stock' 'check_stock_v2'
+}
+Set-ReserveFixtureText $hostFile '满足所需数量' '满足所需数量及获批安全库存'
+Set-ReserveFixtureText $catalogTest 'available = 2 }' 'available = 12 }'
+Set-ReserveFixtureText $catalogTest '[InlineData(2, "sufficient")]' '[InlineData(12, "sufficient")]'
+Set-ReserveFixtureText $rule 'available >= required' 'available - required >= 5'
+Set-ReserveFixtureText 'spec.lock.json' 'check_stock.v1' 'check_stock_v2.v2'
+Set-ReserveFixtureText 'SPEC.md' '库存等于需求时充足。' '库存减需求达到获批安全库存量时充足。可变值仅 5 或 10。'
+Get-Content capabilities.lock.json, spec.lock.json
+```
+
+为避免“快照相同但没改对阈值”，在冻结前加入独立行为测试。下列演练用环境变量将预期值传给**测试项目**，Domain 不读环境。真实 CI 由受保护任务决定预期值，不能让候选实现决定自己的答案。
+
+```powershell
+# 演练 03
+@'
+using GenericMcp.Business.Testing;
+using System.Text.Json;
+
+public sealed class ReserveVectors
+{
+    [Fact]
+    public async Task ApprovedBoundary()
+    {
+        var floor = int.Parse(Environment.GetEnvironmentVariable("FIXTURE_RESERVE")!);
+        Assert.True(floor is 5 or 10);
+        var id = Guid.NewGuid();
+        var context = new GenericMcp.Business.Testing.TestContext(new string('b', 32));
+        var ct = Xunit.TestContext.Current.CancellationToken;
+        foreach (int need in new[] { 1, 2, 15, int.MaxValue })
+        foreach (int stock in Enumerable.Range(0, 30).Append(int.MaxValue))
+        {
+            var fixture = new SingleReadFixture(id, JsonSerializer.Serialize(new { id, available = stock }));
+            var actual = await new CheckStock(fixture).ExecuteAsync(new(id, need), context, ct);
+            var expected = (long)stock >= (long)need + floor ? "sufficient" : "insufficient";
+            Assert.Equal(expected, actual.Result);
+            Assert.Equal(1, fixture.Calls);
+        }
+        var invalid = new SingleReadFixture(id, "null");
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            new CheckStock(invalid).ExecuteAsync(new(id, 0), context, ct));
+        Assert.Equal(0, invalid.Calls);
+    }
+}
+'@ | Set-Content Reserve.Tests/ReserveVectors.cs -Encoding utf8NoBOM
+$env:FIXTURE_RESERVE = '5'
+$env:MCP_CATALOG_OUTPUT = "$work/baseline"
+dotnet restore Reserve.slnx
+dotnet restore Reserve.slnx --locked-mode
+dotnet test Reserve.slnx -c Release --no-restore -warnaserror
+$baseline = "$work/baseline/reserve.json"
+$snapshot = (Get-FileHash $baseline -Algorithm SHA256).Hash.ToLowerInvariant()
+Get-Content $baseline -Raw
+git status --short
+```
+
+**验收点**　检查三份包锁和已解析版本，确认无平台项目引用、仓外绝对路径或凭据。`reserve.json` 应包含 `workload`、只读 `tools` 和 `samples.check_stock_v2`。检查成功输入、拒绝输入、脱敏结果、嵌套 `lookup.name` 及唯一参数 `id`。本例要求 `id` 等于原始 `itemId`，快照中的动态跟踪值由测试规范化。核对后提交。
+
+```powershell
+# 演练 04
+git add -- .
+git diff --cached --stat
+git commit -m "Register reserve visibility and safety stock contract v2"
+$base = git rev-parse HEAD
+if (git status --porcelain --untracked-files=all) { throw '基线仓不干净' }
+"base=$base"
+"snapshot=$snapshot"
+```
+
+首次上线者在这里就可直接按第 5.2 节打包当前提交并走 A/T 登记。第 4 节模拟基线获批后收到新任务。演练中的 Git 提交、摘要和任务文件没有生产审批效力。
+
+## 4. 在已批准的基线上改一条规则
+
+### 4.1 领取并核对外部任务
+
+示例任务 `INV-042` 要把安全库存量从 5 提到 10。需求量为 2 时，可见库存 7 和 11 从满足变为不足，12 刚好满足。只有差额在 5 到 9 之间的结果可以改变。不可见、非法参数、固定样例和读取次数不变。
+
+实际项目从任务系统领取独立保存的原始 JSON，使用受信的工具目录和包源。先在干净克隆中核对 `HEAD` 与批准的 `base`，按批准的旧预期复测原始快照。
+
+**从已有 Reserve 仓开始**。跳过演练 01～05。在独立工作目录准备 `feed/`、从可信包安装的 `tools/mcpbiz`、原始 `INV-042.json` 和干净的 `consumer/` 克隆。在 `consumer/` 根执行下面这段。由任务系统在会话中提供独立核准的 `APPROVED_TASK_SHA256`。本例仅适用于同一 v2 契约和从 5 到 10 的任务，其他业务须替换仓名、路径、向量及差异断言。
+
+```powershell
+# 已有仓的入口，不与演练 01～05 重复执行
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$work = (Resolve-Path ..).Path
+$env:MCP_BUSINESS_FEED = (Resolve-Path "$work/feed").Path
+$env:NUGET_PACKAGES = "$work/cache"
+$rule = 'Reserve.Domain/StockPolicy.cs'
+$taskFile = (Resolve-Path "$work/INV-042.json").Path
+$taskHash = (Get-FileHash $taskFile).Hash.ToLowerInvariant()
+if ($taskHash -cne $env:APPROVED_TASK_SHA256) { throw '任务摘要未获确认' }
+$approved = Get-Content $taskFile -Raw | ConvertFrom-Json
+$snapshot = $approved.snapshot
+if ((git status --porcelain --untracked-files=all) -or (git rev-parse HEAD) -cne $approved.base -or
+    $approved.changeClass -cne 'R' -or $approved.service -cne 'reserve' -or
+    $approved.tool -cne 'reserve__check_stock_v2' -or $approved.allowedFiles.Count -ne 1 -or
+    $approved.allowedFiles[0] -cne $rule) { throw '仓库、任务或允许范围不匹配' }
+$env:FIXTURE_RESERVE = '5'
+$env:MCP_CATALOG_OUTPUT = "$work/baseline-$([guid]::NewGuid())"
+dotnet restore Reserve.slnx --locked-mode
+dotnet test Reserve.slnx -c Release --no-restore -warnaserror
+if ((Get-FileHash "$env:MCP_CATALOG_OUTPUT/reserve.json").Hash.ToLowerInvariant() -cne $snapshot) {
+    throw '基线与批准快照不符'
+}
+```
+
+核对任务的能力映射与第 3.2 节完全一致，确认只读一次且不修改宿主，再从演练 06 继续。
+
+**从空仓演练继续**。下面生成任务的代码只用于本地演练，真实任务不能由候选提交反推。
+
+```powershell
+# 演练 05
+$taskFile = "$work/INV-042.json"
+$task = [ordered]@{
+    specVersion = '1.0'
+    taskId = 'INV-042'
+    changeClass = 'R'
+    base = $base
+    service = 'reserve'
+    tool = 'reserve__check_stock_v2'
+    snapshot = $snapshot
+    allowedFiles = @('Reserve.Domain/StockPolicy.cs')
+    capabilities = @(@{ target='get_stock_items'; from='itemId'; to='id'; maxCalls=1 })
+}
+$task | ConvertTo-Json -Depth 6 | Set-Content $taskFile -Encoding utf8NoBOM
+$approved = Get-Content $taskFile -Raw | ConvertFrom-Json
+if ((git rev-parse HEAD) -cne $approved.base -or $snapshot -cne $approved.snapshot) {
+    throw '基线不匹配，停止并重新领取任务'
+}
+$taskHash = (Get-FileHash $taskFile -Algorithm SHA256).Hash.ToLowerInvariant()
+Get-Content $taskFile
+```
+
+`base` 是业务仓 40 位小写提交号。`snapshot` 是批准的原始 SDK 文件字节的 SHA-256，不能格式化后重算。`taskHash` 另算任务文件原始字节摘要。两者都不是镜像摘要。JSON 的键名、大小写和结构须与 `task.schema.json` 一致，不得加审批、自然语言、隐藏向量或密钥字段。业务目标及批准记录由外部系统另行关联。`tool` 写对外全名，`target` 写现有下游本地名。
+
+### 4.2 只改允许的领域文件
+
+本例的冻结向量已覆盖新旧边界。在真实仓可另加任务明确列出的 `Reserve.Tests/新文件.cs`，不可改原测试。R 至少要修改一个原有 `*.Domain/*.cs` 文件，测试只能新增，不支持删除、重命名、嵌套目录或链接。禁止用额外配置绕过限制。
+
+```powershell
+# 演练 06
+$env:FIXTURE_RESERVE = '10'
+$env:MCP_CATALOG_OUTPUT = "$work/candidate"
+$old = Get-Content $rule -Raw
+if (!$old.Contains('available - required >= 5')) { throw '预期的旧规则不存在' }
+$old.Replace('available - required >= 5', 'available - required >= 10') |
+    Set-Content $rule -Encoding utf8NoBOM -NoNewline
+git diff -- $rule
+dotnet restore Reserve.slnx --locked-mode
+dotnet test Reserve.slnx -c Release --no-restore -warnaserror
+$candidateSnapshot = (Get-FileHash "$work/candidate/reserve.json").Hash.ToLowerInvariant()
+if ($candidateSnapshot -cne $approved.snapshot) { throw '固定契约漂移' }
+git add -- $rule
+git commit -m "INV-042 Raise safety stock from 5 to 10"
+git diff --name-status $approved.base HEAD
+if (git status --porcelain --untracked-files=all) { throw '存在未提交内容' }
+```
+
+核对差异恰为 `M Reserve.Domain/StockPolicy.cs`。这里使用减法，因为两个输入都在非负的 Int32 范围内。直接计算 `required + 10` 在最大值附近可能溢出。领域项目只做纯计算，禁止网络、文件、数据库、环境、进程、反射、令牌、线程和后台工作。
+
+## 5. 验证与打包
+
+### 5.1 规则验证器
+
+在独立业务仓根执行，保留标准输出与退出码。验证器只看 Git 已提交内容，从提交导出、锁定还原、构建、检查领域程序集，先跑受保护测试，再验证快照与映射，最后跑获准新增的测试。它不会替你审批任务、签名镜像或发布服务。
+
+```powershell
+# 演练 07
+$cli = Join-Path $work 'tools/mcpbiz'
+$prior = $PSNativeCommandUseErrorActionPreference
+try {
+    $PSNativeCommandUseErrorActionPreference = $false
+    $raw = & $cli verify --task $taskFile --format json
+    $exit = $LASTEXITCODE
+} finally {
+    $PSNativeCommandUseErrorActionPreference = $prior
+}
+$raw | Set-Content "$work/verify.json" -Encoding utf8NoBOM
+$raw
+$result = $raw | ConvertFrom-Json
+if ($exit -ne 0 -or $result.code -ne 0 -or $result.status -cne 'PASS' -or
+    $result.taskId -cne $approved.taskId -or $result.taskHash -cne $taskHash -or
+    $result.commit -cne (git rev-parse HEAD) -or $result.snapshot -cne $approved.snapshot -or
+    $result.changes.Count -ne 1 -or $result.changes[0] -cne $rule) {
+    throw "停止交付，检查 $work/verify.json"
+}
+```
+
+| 退出码 | 本版 CLI 状态 | 处理 |
+|---|---|---|
+| 0 | `PASS` | 核对报告绑定的提交、任务、差异和快照，移交独立 CI |
+| 2 | `REJECTED` | 检查越界差异、禁止 API、契约漂移、构建或测试失败。不能通过删测试放行 |
+| 3 | `BLOCKED` | 任务不受支持或能力未获准。交回任务或平台负责人 |
+| 4 | `BLOCKED` | 还原、运行环境、证据或命令不完整。修复后在同一批准基线上复验 |
+
+`PATCH_ONLY` 是交接状态，CLI 不会据此签发 PASS。CI 应从受保护的任务源和包源重建，拒绝空报告、未知退出码、提交不一致和任何非零退出。不要只搜索输出里是否有 PASS 字样。
+
+### 5.2 生成独立业务制品
+
+首次登记可在演练 04 后执行。R 变更须先通过演练 07。保留与当前提交对应的 `FIXTURE_RESERVE` 测试预期。发布目录始终放在仓外，以免被打入下次构建。真实发布由受保护 CI 从干净提交重复以下步骤。
+
+```powershell
+# 演练 08
+if (git status --porcelain --untracked-files=all) { throw '请使用干净提交' }
+$commit = git rev-parse HEAD
+$out = (New-Item -ItemType Directory -Path "$work/release-$commit").FullName
+$env:MCP_CATALOG_OUTPUT = "$out/observed"
+dotnet restore Reserve.slnx --locked-mode
+dotnet test Reserve.slnx -c Release --no-restore -warnaserror
+dotnet publish Reserve.Host/Reserve.Host.csproj -c Release --no-restore -p:UseAppHost=false -o "$out/app"
+if (!(Test-Path "$out/app/Reserve.Host.dll")) { throw '缺少应用入口' }
+if ((Get-FileHash "$out/observed/reserve.json").Hash.ToLowerInvariant() -cne $snapshot) {
+    throw '发布快照与批准值不一致'
+}
+Get-FileHash */packages.lock.json, "$out/observed/reserve.json", "$out/app/Reserve.Host.dll" |
+    Format-List Path, Hash
+```
+
+交付的是 `app/` 中的完整应用，入口为 `dotnet Reserve.Host.dll`。`dotnet publish` 只产生发布目录。CI 还要将它装入已批准的 .NET 10 ASP.NET 运行时镜像，生成唯一版本，推送到批准仓库，回读不可变摘要并绑定提交。已有服务不重打 SDK、Core、Generic 或其他业务镜像。
+
+## 6. 同一服务接入两个只读工具
+
+### 6.1 先复测独立 Partner 包
+
+如果平台交付了 `Partner-F4.zip`，先对照交付方的 SHA-256，在独立目录解压，进入含 `consumer/`、`feed/` 与 `partner.json` 的 `partner-kit/`，另开 PowerShell 会话。此包使用自己的锁和包源，不能同名混装。以下命令不需要底座源码。
+
+```powershell
+# Partner 复验
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$env:MCP_BUSINESS_FEED = (Resolve-Path feed).Path
+$env:NUGET_PACKAGES = "$PWD/cache"
+$env:MCP_CATALOG_OUTPUT = "$PWD/observed-$([guid]::NewGuid())"
+dotnet restore consumer/Partner.slnx --locked-mode
+dotnet test consumer/Partner.slnx -c Release --no-restore -warnaserror
+if ((Get-FileHash partner.json).Hash -ne (Get-FileHash "$env:MCP_CATALOG_OUTPUT/partner.json").Hash) {
+    throw '双工具 SDK 快照发生漂移'
+}
+```
+
+预期 4 项测试通过且快照一致。这是参考消费项目的复验。正式独立交付还要用自己的业务仓、契约、提交和证据完成平台登记。
+
+### 6.2 从新模板建立自己的双工具绑定
+
+1. 在新的独立目录按演练 01 生成服务。以 `-n Partner --service partner` 为例，保留 `GenericMcp.Business.Sdk`。在 `Directory.Packages.props` 的 `ItemGroup` 增加 `<PackageVersion Include="GenericMcp.Business.Hosting" Version="[1.0.0-preview.2]" />`，在 `Partner.Host.csproj` 增加 `<PackageReference Include="GenericMcp.Business.Hosting" />`。版本需事先批准。
+2. 用本服务的工具替换模板初始样例。定义 `spec.lock.json` 和 `SPEC.md` 的契约、版本及登记模式。`capabilities.lock.json` 为每个工具写一条记录，例如下表。每条另含 `to: id`、`maxCalls: 1`、`readOnly: true`。不可将两个工具都绑定到第一条规则。
+3. 使用 `WorkloadHost.Run<PartnerTools>(WebApplication.CreateBuilder(args), suite)`。`suite` 是 `new ReadSuite("partner", "partner.check", orderBinding, stockBinding)`。每条 `ReadBinding` 依次给出本地名、来源字段、目标、受限读取器工厂和专属结果校验函数。工厂返回 `IBusinessTool<Guid, ReadAnswer>`，每次只使用传入的 `ISingleRead`。领域函数只根据已验证的可见性做决策。
+4. 工具类标记 `[McpServerToolType]`，注入 `ReadDispatch`。每个方法显式设置 `[McpServerTool(Name = "本地名", ReadOnly = true)]`。签名必须为对应名称的单个 `Guid` 参数和 `CancellationToken`，将原值传给 `dispatch.InvokeAsync`。禁止自行按请求中的目标字符串选择能力。
+5. 逐个补齐实际 SDK 列表、调用、输出、下游查找、非法参数、身份与审计测试。按第 3 节的首次还原、锁定还原和测试顺序生成 `partner.json`，在新服务批准后冻结。发布时按第 5.2 节替换项目名、路径和快照，不沿用 Reserve 的环境变量。
+
+| 本地工具 | 绑定参数 | 唯一允许的下游调用 | 结果白名单 |
+|---|---|---|---|
+| `order_seen` | `orderId` | `get_orders(id = orderId)` | `order_visible`、`not_visible` |
+| `stock_seen` | `itemId` | `get_stock_items(id = itemId)` | `stock_visible`、`not_visible` |
+
+两者共用 `partner-mcp` 受众、`partner.check` 换票 scope 和服务资源预算。工具授权、允许参数、目标、结果与审计路径逐项区分。平台为每个工具分别注入 `Audit:Tools:<本地名>:Key`，不得与服务证明或其他工具复用。**本版 mcpbiz 无法验证双工具 R 任务。** 不得抽掉一个工具、拆成两个伪造快照或手填 PASS。若要纯规则变更，先申请适配的受保护验证流程，未获支持前返回 BLOCKED。
+
+## 7. 提交平台登记申请
+
+准备一份可独立复核的交付目录。下列结构是交接建议，平台只从证据目录读取已批准名称的 SDK 数据文件。不要把整个工作区交给平台采集器执行。
+
+```text
+交付目录/
+  observed/reserve.json       SDK 测试产生的原始字节
+  contract/                   SPEC、两个规范锁、输入输出及错误向量
+  build/                      业务提交号、各项目包锁、依赖清单与制品摘要
+  tests/                      测试报告、拒绝反例、对照结果
+  rule/                       仅 R 附原始外部任务引用、任务摘要和 verify.json
+  release/                    审批引用、镜像摘要、环境和回退目标
+```
+
+业务源码放在自己的 Git 仓。允许独立 CI 按指定提交拉取。**所有材料先脱敏**，禁止携带真实令牌、私钥、用户行、环境配置、凭据文件、缓存和完整构建环境转储。测试快照只用合成值，原始 SDK 文件不得事后编辑。
+
+下面可复制到工单。登记单和 CLI 的 `task.json` 是两种输入。未确定的内容标记待批，不允许编造。
+
+```text
+类型与环境     A + T，隔离验收。负责人、审批人、时间窗、通知与退出联系人待填
+服务与契约     reserve / check_stock_v2.v2 / reserve__check_stock_v2
+业务用途       仅判断当前用户可见库存是否满足数量和批准的安全库存
+身份与能力     reserve-mcp / reserve.check / get_stock_items(itemId → id) / 1 次
+数据前提       已有库存行读取、字段 id 和 available、现有行权限，禁止新增列
+公开结果       sufficient / insufficient / not_visible 和 traceId
+未授予操作     直读、列表、导出、写入、第二次读取
+资源与对照     read-v1，列明受影响时间窗、Generic 和另一业务的正常流量及预算
+证据引用       业务仓地址和完整提交、包锁摘要、SDK 文件及摘要、测试报告
+镜像与回退     不可变镜像、构建来源、前一兼容版本或首次接入的撤出方案
+签收条件       首次授权、负例、审计对账、原服务不变、撤权及排空证明
+```
+
+平台收到后负责以下工作。业务 AI 只核对回执，不直接改平台仓。
+
+- 校验 `<service>.json` 为不超过 1 MiB 的常规 UTF-8 JSON 文件，拒绝链接、重复键、缺件和摘要漂移。采集器接收 `--evidence` 目录，既有服务证据由平台合并。独立复核 `workload`、`tools`、`samples`、实际参数及读取行为。
+- 在受保护登记 `partners.v1.json` 中批准 `service`、`scope`、`tools[{name,from,target}]`、`snapshotSha256` 和发布序列。在 `isolation-services.json` 中独立批准 `read-v1`。拒绝顺带变更保留服务权限、映射、契约、镜像、数据投影或可见性。
+- 配置证书、换票客户端、服务证明、逐工具审计凭据、网络和运行预算。业务方只交付逻辑名称和用途。应用提供内部 `/healthz` 与 `/mcp`，不能自行开放公网监听。用户通过批准的统一入口授权。
+- 将业务提交、包锁、镜像与测试证据绑定到同一审批。反馈受审计划摘要、版本、目标环境、实测结果以及需要重新授权的范围。
+
+### 资源预算是准入条件
+
+当前 `read-v1` 的每服务常规副本为 1，滚动时最多增加 1。每 Pod 并发 1、每用户每分钟 12 次，业务主容器上限 1 CPU 和 512 MiB。全部工具共享预算。边车委托读取并发 1，连接超时 2 秒、读取空闲超时 8 秒，禁用代理重试。
+
+按上线前后**服务并集**计算。两个业务同时滚动的并发峰值为 4，占用单个热点连接池 6 中的 4 个名额，保留 2。每用户分钟峰值为 48，Generic 限额 60，保留 12。当前配置不允许第三个服务直接并存。申请人应选择独立试点环境、先完成已批准的退出排空，或另走容量审批。不得增加共享池、绕过限流或擅停其他业务。
+
+## 8. 发布、复验与隔离
+
+| 检查点 | 首次接入或契约变更 | 已登记服务的 R 发布 |
+|---|---|---|
+| 发起 | 业务和数据审批，受审目录、身份、权限与网络计划 | 受保护 CI 对同一提交、外部任务和制品重新验证 |
+| 目标 | 目录使用更高 revision，实际发布后回读 epoch、策略和归档摘要 | 只更新目标业务应用容器镜像。目录 revision、epoch、授权和非目标制品保持不变 |
+| 授权 | 提前通知切换窗口。旧策略绑定的 PAT 应失效，按当前能力重新授权 | 使用同一枚未撤销且未过期的 PAT 发起新调用，不应因规则升级要求重新授权 |
+| 失败 | 停止切流并对账，走新的受审目录修正或退出 | 先确认现场状态，再按第 10 节回退。禁止重发平台目录 |
+
+### 业务团队如何发版
+
+1. 在业务 CI 选择批准的业务提交，锁定还原、测试、导出 SDK 快照、生成制品，并从镜像仓回读 `仓库/服务@sha256:…`。仅标签、临时覆盖 DLL、可写应用挂载都不足以证明运行内容。
+2. 首次接入提交第 7 节的登记单。R 发版向受保护发布通道提交 `service`、`image`、`commit`、`version`、`evidence`，最后一项为受信证据的 64 位小写 SHA-256。平台复核现场资源、环境台账和当前版本。业务仓不能持有台账写权限。
+3. 要求发布方提供计划、独立审批引用和执行回执。R 的计划经 `propose → begin → reconcile`，执行前重读现场状态并校验 Deployment UID、资源版本、容器名和旧镜像。发布期间发生撤权、目录变化或另一次发布，旧计划应失效。
+4. 在发布前、发布中及发布后执行第 9 节的对照。取得探针回执，确认台账已生效才关闭工单。后续平台发布也要保留最新获批业务镜像，不能恢复旧版本或已退出的服务。
+
+没有受保护通道时，交付候选与阻塞原因，不在本机直接执行集群变更。新服务接入可能重载公共配置，不能承诺零中断。R 变更不得触发平台重建、重发公共包、数据库迁移或目录激活。
+
+## 9. 在隔离环境验收
+
+使用平台分配的测试用户、独立合成记录和已批准的 MCP 客户端。由平台提供统一入口、授权方式、可见与不可见记录的 UUID，以及未授权对照身份。不要把令牌粘贴给模型。下面是已完成 MCP 初始化后的一次工具调用示例。请用现场的可见测试行替换示例 UUID。
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "method": "tools/call",
+  "params": {
+    "name": "reserve__check_stock_v2",
+    "arguments": {
+      "itemId": "11111111-1111-4111-8111-111111111111",
+      "quantity": 2
+    }
+  }
+}
+```
+
+在客户端解析工具结果中的文本 JSON。若该行库存 12、预留 10，应得到 `result = sufficient` 和 32 位小写十六进制 `traceId`。输入 UUID 本身不能证明该行可见。下列任一必测项失败，停止放行并保留脱敏差异。
+
+| 验收项 | 怎么测 | 通过判据 |
+|---|---|---|
+| 功能边界 | 固定需求量 2，检查库存 6、7、11、12、最大整数。另测 0 数量、空 UUID 和错行 | 预留 10 时前三项不足、后两项满足。非法参数不读取。错行不返回业务成功 |
+| 可见性 | 访问自己、另一租户、不可见和不存在的行 | 可见行结果准确。不可见与不存在同为 `not_visible`，不泄漏私有字段 |
+| 最小权限 | 先缺基础数据权，再通过批准的用户开通。个人访问令牌（PAT）仅选一个业务工具，调用 `tools/list` 和 `tools/call` | 缺权不可用。批准后只能发现和调用所选工具，直接读取与导出仍被拒绝。业务 scope 不代替数据权限 |
+| 同服务双工具 | 为两个工具分别签发只选自身的 PAT。双向测试另一个工具、互换字段、同时传两个字段、两种底层直读 | 两次正例准确，十次反例均无成功结果。未授权通常为 403，缺参为 400，混参也可能为 MCP `InvalidParams` |
+| 绑定与审计 | 平台测试人员用受控夹具核对错目标、换 UUID、重复兑换、交换审计键及伪造工具字段 | 反例全部失败。成功调用按同一 traceId 对账，能力检查、实际目标和业务工具各有独立 callId、结果及脱敏主体 |
+| 故障与容量 | 在批准范围内模拟超时、取消、错误、审计不可达和短时突发，同时探测 Generic 与另一业务 | 无静默重试、越权或伪成功。记录样本数、p95、意外错误、重启数及审计缺口。按事先批准的预算判定 |
+| 变更隔离 | 对照前后业务和公共镜像摘要、实际运行内容、包版本、非目标 Pod、部署规格、策略、目录与权限 | R 仅目标镜像和业务序号变化。A/T 单列获批配置变化与中断窗口。发现无关变动立即停发 |
+
+历史 B15 的隔离测试口径为故障期 Generic 和非目标业务各至少 20 次，Generic 读取 p95 不超过 500 ms，库存核对 p95 不超过 2 s，意外错误均为 0，订单突发最多 8 并发。这些数值只适用于该次获批试验。新团队必须先确认自身场景和预算，不在共享生产环境发起故障演练。
+
+## 10. 回退与退出
+
+### 10.1 只回退一条规则
+
+1. 暂停后续发布，记录失败计划、当前台账序号、业务提交、运行镜像、失败探针和时间窗。执行中断先让发布方查 `status`，未完成的 `reconcile` 先对账，不重复执行旧计划。
+2. 从有验收回执的历史记录选择同一服务的兼容版本，核对活动策略、epoch、平台归档、契约、权限和包锁。若已改变，停止直接回滚，交平台重新评估兼容性。
+3. 通过原发布通道提交带 `rollback` 历史业务序号的请求，引用旧的不可变镜像和对应证据。审批后生成**新的业务发布序号**。禁止重置台账、降级平台、恢复旧授权或覆盖原标签。
+4. 使用原先仍有效的 PAT 发起新调用。例中库存 7、需求 2 应从 `insufficient` 恢复为 `sufficient`。确认 Generic、其他业务、目录、权限以及审计都符合回退前的约定。保留回执，并在下一次平台发布后复核此版本未被覆盖。
+
+### 10.2 撤出服务或工具
+
+| 顺序 | 执行方 | 动作与证据 |
+|---|---|---|
+| 1 | 业务方 | 提交 A 类退出单。列出环境、服务、工具、调用方、迁移期限、仍需保留的通用读取、历史审计、保留服务和回退联系人 |
+| 2 | 平台方 | 停止目标入口新增调用，阻断旧授权签发与兑换，排空在途请求并按 traceId 对账。生成只保留获批能力的新目录，使用更高版本和新 epoch |
+| 3 | 双方 | 在删除旧工作负载前验证旧工具不可用、旧 PAT 被拒、过期 `releaseDigest` 不能签发新令牌。隔离实测分别观察到旧 PAT 403、旧目录签发 409。新登录须建立自己的身份绑定 |
+| 4 | 平台方 | 核实新目录和审计无缺口后执行该次退出清单，仅注销被移除的审计对。撤销目标身份、证书和凭据，清理不再使用的部署、Service、配置和网络规则。只退一个工具时保留仍在用的共享资源 |
+| 5 | 双方 | 重新授权后核对目录，验证原有通用读取和其他业务，回查历史审计。留存注销回执和残留检查结果。重新接入另走审批，不能复用旧授权 |
+
+仅删除镜像、缩容到零或应用新清单都不能证明已退出。未完成排空或审计对账时，保持入口停用并报告阻塞，不提前删除对账所需的资料。
+
+## 11. 排错与最终交接
+
+| 现象 | 优先核查 |
+|---|---|
+| 找不到模板、命令或包 | 确认 .NET 10 SDK、当前会话的 `DOTNET_CLI_HOME`、受信 `feed/` 的实际版本和 `tools/mcpbiz`。Partner 包只含复验依赖 |
+| 锁定还原不通过 | 对照源、包哈希和批准锁，排除同版本候选混装。依赖变更转 S，不删锁重试 |
+| `AI001` | 核对仓根、未跟踪文件、提交、`git diff --name-status <base> HEAD`、文件大小写和授权清单。报告和构建产物放仓外 |
+| `AI003` | 清除 Domain 对外部 API、环境或宿主的访问，检查无限循环、递归和非批准依赖 |
+| `AI004` 或 `AI006` | 核对冻结样例、描述、参数、结果、下游映射、原始字节哈希及 JSON 格式。用同一批准向量运行 `dotnet test` 看具体失败 |
+| `AI007` | 看退出码。3 检查任务类型、目标、次数和能力映射。4 检查环境、还原、超时与缺失证据 |
+| 工具不可见或 403 | 分别检查基础读取权、业务 scope、试点资格、身份绑定、PAT 选择和当前目录。不要扩大权限排错 |
+| 计划冲突、授权过期或其他业务退化 | 停发，记录计划摘要及前后状态。重新取当前预览和审批，不自动回填摘要、重放计划或重置环境 |
+
+**可复制的签收记录**。每项填真实值或“未执行 + 原因”。发布方和复核方各自确认，独立团队签收不能用示例包的历史成绩代替。
+
+```text
+业务仓与服务 / 变更类型 / 环境 / 负责人 / 复核人 / 时间窗
+任务 ID 与摘要 / 基线提交 / 候选提交 / 实际变更路径
+SDK 与检查器版本 / 包锁摘要 / 能力映射 / 快照 SHA-256
+测试数量与失败项 / 验证器原始报告及退出码 / 负例拒绝证据
+镜像摘要 / 审批引用 / 业务序号 / 目录 revision、epoch 与策略摘要
+授权、审计与对照结果 / 非目标差异 / 故障预算实测
+回退目标及回执 / 退出与残留检查 / 阻塞项 / 最终签收意见
+```
+
+下列链接供项目文档站内查阅，独立交付包可跳过。参见 [F4 实施与验收](业务MCP定开框架-F4实施与验收.md)、[F0～F3 实施与验收](业务MCP定开框架-F0-F3实施与验收.md) 和 [v1.1 技术方案](业务MCP定开框架与NuGet契约化改造技术方案-v1.1.md)。这些材料不属于业务仓的构建依赖。
