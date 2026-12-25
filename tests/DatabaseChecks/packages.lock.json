@@ -362,6 +362,8 @@
       "genericmcp.delegation.host": {
         "type": "Project",
         "dependencies": {
+          "Microsoft.Bcl.Cryptography": "[10.0.16, )",
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
           "Npgsql": "[10.0.4, )",
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.21.0, )",
           "OpenTelemetry.Extensions.Hosting": "[1.21.0, )"

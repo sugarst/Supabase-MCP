@@ -66,7 +66,10 @@ internal sealed class Settings(IConfiguration config)
     internal bool Writes => config.GetValue<bool>("ENABLE_MRTR");
     internal bool AcceptPat => config.GetValue<bool>("PAT_ACCEPT_ENABLED");
     internal bool IssuePat => config.GetValue<bool>("PAT_ISSUANCE_ENABLED");
-    internal bool Personal => AcceptPat || IssuePat;
+    internal bool Portal => config.GetValue<bool>("PORTAL_ENABLED");
+    internal string PortalClient => Required("PORTAL_CLIENT");
+    internal string Origin => Required("PORTAL_ORIGIN");
+    internal bool Personal => AcceptPat || IssuePat || Portal;
     internal string PatEnvironment => Required("PAT_ENVIRONMENT");
     internal string? PreviousHmac => config["PAT_PREVIOUS_HMAC_KEY"];
     internal bool Guarded => config.GetValue<bool>("IDENTITY_GUARD");
@@ -119,6 +122,12 @@ internal sealed class Settings(IConfiguration config)
             if (reader == Web || reader == Exchange || reader == Agent || !keys.Add(Required("EVENTS_SECRET")))
                 throw new InvalidOperationException("Use a dedicated event reader.");
         }
+        if (Portal && (!Uri.TryCreate(Origin, UriKind.Absolute, out var origin) || origin.Scheme != "https" ||
+            origin.GetLeftPart(UriPartial.Authority) != Origin || origin.UserInfo.Length != 0 ||
+            Required("DELEGATED_REDIRECT") != Origin + "/console/agent/callback" ||
+            new[] { Web, Exchange, Agent, Required("EVENTS_CLIENT") }.Contains(PortalClient) ||
+            !keys.Add(Required("PORTAL_SECRET"))))
+            throw new InvalidOperationException("Use a separate portal client and fixed HTTPS origin.");
         var tools = new HashSet<string>(StringComparer.Ordinal);
         var services = new HashSet<string>(StringComparer.Ordinal);
         Compatibility.Check(config, Enforce);

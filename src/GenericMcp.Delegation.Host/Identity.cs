@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 using static GenericMcp.Delegation.Rejected;
 
 namespace GenericMcp.Delegation;
@@ -56,6 +58,38 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
         return new(access, result.Need("refresh_token"), login.Exp);
     }
 
+    internal Task<Login> InspectPortal(string token, CancellationToken ct)
+    {
+        Require(cfg.Portal);
+        return AuthenticateUser(token, AuthenticationSource.Portal, ct);
+    }
+
+    internal async Task<(string Access, Login Login)> PortalCode(string code, string verifier, string nonce, CancellationToken ct)
+    {
+        Require(cfg.Portal);
+        var endpoint = cfg.Issuer + "/protocol/openid-connect/";
+        var result = await Request(endpoint + "token", new FormUrlEncodedContent(new Dictionary<string,string>
+        {
+            ["client_id"] = cfg.PortalClient, ["client_secret"] = cfg.Required("PORTAL_SECRET"),
+            ["grant_type"] = "authorization_code", ["redirect_uri"] = cfg.Origin + "/console/login/callback",
+            ["code"] = code, ["code_verifier"] = verifier
+        }), ct);
+        var access = result.Need("access_token");
+        var login = await InspectPortal(access, ct);
+        var keys = new JsonWebKeySet((await Request(endpoint + "certs", null, ct)).GetRawText());
+        var validation = await new JsonWebTokenHandler().ValidateTokenAsync(result.Need("id_token"),
+            new TokenValidationParameters {
+                ValidIssuer = cfg.Issuer, ValidAudience = cfg.PortalClient,
+                ValidateIssuerSigningKey = true, IssuerSigningKeys = keys.GetSigningKeys(),
+                ValidAlgorithms = [SecurityAlgorithms.RsaSha256], ClockSkew = TimeSpan.Zero
+            });
+        Require(validation.IsValid && validation.SecurityToken is JsonWebToken id &&
+            id.Subject == login.Subject && id.Audiences.SequenceEqual([cfg.PortalClient]) &&
+            id.TryGetPayloadValue<string>("nonce", out var challenge) && challenge == nonce &&
+            id.TryGetPayloadValue<string>("azp", out var party) && party == cfg.PortalClient);
+        return (access, login);
+    }
+
     internal Task<Login> Inspect(string token, CancellationToken ct) =>
         AuthenticateUser(token, AuthenticationSource.OAuth, ct);
 
@@ -70,7 +104,13 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
     private async Task<Login> AuthenticateUser(string token, AuthenticationSource source, CancellationToken ct)
     {
         Require(!token.StartsWith("mcp_pat_", StringComparison.OrdinalIgnoreCase), 401);
-        var client = source == AuthenticationSource.OAuth ? cfg.Web : cfg.Agent!;
+        var client = source switch
+        {
+            AuthenticationSource.OAuth => cfg.Web,
+            AuthenticationSource.Portal => cfg.PortalClient,
+            AuthenticationSource.Delegated => cfg.Agent!,
+            _ => throw new Rejected()
+        };
         Require(token.Length is > 0 and < 16384 && !token.Any(char.IsWhiteSpace), 401);
         var c = await OAuth("token/introspect", new() { ["token"] = token }, ct);
         Require(c.Field("active").ValueKind == JsonValueKind.True && c.Need("iss") == cfg.Issuer &&
@@ -101,6 +141,14 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
         var account = Vault.Key(cfg.Auth, c.Need("id"));
         var tenant = c.Field("app_metadata").Field("tenant_id");
         return (account, Vault.Key(account, tenant.ValueKind == JsonValueKind.Undefined ? "null" : tenant.GetRawText()), c.Need("id"));
+    }
+
+    internal async Task<(string Mask, string Tenant)> Display(string access, CancellationToken ct)
+    {
+        var account = await Request(cfg.Auth + "/user", null, ct, true, access);
+        var email = account.Text("email");
+        return (email is { Length: > 0 } ? email[..1] + "***" : "已验证",
+            account.Field("app_metadata").Text("tenant_id") ?? "未设置");
     }
 
     internal async Task<Credentials> Authenticate(object fields, bool refresh, CancellationToken ct)

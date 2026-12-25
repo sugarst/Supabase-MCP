@@ -27,7 +27,7 @@ IMAGES = {"db", "auth", "kc", "adapter", "edge", "postgrest", "router", "generic
 
 
 def attach(action, name, profile="m0"):
-    if profile not in ("m0", "m1", "m2"):
+    if profile not in ("m0", "m1", "m2", "m3"):
         raise ValueError("Unsupported lab profile")
     prefix = "mcp-verify-" + profile + "-"
     directory = Path("artifacts") / profile
@@ -131,12 +131,12 @@ def wait_api():
     raise RuntimeError("Keycloak and Auth not ready")
 
 
-def initialize(extra_routes=""):
+def initialize(extra_routes="", migrate=lab.migrate_readonly):
     for app in ("db", "client", "kc"):
         lab.k("rollout", "status", "deploy/" + app, "--timeout=90s")
     lab.k("exec", "deploy/db", "--", "sh", "-ec",
           "for i in $(seq 1 45); do pg_isready -U postgres -d postgres -q && exit 0; sleep 1; done; exit 1")
-    lab.database()
+    lab.database(migrate)
     lab.foundation({"GOTRUE_JWT_EXP": "80", "GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED": "true"}, extra_routes)
     lab.k("rollout", "status", "deploy/api", "--timeout=90s")
     wait_api()
@@ -164,7 +164,7 @@ def create_secrets():
                  cert.fingerprint(hashes.SHA256()).hex()})
 
 
-def render(root, images, jwks):
+def render(root, images, jwks, replacements=None):
     # Pin the four-workload platform release. M0 never activates a catalog head.
     raw = (root / "manifest.json").read_bytes()
     if hashlib.sha256(raw).hexdigest() != "091a3707ade6f1c421b12af458d2fccdeeb9229370162788eac0e239b59f5c2f":
@@ -212,6 +212,9 @@ def render(root, images, jwks):
                 key = c["name"]
                 image = images["router" if key == "gateway" else key]
                 assert c["image"].endswith("@" + image.split("@")[1])
+                if replacements and key in ("generic", "order", "delegation"):
+                    assert key in ("generic", "order", "delegation") and image != replacements[key]
+                    image = replacements[key]
                 c.update(image=image, imagePullPolicy="IfNotPresent")
                 c["securityContext"]["runAsUser"] = 1654
                 if key in ("delegation", "generic", "order"):
@@ -242,10 +245,11 @@ def render(root, images, jwks):
     return digest, items
 
 
-def deploy(customize=None):
+def deploy(customize=None, template_images=None):
     wait_api()
     jwks = lab.node("console.log(JSON.stringify(await (await fetch('https://api/realms/mcp/protocol/openid-connect/certs')).json()))")
-    digest, items = render(Path(os.environ["M0_RELEASE"]), lab.images, jwks)
+    digest, items = render(Path(os.environ["M0_RELEASE"]), template_images or lab.images, jwks,
+                           lab.images if template_images else None)
     lab.sql("insert into mcp_private.audit_workloads(service,tool) values ('order','check_order') on conflict do nothing")
     create_secrets()
     if customize:

@@ -6,14 +6,14 @@ using static GenericMcp.Delegation.Rejected;
 
 namespace GenericMcp.Delegation;
 
-// Non-browser control plane. The portal (M3) will perform its own same-origin
-// checks. Never take owner, tenant, provider tokens or return URLs from JSON.
+// Two authenticated entry points share the same transactions. Neither accepts owner or return URL.
 internal sealed class PersonalManagement(Settings cfg, State state, Identity identity, Delegation service,
     ReleaseAuthorization authorization, Vault vault, PersonalAuthorizations storage, PersonalKeys keys)
 {
     private sealed record Callback(string State, string Code, string Email, string Password);
     private sealed record Issue(string Name, string ReleaseDigest, TokenRight[] Tools, int TtlDays = 7);
     private sealed record Rotate(int Version);
+    private sealed record Renewal(string Verifier, Guid? Previous);
 
     private static T Input<T>(HttpRequest req, JsonElement body)
     {
@@ -28,9 +28,11 @@ internal sealed class PersonalManagement(Settings cfg, State state, Identity ide
         var res = ctx.Response;
         res.Headers.CacheControl = "no-store";
         res.Headers.Pragma = "no-cache";
-        Require(owner.Source == AuthenticationSource.OAuth && !req.Headers.ContainsKey("Origin") &&
-            !req.Headers.ContainsKey("Cookie") && !req.Headers.ContainsKey("mcp-session-id"));
-        var path = req.Path.Value!["/console/api/".Length..];
+        var portal = cfg.Portal && owner.Source == AuthenticationSource.Portal;
+        Require(!req.Headers.ContainsKey("mcp-session-id") && (portal ||
+            owner.Source == AuthenticationSource.OAuth && !req.Headers.ContainsKey("Origin") &&
+            !req.Headers.ContainsKey("Cookie")));
+        var path = req.Path.Value![(portal ? "/console/ui/" : "/console/api/").Length..];
         var parts = path.Split('/');
         var pat = Guid.Empty;
         bool specific = parts.Length >= 2 && parts[0] == "tokens" && (Guid.TryParseExact(parts[1], "N", out pat) ||
@@ -56,7 +58,9 @@ internal sealed class PersonalManagement(Settings cfg, State state, Identity ide
         {
             var live = await Current(owner, desktop.Access);
             await res.WriteAsJsonAsync(new { releaseDigest = cfg.ActiveDigest,
-                tools = TokenRight.Available(cfg.Candidate!, live) }, ct);
+                tools = TokenRight.Available(cfg.Candidate!, live),
+                dependencies = cfg.Rules.Where(r => live.Tools.Contains(r.Tool))
+                    .ToDictionary(r => r.Tool, r => "generic__" + r.Target) }, ct);
             return;
         }
         Require(req.Method == "POST", 405);
@@ -66,8 +70,14 @@ internal sealed class PersonalManagement(Settings cfg, State state, Identity ide
             var nonce = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
             var verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(48));
             var digest = Vault.Hash(nonce);
+            var context = "pkce/" + session.Id + "/" + digest;
+            // Pin the original grant before leaving for the provider. A concurrent revoke
+            // must not turn an in-flight renewal into a new consent on return.
+            var previous = portal ? await state.Execute<Guid?>("portal_current", new {
+                owner.Principal, cfg.Resource, cfg.PatEnvironment, session = session.Id, login = owner.LoginKey
+            }, ct) : null;
             await state.Check("pat_begin", new { owner.Principal, login = owner.LoginKey, session = session.Id,
-                digest, @sealed = vault.Seal("pkce/" + session.Id + "/" + digest, verifier) }, ct);
+                digest, @sealed = portal ? vault.Seal(context, new Renewal(verifier, previous)) : vault.Seal(context, verifier) }, ct);
             var scopes = new[] {"openid", "offline_access"}.Concat(cfg.Rules.Where(r => r.Allows(owner))
                 .Select(r => r.Scope)).Distinct();
             var url = QueryHelpers.AddQueryString(cfg.Issuer + "/protocol/openid-connect/auth",
@@ -83,16 +93,19 @@ internal sealed class PersonalManagement(Settings cfg, State state, Identity ide
         if (path == "authorization/complete")
         {
             var input = Input<Callback>(req, body);
-            Require(input.State.Length == 43 && input.Code.Length is > 0 and < 4096 &&
-                input.Email.Length > 0 && input.Password.Length > 0, 400);
+            Require(input.State is { Length: 43 } && input.Code is { Length: > 0 and < 4096 } &&
+                input.Email is { Length: > 0 } && input.Password is { Length: > 0 }, 400);
             var digest = Vault.Hash(input.State);
             var sealedVerifier = await state.Execute<string>("pat_finish", new {
                 owner.Principal, login = owner.LoginKey, session = session.Id, digest
             }, ct) ?? throw new Rejected();
+            var context = "pkce/" + session.Id + "/" + digest;
+            var renewal = portal ? vault.Open<Renewal>(context, sealedVerifier) :
+                new Renewal(vault.Open<string>(context, sealedVerifier), null);
             var kc = await identity.AgentToken(new() {
                 ["grant_type"] = "authorization_code", ["code"] = input.Code,
                 ["redirect_uri"] = cfg.Required("DELEGATED_REDIRECT"),
-                ["code_verifier"] = vault.Open<string>("pkce/" + session.Id + "/" + digest, sealedVerifier)
+                ["code_verifier"] = renewal.Verifier
             }, owner.Principal, ct);
             var delegated = await identity.InspectDelegated(kc.Access, owner.Principal, ct);
             var sb = await identity.Authenticate(new {input.Email, input.Password}, false, ct);
@@ -104,7 +117,7 @@ internal sealed class PersonalManagement(Settings cfg, State state, Identity ide
                 current.Tools.Intersect(offline.Tools).ToHashSet(StringComparer.Ordinal),
                 current.Resources.Intersect(offline.Resources).ToArray()));
             var until = identity.Now + 30 * 86400;
-            var id = await storage.Create(owner, session, new(kc, sb, until), ct, permitted);
+            var id = await storage.Create(owner, session, new(kc, sb, until), ct, permitted, renewal.Previous);
             res.StatusCode = 201;
             await res.WriteAsJsonAsync(new {id, until, tools = permitted}, ct);
             return;
@@ -118,16 +131,16 @@ internal sealed class PersonalManagement(Settings cfg, State state, Identity ide
         if (issue != null)
         {
             Require(issue.ReleaseDigest == cfg.ActiveDigest, 409);
-            Require(issue.TtlDays is >= 1 and <= 30 && issue.Name.Trim().Length is >= 1 and <= 64
+            Require(issue.Tools != null && issue.Name != null && issue.TtlDays is >= 1 and <= 30 && issue.Name.Trim().Length is >= 1 and <= 64
                 && !issue.Name.Any(char.IsControl), 400);
-            TokenRight.Validate(issue.Tools, TokenRight.Available(cfg.Candidate!, await Current(owner, desktop.Access)));
+            TokenRight.Validate(issue.Tools!, TokenRight.Available(cfg.Candidate!, await Current(owner, desktop.Access)));
         }
         else Require(version > 0, 400);
         var token = keys.Generate();
         var created = await state.Execute<Guid?>(rotate ? "pat_replace" : "pat_mint", new {
             owner.Principal, login = owner.LoginKey, session = session.Id, cfg.PatEnvironment, cfg.Resource,
             policy = cfg.ActiveDigest, request, pat = token.Id, previous = pat, version,
-            token.KeyId, token.Verifier, rights = issue?.Tools, name = issue?.Name.Trim(), days = issue?.TtlDays
+            token.KeyId, token.Verifier, rights = issue?.Tools, name = issue?.Name?.Trim(), days = issue?.TtlDays
         }, ct) ?? throw new Rejected(409);
         if (created != token.Id)
         {

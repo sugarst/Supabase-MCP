@@ -31,7 +31,7 @@ STEPS = ("issued", "expire", "sample", "scoped", "restart", "renewed", "disable"
 def sample(enable):
     # Reuse the exact WorkBuddy order series in this synthetic namespace only.
     # Preserve the ownership/tenant guards of the original four-row RLS fixture.
-    assert lab.ns.startswith("mcp-verify-m2-")
+    assert lab.ns.startswith(("mcp-verify-m2-", "mcp-verify-m3-"))
     if not enable:
         lab.sql("""begin;
             delete from public.orders where id::text like 'dec02401-b001-4000-8000-%'
@@ -79,7 +79,7 @@ def control(stage, traces, context):
         assert before == "3"
         lab.k("rollout", "restart", "deployment/delegation")
         lab.k("rollout", "status", "deployment/delegation", "--timeout=90s")
-        pods = replicas(m1.assembly_digest())
+        pods = replicas(context["digest"])
         assert all(p["metadata"]["uid"] not in context["uids"] for p in pods)
         assert lab.sql("select count(*) from mcp_identity.transport_links") == before
         return [p["status"]["podIP"] for p in pods]
@@ -100,16 +100,20 @@ def replicas(digest):
     pods = [pod for pod in pods if not pod["metadata"].get("deletionTimestamp")]
     assert len(pods) == 2
     for pod in pods:
+        if lab.ns.startswith("mcp-verify-m3-"):
+            assert not pod["spec"].get("initContainers")
+            assert any(c["name"] == "delegation" and c["ready"] and c["imageID"].endswith(digest)
+                       for c in pod["status"]["containerStatuses"])
+            continue
         assert digest in pod["spec"]["initContainers"][0]["command"][-1]
         assert pod["status"]["initContainerStatuses"][0]["state"]["terminated"]["exitCode"] == 0
     return pods
 
 
-def verify():
-    evidence = OUT / "result.json"
+def verify(evidence=OUT / "result.json", image=None):
     evidence.write_text('{"status":"pending"}', encoding="utf-8")
     digests = m0.runtime_images()
-    digest = m1.assembly_digest()
+    digest = image or m1.assembly_digest()
     pods = replicas(digest)
     assert lab.sql("select count(*) from auth.users") == "2"
     assert lab.sql("select count(*) from mcp_identity.bindings") == "0"
@@ -124,12 +128,12 @@ def verify():
                   pods=[p["status"]["podIP"] for p in pods])
     try:
         result = m0.run_client(values, dict(baseline=int(lab.sql(m0.COUNT)),
-                               uids=[p["metadata"]["uid"] for p in pods]), profile="m2",
+                               digest=digest, uids=[p["metadata"]["uid"] for p in pods]), profile="m2",
                                steps=STEPS, handle=control)
     finally:
         sample(False)
         lab.sql("delete from mcp_identity.bindings; update mcp_identity.guard_policy set pat_enabled=true;")
-    result.update(steps=list(STEPS), namespace=lab.ns, runtimeImages=digests, assemblySha256=digest)
+    result.update(steps=list(STEPS), namespace=lab.ns, runtimeImages=digests, assemblySha256=None if image else digest)
     evidence.write_text(json.dumps(result, indent=2), encoding="utf-8")
     print("PASS M2", result["metrics"])
 

@@ -51,7 +51,8 @@ internal static class DelegationEndpoint
             var req = context.Request;
             var res = context.Response;
             var redeem = context.Connection.LocalPort == 8080;
-            var operation = redeem ? "redeem" : req.Path == "/link" ? "link" : "entry";
+            var portal = !redeem && cfg.Portal && DeveloperPortal.Route(req.Path);
+            var operation = portal ? "portal" : redeem ? "redeem" : req.Path == "/link" ? "link" : "entry";
             using var span = Instrumentation.Traces.StartActivity(operation);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
             timeout.CancelAfter(TimeSpan.FromSeconds(20));
@@ -67,8 +68,14 @@ internal static class DelegationEndpoint
                     {
                         var keys = app.Services.GetRequiredService<PersonalKeys>();
                         await app.Services.GetRequiredService<State>().Check("pat_keys", new { ids = keys.Ids }, ct, 503);
+                        if (cfg.Portal) await app.Services.GetRequiredService<State>().Check("portal_keys", new { ids = vault.KeyIds }, ct, 503);
                     }
                     res.StatusCode = 204;
+                    return;
+                }
+                if (portal)
+                {
+                    await app.Services.GetRequiredService<DeveloperPortal>().Handle(context, ct);
                     return;
                 }
                 var control = !redeem && cfg.Personal && req.Path.StartsWithSegments("/console/api", StringComparison.Ordinal)
@@ -258,6 +265,7 @@ internal static class DelegationEndpoint
                 else
                 {
                     res.Clear();
+                    if (portal) DeveloperPortal.Headers(res);
                     res.StatusCode = status;
                 }
                 app.Logger.LogWarning("Delegation {Operation} rejected {Status} ({Category})",

@@ -36,11 +36,12 @@ internal sealed class PersonalAuthorizations(Settings cfg, Identity identity, St
 
     private void RequireOwner(Login owner)
     {
-        Require(cfg.Guarded && cfg.Agent != null && owner.Source == AuthenticationSource.OAuth &&
+        Require(cfg.Guarded && cfg.Agent != null && (owner.Source == AuthenticationSource.OAuth ||
+                cfg.Portal && owner.Source == AuthenticationSource.Portal) &&
                 owner.Exp > identity.Now);
     }
 
-    internal async Task<Guid> Create(Login owner, Session session, Pair pair, CancellationToken ct, TokenRight[]? permitted = null)
+    internal async Task<Guid> Create(Login owner, Session session, Pair pair, CancellationToken ct, TokenRight[]? permitted = null, Guid? prior = null)
     {
         RequireOwner(owner);
         Require(pair.Until > identity.Now && pair.Until <= identity.Now + 30 * 86400 &&
@@ -52,9 +53,10 @@ internal sealed class PersonalAuthorizations(Settings cfg, Identity identity, St
         Require(login.Exp == pair.Keycloak.Exp && login.Has("offline_access"));
         Require((await identity.Account(pair.Supabase.Access, ct)).Actor == session.Actor);
         Require(SessionId(desktop.Access) != SessionId(pair.Supabase.Access));
-        var id = Guid.NewGuid();
+        Require(prior == null || owner.Source == AuthenticationSource.Portal);
+        var id = prior ?? Guid.NewGuid();
         Require(!cfg.Personal || permitted is { Length: > 0 });
-        await state.Check(cfg.Personal ? "pat_consent" : "authorize", new {
+        await state.Check(prior != null ? "portal_renew" : cfg.Personal ? "pat_consent" : "authorize", new {
             patEnvironment = cfg.Personal ? cfg.PatEnvironment : null, policy = cfg.ActiveDigest, permitted,
             owner.Principal, login = owner.LoginKey, session = session.Id, session.Actor, cfg.Resource, id, pair.Until,
             keycloak = vault.Seal(Context(owner, session, id, pair.Until, "keycloak"), pair.Keycloak),

@@ -16,7 +16,7 @@ internal sealed class Rejected(int status = 403) : Exception
     }
 }
 
-internal enum AuthenticationSource { OAuth, Delegated }
+internal enum AuthenticationSource { OAuth, Delegated, Portal }
 
 internal sealed record Login(string Principal, string LoginKey, string Subject, long Exp, string Scope, bool Pilot, bool Writer,
     long AuthTime = 0, AuthenticationSource Source = AuthenticationSource.OAuth, Guid? Pat = null, TokenRight[]? Rights = null)
@@ -93,7 +93,9 @@ internal sealed class PostgresState(NpgsqlDataSource db, Settings? cfg = null) :
         using var timing = new Instrumentation.Timing("store." + op);
         // Only 024 provides the guarded entry point. After DBA cutover even old
         // replicas using apply('keys',...) fail readiness instead of downgrading.
-        await using var cmd = db.CreateCommand(cfg?.Guarded == true
+        await using var cmd = db.CreateCommand(cfg?.Portal == true && op.StartsWith("portal_", StringComparison.Ordinal)
+            ? "select mcp_identity.portal($1,$2)::text"
+            : cfg?.Guarded == true
             ? "select mcp_identity.apply_guarded($1,$2)::text"
             : op == "keys"
                 ? "select mcp_identity.apply($1,$2)::text where to_regclass('mcp_identity.read_revocations') is not null"

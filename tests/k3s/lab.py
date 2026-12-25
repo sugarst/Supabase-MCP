@@ -190,7 +190,7 @@ def migrate_readonly(sql,gateway_password):
               "optional/006_select_rows","optional/007_order_writes","009_tool_rbac","010_audit_events","011_audit_lifecycle",
               "012_identity_bindings","013_delegation_sessions","014_delegation_grants","015_delegation_lifecycle",
               "017_binding_recovery","018_workload_audit","020_identity_upgrade","021_workload_tools","022_platform_upgrade","023_catalog_governance",
-              "024_identity_guard","025_personal_tokens"]:
+              "024_identity_guard","025_personal_tokens","026_portal_sessions"]:
         if m=="010_audit_events":
             sql(f"create role mcp_gateway login noinherit password '{gateway_password}'; grant authenticated to mcp_gateway;")
         print("Migration",m,flush=True)
@@ -217,9 +217,9 @@ def migrate_readonly(sql,gateway_password):
     sql("delete from mcp_identity.bindings where principal='upgrade'")
     print("PASS upgrade from populated 015, only ambiguous session discarded")
 
-def database():
+def database(migrate=migrate_readonly):
     s=read_secret("bootstrap")
-    migrate_readonly(sql,s["gateway"])
+    migrate(sql,s["gateway"])
     sql(f"""alter role mcp_readonly password '{s['read']}';
 create role mcp_audit_login login password '{s['auditdb']}';
 grant mcp_audit_writer to mcp_audit_login;

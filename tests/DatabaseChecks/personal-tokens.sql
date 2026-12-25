@@ -65,7 +65,25 @@ begin
     perform verify(mcp_identity.apply_guarded('pat_read',q) is null and
         mcp_identity.apply_guarded('pat_commit',r) is null and
         mcp_identity.apply_guarded('pat_claim',r) is null,'no retry or late write');
+    perform verify(mcp_identity.portal('portal_current',p)=to_jsonb(consent),'bound consent');
+    p := p||jsonb_build_object('id',consent,'permitted',rights,'keycloak','current.reauth','supabase','current.new');
+    perform verify(mcp_identity.portal('portal_renew',p) is null,'do not replace an unexpired provider lease');
+    -- Simulate the end of the 30-second uncertainty window, then use the restricted role again.
+    reset role;
+    update mcp_identity.personal_refresh set started=clock_timestamp()-interval '31 seconds'
+        where authorization_id=consent and provider='supabase' and lease is not null;
+    set local role mcp_delegation_runtime;
+    perform verify(mcp_identity.portal('portal_renew',p||'{"actor":"other"}') is null
+        and mcp_identity.portal('portal_renew',p||'{"permitted":[{"name":"other"}]}') is null,
+        'no different actor or insufficient permission');
+    perform verify(mcp_identity.portal('portal_renew',p)='true','restore original token');
+    perform verify(mcp_identity.apply_guarded('pat_read',q) @>
+        '{"kcGeneration":0,"sbGeneration":0,"keycloak":"current.reauth","supabase":"current.new"}',
+        'fresh credentials');
+    perform verify(mcp_identity.apply_guarded('pat_commit',r||'{"sealed":"late"}') is null,
+        'a provider result from before reauthorization must be discarded');
     perform verify(mcp_identity.apply_guarded('pat_revoke_all',p)='true','retire');
+    perform verify(mcp_identity.portal('portal_renew',p) is null,'late reauthorization cannot undo revocation');
     perform verify(mcp_identity.apply_guarded('authorized_session',p) is not null,'desktop retained');
 end $$;
 reset role;

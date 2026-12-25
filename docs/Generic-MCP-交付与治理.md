@@ -88,7 +88,7 @@ node tools/GenericMcp.Catalog/delivery.mjs activation artifacts/approval/request
 
 ## 4. 准备数据库和工作负载
 
-- 新库使用[平台安装入口](migrations/platform/install.sql)，已含治理对象。完成 021 的旧库依次执行 [022](migrations/022_platform_upgrade.sql)、[023](migrations/023_catalog_governance.sql)、[024](migrations/024_identity_guard.sql) 和 [025](migrations/025_personal_tokens.sql)，仅补缺失版本。[M2 的令牌开关](MCP-统一认证-M2-个人访问令牌.md)与目录发布分开控制。启用主体撤权另按 [M1 切换步骤](MCP-统一认证-M1-身份状态与撤权.md)执行。迁移与首次激活分开。治理、身份与表登记在同一库中。环境名只隔离治理台账，白名单仍是库级共享数据，独立环境应隔离数据库。
+- 新库使用[平台安装入口](migrations/platform/install.sql)，已含治理对象。完成 021 的旧库依次执行 [022](migrations/022_platform_upgrade.sql)、[023](migrations/023_catalog_governance.sql)、[024](migrations/024_identity_guard.sql)、[025](migrations/025_personal_tokens.sql) 和 [026](migrations/026_portal_sessions.sql)，仅补缺失版本。[M2 的令牌开关](MCP-统一认证-M2-个人访问令牌.md)与目录发布分开控制。启用主体撤权另按 [M1 切换步骤](MCP-统一认证-M1-身份状态与撤权.md)执行。迁移与首次激活分开。治理、身份与表登记在同一库中。环境名只隔离治理台账，白名单仍是库级共享数据，独立环境应隔离数据库。
 - `mcp_catalog_publisher` 通过 `publish_catalog` 激活，`mcp_catalog_operator` 通过 `set_catalog_block` 变更禁用状态，`mcp_audit_reader` 查询历史。分别委派给受控账号，不向业务 Pod 授予管理角色。`mcp_readonly` 通过 `catalog_state` 取得匹配摘要的代次和适用拒绝项，委托登录通过 `mcp_identity.apply` 访问状态。
 - 按 [身份与网络准备步骤](Generic-MCP-独立业务接入与退出.md)准备业务配置和证书。部署角色复核 `prepare.sql` 的逐工具登记。核对真实身份系统、镜像、证书、客户端 scope、数据库出站、工具和审计路由。`catalog-approval` 提供 `environment` 和 `delegationSha256`。`catalog-verification` 提供 `delegationCertificateSha256`。在隔离候选副本上加载完整且不可变的配置。
 - 委托使用 `CATALOG_MODE=enforce` 和正修订号，`CATALOG_ENVIRONMENT`、`CATALOG_GENERIC_SHA256` 分别绑定环境和投影。`CATALOG_SHA256`、`CATALOG_APPROVED_SHA256` 均匹配本版委托策略。Generic 设置 `Catalog__Environment`、`Catalog__DelegationSha256`、`Catalog__Sha256`，使用 `Catalog__DelegatedOnly=true` 和 `Catalog__ComparisonOnly=false`。影子比对及无修订号的兼容设置不参与本次激活。

@@ -9,7 +9,7 @@
 | 具备 Supabase 身份函数的新库 | [平台安装入口](migrations/platform/install.sql) | 表白名单和业务审计登记为空，无订单表、订单操作流水或订单 RPC |
 | 新库增加库存 | [库存表与列权限](../samples/InventoryMcp/database/stock-read.sql)，审批通过后再启用曝光 | 只读，缺少租户时无可见行，仅投影 `id,sku,available` |
 | 新库增加订单 | [订单读取](../samples/OrderExtension/database/order-read.sql)，按需申请写扩展 | 默认关闭曝光与写入，业务核对还需独立服务授权 |
-| 已完成 020 和 021 的旧库 | 按顺序补齐 [022](migrations/022_platform_upgrade.sql)、[023](migrations/023_catalog_governance.sql)、[024](migrations/024_identity_guard.sql) 和 [025](migrations/025_personal_tokens.sql)，各一次 | 保留原有数据、登记、会话、凭据、票据、撤销记录、在线与归档审计 |
+| 已完成 020 和 021 的旧库 | 按顺序补齐 [022](migrations/022_platform_upgrade.sql)、[023](migrations/023_catalog_governance.sql)、[024](migrations/024_identity_guard.sql)、[025](migrations/025_personal_tokens.sql) 和 [026](migrations/026_portal_sessions.sql)，各一次 | 保留原有数据、登记、会话、凭据、票据、撤销记录、在线与归档审计 |
 
 旧安装请先备份并在副本演练，核对已执行的迁移和当前授权。落后版本按[原升级顺序](第二阶段增强-k3s隔离验证与交付.md)补齐到 021。不要在旧库执行新装入口，也不要在新基线上重放历史 001～021。平台安装入口按相对路径逐个执行事务，失败后先确认已提交的步骤。空库可以从干净副本重建。
 
@@ -59,9 +59,10 @@ psql -X -v ON_ERROR_STOP=1 -f docs/migrations/022_platform_upgrade.sql
 psql -X -v ON_ERROR_STOP=1 -f docs/migrations/023_catalog_governance.sql
 psql -X -v ON_ERROR_STOP=1 -f docs/migrations/024_identity_guard.sql
 psql -X -v ON_ERROR_STOP=1 -f docs/migrations/025_personal_tokens.sql
+psql -X -v ON_ERROR_STOP=1 -f docs/migrations/026_portal_sessions.sql
 ```
 
-只执行缺失的版本。新装入口已含 025。[M2 个人访问令牌](MCP-统一认证-M2-个人访问令牌.md)在数据库和应用两侧均默认关闭。[M1 身份状态与撤权](MCP-统一认证-M1-身份状态与撤权.md)要求先配置受信任的登录时间、管理事件和只读客户端，再由数据库管理员启用强制校验。安装治理对象不会自动激活策略，首次激活后禁止恢复无代次委托。
+只执行缺失的版本。新装入口已含 026。[M3 开发者门户](MCP-统一认证-M3-开发者门户.md)默认关闭。[M2 个人访问令牌](MCP-统一认证-M2-个人访问令牌.md)在数据库和应用两侧均默认关闭。[M1 身份状态与撤权](MCP-统一认证-M1-身份状态与撤权.md)要求先配置受信任的登录时间、管理事件和只读客户端，再由数据库管理员启用强制校验。安装治理对象不会自动激活策略，首次激活后禁止恢复无代次委托。
 
 022 检查身份、逐工具登记主键和审计触发器，收回旧自由 SQL 入口权限，将新登记的 `exposed` 默认值改为 `false`。现有行保持原值。旧 002 可能留下对 public 表的批量 SELECT 和默认授权，022 不会替已有应用撤掉这些授权，DBA 应逐表核对并收紧。复核业务表、角色与 RLS、会话及票据代次、撤销记录、在线和归档审计，确认原 8 个工具契约无漂移。核实审计账户与分库部署方式，迁移脚本按身份与审计同库设计。
 

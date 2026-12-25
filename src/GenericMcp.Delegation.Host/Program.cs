@@ -41,6 +41,11 @@ if (cfg.Guarded)
     builder.Services.AddHostedService(sp => sp.GetRequiredService<IdentityGuard>());
 }
 builder.Services.AddSingleton<Identity>();
+if (cfg.Portal)
+{
+    builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+    builder.Services.AddSingleton<DeveloperPortal>();
+}
 builder.Services.AddSingleton<PersonalAuthorizations>();
 if (cfg.Personal)
 {

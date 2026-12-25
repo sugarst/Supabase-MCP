@@ -10,6 +10,10 @@
 | 绑定 `POST /pilot/link` | 同一个 Bearer 令牌和自己的 Supabase 邮箱、密码 | 确认数据身份，按租户和 RLS 读取 |
 | Keycloak 管理后台 | `master` 域管理员 | 开通业务用户、维护授权。管理凭据只用于后台 |
 
+## 个人令牌试点
+
+仅在管理员已启用[开发者门户](MCP-统一认证-M3-开发者门户.md)的环境中，访问同源 `/console/`，使用业务账号登录并验证自己的 Supabase 身份。授权后勾选工具，创建个人访问令牌（PAT）。在 WorkBuddy 的 Bearer 栏仅粘贴令牌原文。轮换后替换旧值并重新连接。当前公开入口沿用下方 OAuth 方式，隔离验证不会自动开放门户。
+
 ## WorkBuddy 自动续期
 
 请使用同一可信版本的本机脚本与[客户端清单](../catalog/releases/phase2-readonly-v1/workbuddy.json)。保留仓库目录结构和同目录下的 `manifest.json`。脚本会校验两者的摘要，文件缺失或不匹配时请重新取得完整发布包。
