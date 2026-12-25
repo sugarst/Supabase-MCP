@@ -87,7 +87,7 @@ jobs:
           node tools/GenericMcp.Catalog/business.mjs
           node tools/GenericMcp.Catalog/business.mjs --inventory-only
           node tools/GenericMcp.Catalog/business.mjs --partners
-          node --test tools/GenericMcp.Catalog/partners.test.mjs
+          node --test tools/GenericMcp.Catalog/partners.test.mjs tests/f4/tool-units.test.mjs
           node tools/GenericMcp.Catalog/rehearse.mjs
           python3 tests/phase2/rehearse_implementations.py "$MCP_CATALOG_OUTPUT"/rehearsal-*/review.json
       - name: Publish delegation and test release safeguards

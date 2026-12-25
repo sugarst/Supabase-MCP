@@ -1,0 +1,1193 @@
+{
+  "approval": "fa5e1ef54124b3b9f244d6f0278ba0f71bd7ccca948898e89a7b6f2b49f411ea",
+  "hashes": {
+    "acceptance.json": "3951ae90f2ec28a89b5d6558bc48508d0cb8d9ced2e17f0ac4537099f4cf4f99",
+    "depotunit1.sdk.json": "455c18c2ea509379fde379aa1c66144dffdf96fc99849a30256acd20eeec51d9",
+    "depotunit1.a.json": "55f18159573e8a7ed13fc5841b9cd874c32314b3793dc9189beb4143aae2c62d",
+    "depotunit2.sdk.json": "3e4130351e4887d551aa6fd480835d637d2ec2aa12d3c20181f9fb6fff9490d6",
+    "depotunit2.a.json": "3e634d0ea18018bc8008cb67d8ef777848f496f6460657fb189bdacf0f90da5a",
+    "depotunit2.b.json": "7dd621f25fc13768c964a9f94f962ad3ea3163350e8cd3db7c3afa7ca741c73e",
+    "task.json": "5ad17a0666e20c69d80d58ba50a445b57993ced8233b0bdddf7996b86abb24a8",
+    "verify.json": "c85ddca9bbd53e04d8540e55e720c9d20d870afbf13cdf7e0d2af45938f8cdd2"
+  },
+  "contract": {
+    "version": 2,
+    "service": "depot",
+    "isolation": "tool-v1",
+    "revisions": [
+      1,
+      41,
+      47
+    ],
+    "tools": [
+      {
+        "unit": "depotunit1",
+        "name": "order_route",
+        "from": "orderId",
+        "target": "get_orders",
+        "arguments": {},
+        "expected": "dispatch_queue",
+        "missing": "not_visible"
+      },
+      {
+        "unit": "depotunit2",
+        "name": "stock_signal",
+        "from": "itemId",
+        "target": "get_stock_items",
+        "arguments": {},
+        "expected": "stock_ok",
+        "missing": "not_visible"
+      }
+    ],
+    "rule": {
+      "tool": "depotunit2__stock_signal",
+      "expected": "replenish"
+    }
+  },
+  "source": "efe2c5b2e40cccdc8094879940f25082672444d7",
+  "scripts": "1365f06eaeb9acb9686199b47749457e9be0e0e142fbdf9cdc71ebf000012e33",
+  "commit": "b7638b7909d8d61c4c6e29f98f54decf42c3e7b4",
+  "namespace": "mcp-verify-m4-9342a21d",
+  "images": [
+    "sha256:8e2610db143ebb40f801d244d312e86669c1ae033b40c0df1ef5e8ae7e4240ef",
+    "sha256:16f4f46f666e308ec732f51d04b6cab34580770fe89911abc2ccac83910299f9"
+  ],
+  "receipts": {
+    "before": {
+      "head": {
+        "environment": "m4-isolated",
+        "epoch": 1,
+        "revision": 1,
+        "active": "b873866577e4346f923ef32c768ef620da6e927d0d6dc1b44597254e416081a4",
+        "manifest": "58d6e70137a5e7bc9088e28a598a8de535393b3fec32482ce6a2afc2a0c65f79",
+        "projection": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+        "plan": "5b84763af33e4a9a0d34f8704c85ec33b635cfb21ce162bcbe5e3b031b2f2a9e"
+      },
+      "images": {
+        "auth": "sha256:b782026e322b3a6926c36cf2037b3d68e2a821f76e0c3fc5548d9cef47f395dd",
+        "edge": "sha256:3c8dd725483703e7b3b34e3b2f25fa75a249dd0126637e6db7d6fb83e5ebbbf8",
+        "adapter": "sha256:303ae591181b56f3c205518826d1ff124c3f69e944245749f83d7dd16fb94c7a",
+        "db": "sha256:5a4314708484bec672de2c09653a5c01fb1c84a998564ac231b0325e2238ed5b",
+        "delegation": "sha256:e1b6d19e99f1f7458ceb09b545f2af413c01bbf5472c029419a956fd2c2ccf4e",
+        "router": "sha256:102760de34c6befe86000a31eca44bff8797c810b8ee0f8bf6613d7fbcbedf10",
+        "generic": "sha256:a175da89eae9b38ac8dde477789541864d23baf3be1d3f5e2ffc154e40b6590e",
+        "postgrest": "sha256:c847127074bd26e1b8d3f7c0e6e01e5346f4b85dd34f5d699fd230af960827c0",
+        "kc": "sha256:13a477b1b27ce7ed31b9e036c51a2e76be8abda19845e8bb92304f306a36d5a6",
+        "order": "sha256:c07cdb07c580f3bc208e27b1ebb243898e621ee70776a0a32a9c421529045555"
+      },
+      "control": [
+        "d9c50a9f-e87a-473a-92b8-aa7fde14e9c5",
+        [
+          0,
+          0
+        ],
+        "ab8206c7c5537aaa2bb7b24b0aeee3b27d36c939ef952fa030f33cf7aa42c252"
+      ],
+      "stage": "before",
+      "tools": [
+        "generic__count_orders",
+        "generic__count_stock_items",
+        "generic__describe_table",
+        "generic__export_orders_csv",
+        "generic__get_orders",
+        "generic__get_stock_items",
+        "generic__list_orders",
+        "generic__list_stock_items",
+        "generic__list_tables",
+        "generic__list_views",
+        "order__check_order"
+      ],
+      "blocked": 2,
+      "events": [
+        {
+          "kind": "control",
+          "trace": "ce8c9a7c9f04cc8bc4e232849174acee"
+        }
+      ],
+      "samples": [
+        {
+          "phase": "before",
+          "start": 1798229966588,
+          "elapsed": 758
+        }
+      ]
+    },
+    "active": {
+      "head": {
+        "environment": "m4-isolated",
+        "epoch": 2,
+        "revision": 41,
+        "active": "795d629696db7f714565e274652b2a7d963982bf0047545b5130da8e57a9168e",
+        "manifest": "66c92b4d8d615bb9370aaefde17f023e81831527afc47ebd1dfe165a8e0c7d2d",
+        "projection": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+        "plan": "299dd9ab5c68bf4d1b0630e3751c3d0a0dda0fa2dce6878cee05f0a65592ea64"
+      },
+      "images": {
+        "auth": "sha256:b782026e322b3a6926c36cf2037b3d68e2a821f76e0c3fc5548d9cef47f395dd",
+        "edge": "sha256:3c8dd725483703e7b3b34e3b2f25fa75a249dd0126637e6db7d6fb83e5ebbbf8",
+        "adapter": "sha256:303ae591181b56f3c205518826d1ff124c3f69e944245749f83d7dd16fb94c7a",
+        "db": "sha256:5a4314708484bec672de2c09653a5c01fb1c84a998564ac231b0325e2238ed5b",
+        "delegation": "sha256:e1b6d19e99f1f7458ceb09b545f2af413c01bbf5472c029419a956fd2c2ccf4e",
+        "depotunit1": "sha256:a97e1df38d7ad98a37ded4f184b11fe88bdcf8c595e2de1c4dce763658c4a853",
+        "depotunit2": "sha256:8e2610db143ebb40f801d244d312e86669c1ae033b40c0df1ef5e8ae7e4240ef",
+        "router": "sha256:102760de34c6befe86000a31eca44bff8797c810b8ee0f8bf6613d7fbcbedf10",
+        "generic": "sha256:a175da89eae9b38ac8dde477789541864d23baf3be1d3f5e2ffc154e40b6590e",
+        "postgrest": "sha256:c847127074bd26e1b8d3f7c0e6e01e5346f4b85dd34f5d699fd230af960827c0",
+        "kc": "sha256:13a477b1b27ce7ed31b9e036c51a2e76be8abda19845e8bb92304f306a36d5a6",
+        "order": "sha256:c07cdb07c580f3bc208e27b1ebb243898e621ee70776a0a32a9c421529045555"
+      },
+      "control": [
+        "d9c50a9f-e87a-473a-92b8-aa7fde14e9c5",
+        [
+          0,
+          0
+        ],
+        "ab8206c7c5537aaa2bb7b24b0aeee3b27d36c939ef952fa030f33cf7aa42c252"
+      ],
+      "stage": "active",
+      "tools": [
+        "depotunit1__order_route",
+        "depotunit2__stock_signal",
+        "generic__count_orders",
+        "generic__count_stock_items",
+        "generic__describe_table",
+        "generic__export_orders_csv",
+        "generic__get_orders",
+        "generic__get_stock_items",
+        "generic__list_orders",
+        "generic__list_stock_items",
+        "generic__list_tables",
+        "generic__list_views",
+        "order__check_order"
+      ],
+      "blocked": 16,
+      "events": [
+        {
+          "kind": "control",
+          "trace": "6e7167e438ce9a428528d553b96a10da"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "c3c59b3cfb654bf025835bba93a65ee7"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "9e98678d0374582fe216f512d817f6b3"
+        },
+        {
+          "kind": "depotunit2__stock_signal",
+          "trace": "13bf2cd0312b00fc4a0b04df2724aca4"
+        },
+        {
+          "kind": "depotunit2__stock_signal",
+          "trace": "351aa3873f75af3a598b69555f066b73"
+        }
+      ],
+      "samples": [
+        {
+          "phase": "active",
+          "start": 1798230034139,
+          "elapsed": 605
+        }
+      ],
+      "results": [
+        "dispatch_queue",
+        "not_visible",
+        "stock_ok",
+        "not_visible"
+      ]
+    },
+    "fault": {
+      "target": "depotunit2__stock_signal",
+      "peer": "depotunit1__order_route",
+      "pods": [
+        "e2e81084-0f7b-47ab-97d4-ed070895d2e0",
+        "dc782745-f38a-403c-8a54-97026b843985",
+        "fea42fdb-23d9-456c-a0c9-bc3fb85a4429"
+      ],
+      "window": {
+        "start": 1798230106063,
+        "end": 1798230117316,
+        "beforeCount": 4,
+        "offline": 1798230182367,
+        "afterCount": 4,
+        "resume": 1798230381753
+      },
+      "p95": {
+        "generic": 224,
+        "order": 248,
+        "peer": 249
+      },
+      "platform": "46a26a6da73a642679fb1a3b51ad12bbf61a59c714a31467724faa59d59e232a",
+      "isolation": {
+        "policy": {
+          "version": 1,
+          "pool": 6,
+          "reserved": 2,
+          "genericConcurrency": 16,
+          "genericPerMinute": 60,
+          "reservedPerMinute": 12,
+          "workload": {
+            "replicas": 1,
+            "maxSurge": 1,
+            "maxConcurrent": 1,
+            "permitsPerMinute": 12,
+            "cpu": "1",
+            "memory": "512Mi"
+          }
+        },
+        "services": [
+          "depotunit1",
+          "depotunit2",
+          "order"
+        ],
+        "peak": 4,
+        "units": [
+          "depotunit1",
+          "depotunit2"
+        ],
+        "unit": {
+          "replicas": 1,
+          "maxSurge": 0,
+          "maxConcurrent": 1,
+          "permitsPerMinute": 6,
+          "cpu": "500m",
+          "memory": "256Mi",
+          "strategy": "Recreate"
+        },
+        "rate": 48
+      },
+      "stage": "fault",
+      "events": [
+        {
+          "kind": "depotunit2__stock_signal",
+          "trace": "ca6fe64c6ec00484eba94a7c88ca2776"
+        },
+        {
+          "kind": "control",
+          "trace": "834a7fcdbc17f63a102c88a1987f2cc2"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "f6e8069f6f0958c6565aa282a2741d3f"
+        },
+        {
+          "kind": "depotunit2__stock_signal",
+          "trace": "62e18b288e953caefe3ec71046cf2fef"
+        },
+        {
+          "kind": "control",
+          "trace": "cec505be51a2a8007fdb9cc4ff4714ed"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "affb77ed34e8869caaa90695811bafae"
+        },
+        {
+          "kind": "control",
+          "trace": "a57c7c01e10874879abd18f40d851c8b"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "a3b7d2a4236a3f0ec9ee23f01e0d8e82"
+        },
+        {
+          "kind": "control",
+          "trace": "58f920f78b812cb131c5b29f6cf13c15"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "9a86e872eaedaa87ebaf650f972213bc"
+        },
+        {
+          "kind": "control",
+          "trace": "fb17c6637da242eb170a9b8ac5cc30fc"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "fdbbd3c9c17a1a6df80f271cb3a486ef"
+        },
+        {
+          "kind": "control",
+          "trace": "570309cc92eb968137df543bb5fcbf86"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "2646ae7199d5b295d411d698c8ae6d4b"
+        },
+        {
+          "kind": "control",
+          "trace": "65fbd3b1d7918a3e092090e735be4fa4"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "4348b8209fd07e658aebfe06af921110"
+        },
+        {
+          "kind": "control",
+          "trace": "1dcab9f84842971218a2738a5c71bc13"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "d72ffa819cabe548e743333b83b31006"
+        },
+        {
+          "kind": "control",
+          "trace": "99508b8bd0fb3c0a21624e637fbccf99"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "e0fdbf65afc8ee264c2dcdb391bc83ac"
+        },
+        {
+          "kind": "control",
+          "trace": "fb593a77b82ed1e061242b83045530bc"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "ad3b550652c9a1e877f950e9cf0c5cb7"
+        },
+        {
+          "kind": "control",
+          "trace": "966fc9b703b324f191dae78286070d59"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "88a845af504d85b4c7d54e6f0a2e375a"
+        },
+        {
+          "kind": "control",
+          "trace": "a9d68081177fe47bee1f6378aac1570c"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "3485d1edd6c4b93588e8c74b78d777ea"
+        },
+        {
+          "kind": "control",
+          "trace": "91ef6b994de697c6d7faff13edadcb8e"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "0bd1e3eb0a02d648bd5b3973840946ff"
+        },
+        {
+          "kind": "control",
+          "trace": "b236d480ccc05b9ef37a2586704aac20"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "bb5c94b442afc60a268b1dbb687969ba"
+        },
+        {
+          "kind": "control",
+          "trace": "bd5068fb94ec71836e5b373ae0e2f9d7"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "65a06cab1e354c547583055976f2515a"
+        },
+        {
+          "kind": "control",
+          "trace": "71630eeef7d7f2fb1f3a008e0b35fcd2"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "3281b73c9a1175789c29e695b3de62a8"
+        },
+        {
+          "kind": "control",
+          "trace": "f5f81524bfea587fb29cdcf2161c592b"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "449bdb9c78ca27c59aab87786befdc85"
+        },
+        {
+          "kind": "control",
+          "trace": "6434ea8b1050e033567976051ca12157"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "a15d4cce30a235ecfef62682620abe65"
+        },
+        {
+          "kind": "control",
+          "trace": "97649b9f909b4e68eecbc5fcc84fbae1"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "ed639f0c374ab8b6de67fef5e2b84232"
+        },
+        {
+          "kind": "control",
+          "trace": "6b06a7c7af79722ffc339bd1d175ede6"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "eba2ff80f54f3b9dcc5c761818232061"
+        },
+        {
+          "kind": "control",
+          "trace": "31bc6108a51b5071178b3567cfecf3b2"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "bc25e9571be37d8fcb88cb49ffe97bb4"
+        },
+        {
+          "kind": "depotunit2__stock_signal",
+          "trace": "d6659ed835a269060b019fab320e4074"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "61069c86f0d29dcf4afdc88054ce702f"
+        }
+      ],
+      "results": [
+        "stock_ok",
+        "dispatch_queue",
+        "stock_ok",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "dispatch_queue",
+        "stock_ok",
+        "dispatch_queue"
+      ],
+      "blocked": 8,
+      "samples": [
+        {
+          "phase": "during-replace",
+          "start": 1798230109106,
+          "elapsed": 668
+        }
+      ],
+      "latency": {
+        "generic": [
+          350,
+          151,
+          165,
+          182,
+          139,
+          224,
+          147,
+          133,
+          182,
+          140,
+          184,
+          156,
+          206,
+          136,
+          163,
+          214,
+          132,
+          132,
+          127,
+          135
+        ],
+        "order": [
+          208,
+          190,
+          180,
+          225,
+          185,
+          239,
+          190,
+          199,
+          171,
+          204,
+          248,
+          198,
+          229,
+          196,
+          212,
+          243,
+          255,
+          163,
+          197,
+          175
+        ],
+        "peer": [
+          204,
+          206,
+          189,
+          222,
+          213,
+          225,
+          192,
+          178,
+          196,
+          249,
+          390,
+          189,
+          232,
+          237,
+          246,
+          221,
+          191,
+          174,
+          199,
+          171
+        ]
+      },
+      "failures": [
+        500,
+        500,
+        500,
+        500
+      ]
+    },
+    "roll": {
+      "windows": [
+        {
+          "phase": "promote",
+          "seq": 2,
+          "start": 1798230462466,
+          "end": 1798230473666,
+          "plan": "9b1635c3310ace882d15535a374f86f6718ad759f33bab574f5747587f0979c0"
+        },
+        {
+          "phase": "rollback",
+          "seq": 3,
+          "start": 1798230541823,
+          "end": 1798230548668,
+          "plan": "81297abdc9ef2c43ed2773acf2e923cf45fe682b41f31ac62bc1e727635ab2b0"
+        }
+      ],
+      "platform": "46a26a6da73a642679fb1a3b51ad12bbf61a59c714a31467724faa59d59e232a",
+      "epoch": 2,
+      "stage": "roll",
+      "events": [
+        {
+          "kind": "control",
+          "trace": "17c53f1e142a74d75dd2b2e4f45c955e"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "e5ba439b33050191ab8c34b500659dd7"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "4b5b05c6545c0edeb5b91a5e077f06a6"
+        },
+        {
+          "kind": "depotunit2__stock_signal",
+          "trace": "70e191a3eb569dbdfbc4554831546f75"
+        },
+        {
+          "kind": "depotunit2__stock_signal",
+          "trace": "59e76ff04a0ae0445aad31c6a6e8be75"
+        },
+        {
+          "kind": "control",
+          "trace": "91405e130d657bc9903d6914a4bb7933"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "3d2c5ca42ac6f583c4bcf574fe696fc9"
+        },
+        {
+          "kind": "control",
+          "trace": "54100efe1f5f9d72ceb1694eccaea359"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "4ed9fc362012993db810383d59d0cf10"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "5b172875f85542d022618b237c1f3407"
+        },
+        {
+          "kind": "depotunit2__stock_signal",
+          "trace": "e94feaa125556a8997266b635b83530c"
+        },
+        {
+          "kind": "depotunit2__stock_signal",
+          "trace": "0a164557ac0180d1e09840e6fa3b950a"
+        },
+        {
+          "kind": "control",
+          "trace": "61a83726de918d7873653ca89f4643de"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "f608d220b80b8b7ab6ea25602cc94da0"
+        },
+        {
+          "kind": "control",
+          "trace": "1f53812b34647289882c096da18f728b"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "92dc80521653a76a50ebaa86eb1c2f7a"
+        },
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "f0965c9d9b18d9af1d754167fe260214"
+        },
+        {
+          "kind": "depotunit2__stock_signal",
+          "trace": "36c7bcaab21e2de2f3042ea4fa57b60b"
+        },
+        {
+          "kind": "depotunit2__stock_signal",
+          "trace": "4a8d580b25bbd0dd817cbecdb172f6cb"
+        }
+      ],
+      "results": [
+        "dispatch_queue",
+        "not_visible",
+        "stock_ok",
+        "not_visible",
+        "dispatch_queue",
+        "dispatch_queue",
+        "not_visible",
+        "replenish",
+        "not_visible",
+        "dispatch_queue",
+        "dispatch_queue",
+        "not_visible",
+        "stock_ok",
+        "not_visible"
+      ],
+      "samples": [
+        {
+          "phase": "promote",
+          "start": 1798230459808,
+          "elapsed": 483
+        },
+        {
+          "phase": "during-promote",
+          "start": 1798230465415,
+          "elapsed": 626
+        },
+        {
+          "phase": "rollback",
+          "start": 1798230538498,
+          "elapsed": 330
+        },
+        {
+          "phase": "during-rollback",
+          "start": 1798230544771,
+          "elapsed": 575
+        },
+        {
+          "phase": "verified",
+          "start": 1798230613494,
+          "elapsed": 396
+        }
+      ],
+      "blocked": 12,
+      "revoked": [
+        401,
+        401
+      ],
+      "permissions": [
+        {
+          "phase": "promote",
+          "visible": [
+            "depotunit1__order_route"
+          ],
+          "denied": [
+            "generic__get_orders",
+            "depotunit2__stock_signal"
+          ]
+        },
+        {
+          "phase": "promote",
+          "visible": [
+            "depotunit2__stock_signal"
+          ],
+          "denied": [
+            "generic__get_stock_items",
+            "depotunit1__order_route"
+          ]
+        },
+        {
+          "phase": "rollback",
+          "visible": [
+            "depotunit1__order_route"
+          ],
+          "denied": [
+            "generic__get_orders",
+            "depotunit2__stock_signal"
+          ]
+        },
+        {
+          "phase": "rollback",
+          "visible": [
+            "depotunit2__stock_signal"
+          ],
+          "denied": [
+            "generic__get_stock_items",
+            "depotunit1__order_route"
+          ]
+        },
+        {
+          "phase": "verified",
+          "visible": [
+            "depotunit1__order_route"
+          ],
+          "denied": [
+            "generic__get_orders",
+            "depotunit2__stock_signal"
+          ]
+        },
+        {
+          "phase": "verified",
+          "visible": [
+            "depotunit2__stock_signal"
+          ],
+          "denied": [
+            "generic__get_stock_items",
+            "depotunit1__order_route"
+          ]
+        }
+      ]
+    },
+    "withdraw": {
+      "stage": "withdraw",
+      "old": [
+        403,
+        403
+      ],
+      "stale": 409,
+      "events": [
+        {
+          "kind": "depotunit1__order_route",
+          "trace": "13e32db150a79778255a531a6e2b61df"
+        },
+        {
+          "kind": "depotunit2__stock_signal",
+          "trace": "b5ac5f6c0a3a48a33c9b16893c94a20d"
+        }
+      ]
+    },
+    "drain": {
+      "removed": 18,
+      "retained": 45,
+      "remainingPairs": 0
+    },
+    "after": {
+      "head": {
+        "environment": "m4-isolated",
+        "epoch": 3,
+        "revision": 47,
+        "active": "6ac6fdc053d522dbb59aa924b7a56bb0b1ba0e123434c388709bd3cdd805c698",
+        "manifest": "383958cef474aa6e77e23f497f72dd4a5c1efd7abe929d95e6817345f44e77e8",
+        "projection": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+        "plan": "5c9768be6a14b9b38c346def19020c28ac82d39687c1f6ec076728e730594f9e"
+      },
+      "images": {
+        "auth": "sha256:b782026e322b3a6926c36cf2037b3d68e2a821f76e0c3fc5548d9cef47f395dd",
+        "edge": "sha256:3c8dd725483703e7b3b34e3b2f25fa75a249dd0126637e6db7d6fb83e5ebbbf8",
+        "adapter": "sha256:303ae591181b56f3c205518826d1ff124c3f69e944245749f83d7dd16fb94c7a",
+        "db": "sha256:5a4314708484bec672de2c09653a5c01fb1c84a998564ac231b0325e2238ed5b",
+        "delegation": "sha256:e1b6d19e99f1f7458ceb09b545f2af413c01bbf5472c029419a956fd2c2ccf4e",
+        "router": "sha256:102760de34c6befe86000a31eca44bff8797c810b8ee0f8bf6613d7fbcbedf10",
+        "generic": "sha256:a175da89eae9b38ac8dde477789541864d23baf3be1d3f5e2ffc154e40b6590e",
+        "postgrest": "sha256:c847127074bd26e1b8d3f7c0e6e01e5346f4b85dd34f5d699fd230af960827c0",
+        "kc": "sha256:13a477b1b27ce7ed31b9e036c51a2e76be8abda19845e8bb92304f306a36d5a6",
+        "order": "sha256:c07cdb07c580f3bc208e27b1ebb243898e621ee70776a0a32a9c421529045555"
+      },
+      "control": [
+        "d9c50a9f-e87a-473a-92b8-aa7fde14e9c5",
+        [
+          0,
+          0
+        ],
+        "ab8206c7c5537aaa2bb7b24b0aeee3b27d36c939ef952fa030f33cf7aa42c252"
+      ],
+      "stage": "after",
+      "tools": [
+        "generic__count_orders",
+        "generic__count_stock_items",
+        "generic__describe_table",
+        "generic__export_orders_csv",
+        "generic__get_orders",
+        "generic__get_stock_items",
+        "generic__list_orders",
+        "generic__list_stock_items",
+        "generic__list_tables",
+        "generic__list_views",
+        "order__check_order"
+      ],
+      "blocked": 2,
+      "events": [
+        {
+          "kind": "control",
+          "trace": "f544ae6012a13ffac71d1afcec45cf7e"
+        }
+      ],
+      "samples": [
+        {
+          "phase": "after",
+          "start": 1798230780281,
+          "elapsed": 594
+        }
+      ]
+    },
+    "history": [
+      {
+        "revision": 1,
+        "release_id": "stock-example-v1-r1",
+        "previous_id": null,
+        "manifest_sha256": "58d6e70137a5e7bc9088e28a598a8de535393b3fec32482ce6a2afc2a0c65f79",
+        "plan_sha256": "5b84763af33e4a9a0d34f8704c85ec33b635cfb21ce162bcbe5e3b031b2f2a9e",
+        "policy_sha256": "b873866577e4346f923ef32c768ef620da6e927d0d6dc1b44597254e416081a4",
+        "generic_sha256": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+        "source_commit": "b7638b7909d8d61c4c6e29f98f54decf42c3e7b4",
+        "retired": true
+      },
+      {
+        "revision": 41,
+        "release_id": "stock-example-v1-r41",
+        "previous_id": "stock-example-v1-r1",
+        "manifest_sha256": "66c92b4d8d615bb9370aaefde17f023e81831527afc47ebd1dfe165a8e0c7d2d",
+        "plan_sha256": "299dd9ab5c68bf4d1b0630e3751c3d0a0dda0fa2dce6878cee05f0a65592ea64",
+        "policy_sha256": "795d629696db7f714565e274652b2a7d963982bf0047545b5130da8e57a9168e",
+        "generic_sha256": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+        "source_commit": "b7638b7909d8d61c4c6e29f98f54decf42c3e7b4",
+        "retired": true
+      },
+      {
+        "revision": 47,
+        "release_id": "stock-example-v1-r47",
+        "previous_id": "stock-example-v1-r41",
+        "manifest_sha256": "383958cef474aa6e77e23f497f72dd4a5c1efd7abe929d95e6817345f44e77e8",
+        "plan_sha256": "5c9768be6a14b9b38c346def19020c28ac82d39687c1f6ec076728e730594f9e",
+        "policy_sha256": "6ac6fdc053d522dbb59aa924b7a56bb0b1ba0e123434c388709bd3cdd805c698",
+        "generic_sha256": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+        "source_commit": "b7638b7909d8d61c4c6e29f98f54decf42c3e7b4",
+        "retired": false
+      }
+    ]
+  },
+  "unitImages": {
+    "depotunit1": [
+      "sha256:a97e1df38d7ad98a37ded4f184b11fe88bdcf8c595e2de1c4dce763658c4a853"
+    ],
+    "depotunit2": [
+      "sha256:8e2610db143ebb40f801d244d312e86669c1ae033b40c0df1ef5e8ae7e4240ef",
+      "sha256:16f4f46f666e308ec732f51d04b6cab34580770fe89911abc2ccac83910299f9"
+    ]
+  },
+  "builds": {
+    "peer": {
+      "commit": "246e644ab481bffeb08f8cb1eba14b5bde0b3909",
+      "lock": "d4d463009f164bc1ea1fc93131244b9b7062b0796a87b6bd1a69b17fddef1bdf",
+      "snapshot": "455c18c2ea509379fde379aa1c66144dffdf96fc99849a30256acd20eeec51d9",
+      "count": 35,
+      "host": "sha256:51b6fd91b97600c37fe57b45d88a869c880440846d2cc4c528325967b6885c76",
+      "domain": "sha256:68eed4642c79a0e6146764c117cc34f591cd7fef3669f88232153ec5f172dc22"
+    },
+    "a": {
+      "commit": "e824d3cf410ef657d93ebe25017a49f74ef044d7",
+      "lock": "0161eddd9fc453654290d6ac84b6a4b2b88cd335a5c19c92f0d8e98635257fef",
+      "snapshot": "3e4130351e4887d551aa6fd480835d637d2ec2aa12d3c20181f9fb6fff9490d6",
+      "count": 35,
+      "host": "sha256:8e5425ba9b544ffc7b2ef7150c921ac4a755267f1dc0573a051214b7d664f6f9",
+      "domain": "sha256:64ae1bdfe82a9b6191278995e94e4dde803634151cc00dd57dbf28efea4653da"
+    },
+    "b": {
+      "commit": "eaa90a3ac4c69f43398a7fcf6243760f7315b25b",
+      "lock": "0161eddd9fc453654290d6ac84b6a4b2b88cd335a5c19c92f0d8e98635257fef",
+      "snapshot": "3e4130351e4887d551aa6fd480835d637d2ec2aa12d3c20181f9fb6fff9490d6",
+      "count": 35,
+      "host": "sha256:8e5425ba9b544ffc7b2ef7150c921ac4a755267f1dc0573a051214b7d664f6f9",
+      "domain": "sha256:44713c9870475a45504705b998e052958f09658dbd488133868ab2f05a5a7a34"
+    }
+  },
+  "delta": [
+    "Signal.Domain.dll"
+  ],
+  "verifier": {
+    "status": "PASS",
+    "code": 0,
+    "reason": "locked restore, compiled domain and contract verified",
+    "taskId": "SIGNAL-3",
+    "taskHash": "5ad17a0666e20c69d80d58ba50a445b57993ced8233b0bdddf7996b86abb24a8",
+    "commit": "eaa90a3ac4c69f43398a7fcf6243760f7315b25b",
+    "changes": [
+      "Signal.Domain/StockPolicy.cs"
+    ],
+    "snapshot": "3e4130351e4887d551aa6fd480835d637d2ec2aa12d3c20181f9fb6fff9490d6"
+  },
+  "journal": [
+    {
+      "seq": 1,
+      "kind": "migration",
+      "plan": "de1ffa28459c8c78f90faddf3ef54e48258df916dab9163386dab675654a8aaa",
+      "service": null,
+      "image": "sha256:8e2610db143ebb40f801d244d312e86669c1ae033b40c0df1ef5e8ae7e4240ef",
+      "reconciled": true
+    },
+    {
+      "seq": 2,
+      "kind": "release",
+      "plan": "9b1635c3310ace882d15535a374f86f6718ad759f33bab574f5747587f0979c0",
+      "service": "depotunit2",
+      "image": "sha256:16f4f46f666e308ec732f51d04b6cab34580770fe89911abc2ccac83910299f9",
+      "reconciled": true
+    },
+    {
+      "seq": 3,
+      "kind": "rollback",
+      "plan": "81297abdc9ef2c43ed2773acf2e923cf45fe682b41f31ac62bc1e727635ab2b0",
+      "service": "depotunit2",
+      "image": "sha256:8e2610db143ebb40f801d244d312e86669c1ae033b40c0df1ef5e8ae7e4240ef",
+      "reconciled": true
+    }
+  ],
+  "offline": {
+    "depot": [
+      "58d6e70137a5e7bc9088e28a598a8de535393b3fec32482ce6a2afc2a0c65f79",
+      "d20837002c333077342dc1b78161da0655f7581925e2e138e8526061876decc9",
+      "0e794782e1810333cfcb54ae1e04a21cd3fe344ed76c23998ce9a60bc994821b"
+    ],
+    "ration": [
+      "58d6e70137a5e7bc9088e28a598a8de535393b3fec32482ce6a2afc2a0c65f79",
+      "cdb463cfa79ef0797d574834149c03462f97723122f2305a8c5b5b423a829245",
+      "2caf2b9f033c5d26da73b2f2d72d2c403badad4935574d17d464ced1e6e53709"
+    ],
+    "partner": [
+      "58d6e70137a5e7bc9088e28a598a8de535393b3fec32482ce6a2afc2a0c65f79",
+      "46b478d803b98c232aaa504df67e63e86560d8030a0e390b025add4d78c4b657",
+      "9d89ee651f043feec85a2cc148d9fcafc3bba7ffb950c6e376a5a69874ea53f1"
+    ]
+  },
+  "scriptCount": 58,
+  "outputs": {
+    "Business-MCP-F4-Guide-v5.zip": "1e5aac43b9913e4ed375a8db9274453f9f7334157e7c09297cbe60d93de8c9c5",
+    "Depot-units-replay.zip": "2a4580a28ae3ff7044aeadcf55fedc84bfb35eab0272383e3cd7b335232462ee"
+  },
+  "rawSummarySha256": "4f78e1dfd5f4bbe53fb3469ef1e9e50ff5c9db9f4e2e14687b4e3f9420204c38",
+  "syntheticApprovals": true,
+  "observations": {
+    "fixed": [
+      {
+        "app": "generic",
+        "uid": "2de17cc1-150f-4644-96eb-8248165f4b1b",
+        "ready": [
+          true,
+          true,
+          true
+        ],
+        "restarts": [
+          0,
+          0,
+          0
+        ],
+        "images": [
+          "sha256:3c8dd725483703e7b3b34e3b2f25fa75a249dd0126637e6db7d6fb83e5ebbbf8",
+          "sha256:a175da89eae9b38ac8dde477789541864d23baf3be1d3f5e2ffc154e40b6590e",
+          "sha256:c847127074bd26e1b8d3f7c0e6e01e5346f4b85dd34f5d699fd230af960827c0"
+        ]
+      },
+      {
+        "app": "delegation",
+        "uid": "3f0a359f-6ac6-438d-8198-91c74508f3e6",
+        "ready": [
+          true
+        ],
+        "restarts": [
+          0
+        ],
+        "images": [
+          "sha256:e1b6d19e99f1f7458ceb09b545f2af413c01bbf5472c029419a956fd2c2ccf4e"
+        ]
+      },
+      {
+        "app": "delegation",
+        "uid": "81cc2a7a-d7c2-464a-a7ff-7cffa1789e87",
+        "ready": [
+          true
+        ],
+        "restarts": [
+          0
+        ],
+        "images": [
+          "sha256:e1b6d19e99f1f7458ceb09b545f2af413c01bbf5472c029419a956fd2c2ccf4e"
+        ]
+      },
+      {
+        "app": "gateway",
+        "uid": "97e523a4-bc72-453e-a651-bce11faee1a7",
+        "ready": [
+          true,
+          true
+        ],
+        "restarts": [
+          0,
+          0
+        ],
+        "images": [
+          "sha256:3c8dd725483703e7b3b34e3b2f25fa75a249dd0126637e6db7d6fb83e5ebbbf8",
+          "sha256:102760de34c6befe86000a31eca44bff8797c810b8ee0f8bf6613d7fbcbedf10"
+        ]
+      },
+      {
+        "app": "depotunit1",
+        "uid": "9c8c38c4-02b4-4653-99e1-39adc90c903d",
+        "ready": [
+          true,
+          true
+        ],
+        "restarts": [
+          0,
+          0
+        ],
+        "images": [
+          "sha256:a97e1df38d7ad98a37ded4f184b11fe88bdcf8c595e2de1c4dce763658c4a853",
+          "sha256:3c8dd725483703e7b3b34e3b2f25fa75a249dd0126637e6db7d6fb83e5ebbbf8"
+        ]
+      },
+      {
+        "app": "order",
+        "uid": "d9c50a9f-e87a-473a-92b8-aa7fde14e9c5",
+        "ready": [
+          true,
+          true
+        ],
+        "restarts": [
+          0,
+          0
+        ],
+        "images": [
+          "sha256:3c8dd725483703e7b3b34e3b2f25fa75a249dd0126637e6db7d6fb83e5ebbbf8",
+          "sha256:c07cdb07c580f3bc208e27b1ebb243898e621ee70776a0a32a9c421529045555"
+        ]
+      }
+    ],
+    "target": {
+      "before": {
+        "app": "depotunit2",
+        "uid": "e2e81084-0f7b-47ab-97d4-ed070895d2e0",
+        "ready": [
+          true,
+          true
+        ],
+        "restarts": [
+          0,
+          0
+        ],
+        "images": [
+          "sha256:8e2610db143ebb40f801d244d312e86669c1ae033b40c0df1ef5e8ae7e4240ef",
+          "sha256:3c8dd725483703e7b3b34e3b2f25fa75a249dd0126637e6db7d6fb83e5ebbbf8"
+        ]
+      },
+      "restored": {
+        "app": "depotunit2",
+        "uid": "fea42fdb-23d9-456c-a0c9-bc3fb85a4429",
+        "ready": [
+          true,
+          true
+        ],
+        "restarts": [
+          0,
+          0
+        ],
+        "images": [
+          "sha256:8e2610db143ebb40f801d244d312e86669c1ae033b40c0df1ef5e8ae7e4240ef",
+          "sha256:3c8dd725483703e7b3b34e3b2f25fa75a249dd0126637e6db7d6fb83e5ebbbf8"
+        ]
+      },
+      "released": {
+        "app": "depotunit2",
+        "uid": "58a5b40c-9fc8-4ada-904c-7e12285db6a0",
+        "ready": [
+          true,
+          true
+        ],
+        "restarts": [
+          0,
+          0
+        ],
+        "images": [
+          "sha256:16f4f46f666e308ec732f51d04b6cab34580770fe89911abc2ccac83910299f9",
+          "sha256:3c8dd725483703e7b3b34e3b2f25fa75a249dd0126637e6db7d6fb83e5ebbbf8"
+        ]
+      },
+      "rollback": {
+        "app": "depotunit2",
+        "uid": "ab5c7440-ac1b-4634-b83a-5a971b46a45b",
+        "ready": [
+          true,
+          true
+        ],
+        "restarts": [
+          0,
+          0
+        ],
+        "images": [
+          "sha256:8e2610db143ebb40f801d244d312e86669c1ae033b40c0df1ef5e8ae7e4240ef",
+          "sha256:3c8dd725483703e7b3b34e3b2f25fa75a249dd0126637e6db7d6fb83e5ebbbf8"
+        ]
+      }
+    },
+    "timestamps": {
+      "before": 1798230039991,
+      "offline": 1798230214795,
+      "restored": 1798230401547,
+      "released": 1798230480116,
+      "rollback": 1798230618809
+    }
+  },
+  "denials": {
+    "swap": "expected two independent slots",
+    "scope": "SDK workload mismatch",
+    "budget": "invalid tool profile",
+    "extra": "unexpected input files",
+    "wrong-task": "wrong task or lookup",
+    "wrong-rule": "unknown unit rule",
+    "reuse": "shared unit image",
+    "host": "only the domain assembly may change",
+    "files": "only tool domain may change",
+    "peer": "SDK nested lookup drift"
+  },
+  "cleanup": [
+    {
+      "name": "mcp-verify-m4-41e682d4",
+      "absent": true,
+      "uid": "5c2cf115-0abe-415c-9341-9aa4bacd0803"
+    },
+    {
+      "absent": true,
+      "name": "mcp-verify-m4-50255066",
+      "uid": "deeceb7f-ac2b-45f5-be8a-575bec93c6a9"
+    },
+    {
+      "absent": true,
+      "uid": "86bc7516-2031-4ab1-bad2-c1bc802b5e89",
+      "name": "mcp-verify-m4-b3a59c4d"
+    },
+    {
+      "name": "mcp-verify-m4-f2116a73",
+      "absent": true,
+      "uid": "c5dd6e1a-c5aa-49ac-b556-a8c0880227b7"
+    },
+    {
+      "uid": "2eef63e0-bafa-4431-bd97-1c559dc76908",
+      "name": "mcp-verify-m4-9342a21d",
+      "absent": true
+    }
+  ]
+}

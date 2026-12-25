@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {parseAllDocuments} from 'yaml';
+import {capacity} from './isolation.mjs';
 import {createHash} from 'node:crypto';
 import {mkdtempSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
@@ -59,4 +61,40 @@ test('onboard and drain preserve existing contracts, projection, workloads and s
   assert.deepEqual(active.identity.workloads.find(w=>w.name==='partner').audit,after.retired);
   assert.deepEqual(after.retired.map(p=>p.tool),['order_seen','stock_seen']);
   assert.equal(active.isolation.peak,4);
+});
+
+test('a tool pair has separate Pods, credentials, limits and one budget entry per workload',()=>{
+  const input=partners();
+  const source=input.spec.contracts.pop();
+  const snapshot=input.snapshots.get(source.service);
+  const units=['exampleunit1','exampleunit2'];
+  const images={...lock};
+  for (const [i,service] of units.entries()) {
+    const scope=service+'.check', tool=source.tools[i];
+    input.spec.contracts.push({service,scope,tools:[tool],isolation:'tool-v1'});
+    input.snapshots.set(service,{workload:{service,scope},
+      tools:snapshot.tools.filter(t=>t.name===tool.name),samples:{[tool.name]:snapshot.samples[tool.name]}});
+    images[service]='sha256:'+digest(service);
+  }
+  input.spec.releases=[{revision:1,services:['order',...units]}];
+  const [{files,policy}]=releases(input,images);
+  assert.equal(JSON.parse(files['isolation.json']).peak,4);
+  assert.equal(JSON.parse(files['isolation.json']).rate,48);
+  for (const [i,name] of units.entries()) {
+    const [service,deployment]=parseAllDocuments(files[name+'.yaml']).map(d=>d.toJS());
+    assert.deepEqual(service.spec.selector,{app:name});
+    assert.deepEqual(deployment.spec.strategy,{type:'Recreate'});
+    assert.deepEqual(deployment.spec.template.spec.containers[0].resources.limits,{cpu:'500m',memory:'256Mi'});
+    assert.equal(deployment.spec.template.spec.volumes.find(v=>v.name==='tls').secret.secretName,name+'-tls');
+    assert.equal(policy.rules.filter(r=>r.service===name).length,1);
+    assert.equal(policy.rules.find(r=>r.service===name).tool,name+'__'+source.tools[i].name);
+    assert(!files[name+'.conf'].includes(units[1-i]));
+  }
+  assert.throws(()=>capacity(['order',...units,'inventory']),/B15/);
+  assert.throws(()=>capacity(['order',units[0]]),/B15/);
+  input.spec.contracts.at(-1).isolation='read-v1';
+  assert.throws(()=>releases(input,images),/B15/);
+  input.spec.contracts.at(-1).isolation='tool-v1';
+  input.spec.contracts.at(-1).tools.push(source.tools[0]);
+  assert.throws(()=>releases(input,images),/one tool/);
 });
