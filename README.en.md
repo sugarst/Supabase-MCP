@@ -2,7 +2,9 @@
 
 [中文说明](README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Apache-2.0](LICENSE)
 
-**Make data access shared infrastructure so business MCP services can focus on their own rules and AI clients can access new capabilities through a single endpoint.**
+**One Generic MCP service provides shared infrastructure for N domain-specific MCP services. Each domain service can expose multiple business tools.**
+
+Generic MCP handles data access. Domain teams own their business rules and roll out tools through the gateway. Clients keep using the same `/mcp` endpoint. N counts domain services, and each team decides how many tools its service needs.
 
 - **Supabase** stores data and enforces access permissions.
 - **Generic MCP** provides reusable data access tools.
@@ -10,7 +12,9 @@
 - **Agent Router** aggregates tools behind a single endpoint and lets teams roll out new services gradually.
 - **OpenTelemetry** provides optional observability. Enable it as needed.
 
-For example, a client connects to `/mcp` to check an order. Order MCP calls Generic MCP to retrieve the order, then checks its amount and status. Built on .NET 10, Generic MCP restricts access to allowlisted tables and runs queries under the authenticated user's identity. The default configuration enables discovery, reads and CSV export. The orders example exposes seven read-only tools when the table is visible.
+For example, Order MCP calls Generic MCP to retrieve an order, then checks its amount and status. The same Order MCP could later add a shipping eligibility tool with its own permissions and data dependencies. The base route currently exposes only the order check as a business tool.
+
+Built on .NET 10, Generic MCP restricts access to allowlisted tables and runs queries under the authenticated user's identity. The default configuration enables discovery, reads and CSV export. The orders example exposes seven generic read-only tools when the table is visible.
 
 [Project article (Chinese)](https://supabase-mcp-story.neoncompass6.chatgpt.site/) · [Interactive architecture diagram (Chinese)](https://supabase-mcp-unified.neoncompass6.chatgpt.site/)
 
