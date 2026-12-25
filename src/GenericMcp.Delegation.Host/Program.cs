@@ -35,7 +35,13 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(new Vault(cfg.Required("SEAL_KEY"), config["PREVIOUS_SEAL_KEY"]));
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.ConnectionString));
 builder.Services.AddSingleton<State, PostgresState>();
+if (cfg.Guarded)
+{
+    builder.Services.AddSingleton<IdentityGuard>();
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<IdentityGuard>());
+}
 builder.Services.AddSingleton<Identity>();
+builder.Services.AddSingleton<PersonalAuthorizations>();
 builder.Services.AddSingleton<ReleaseAuthorization>();
 builder.Services.AddSingleton<Delegation>();
 foreach (var name in new[] { "identity", "upstream" })

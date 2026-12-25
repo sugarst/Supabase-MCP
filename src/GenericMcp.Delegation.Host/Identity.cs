@@ -17,7 +17,7 @@ internal static class Fields
             ? value.Field("aud").EnumerateArray().Select(a => a.GetString() ?? "").ToArray() : [value.Need("aud")];
 }
 
-internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimeProvider clock)
+internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimeProvider clock, IdentityGuard? guard = null)
 {
     internal long Now => clock.GetUtcNow().ToUnixTimeSeconds();
 
@@ -43,20 +43,41 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
         return Request(cfg.Issuer + "/protocol/openid-connect/" + path, new FormUrlEncodedContent(parameters), ct);
     }
 
-    internal async Task<Login> Inspect(string token, CancellationToken ct)
+    internal Task<Login> Inspect(string token, CancellationToken ct) =>
+        AuthenticateUser(token, AuthenticationSource.OAuth, ct);
+
+    internal async Task<Login> InspectDelegated(string token, string owner, CancellationToken ct)
     {
+        Require(cfg.Guarded && cfg.Agent != null);
+        var login = await AuthenticateUser(token, AuthenticationSource.Delegated, ct);
+        Require(login.Principal == owner);
+        return login;
+    }
+
+    private async Task<Login> AuthenticateUser(string token, AuthenticationSource source, CancellationToken ct)
+    {
+        Require(!token.StartsWith("mcp_pat_", StringComparison.OrdinalIgnoreCase), 401);
+        var client = source == AuthenticationSource.OAuth ? cfg.Web : cfg.Agent!;
         Require(token.Length is > 0 and < 16384 && !token.Any(char.IsWhiteSpace), 401);
         var c = await OAuth("token/introspect", new() { ["token"] = token }, ct);
         Require(c.Field("active").ValueKind == JsonValueKind.True && c.Need("iss") == cfg.Issuer &&
-            (c.Text("azp") ?? c.Text("client_id")) == cfg.Web);
+            (c.Text("azp") ?? c.Text("client_id")) == client);
         var aud = c.Audiences();
         Require(aud.Contains(cfg.Resource) && aud.Contains(cfg.Exchange) && !cfg.Rules.Any(r => aud.Contains(r.Audience)));
         var sub = c.Need("sub");
         var principal = Vault.Key(cfg.Issuer, sub, cfg.Auth);
-        var user = new Login(principal, Vault.Key(principal, c.Need("sid"), cfg.Web, cfg.Resource,
+        var authTime = c.Field("mcp_auth_time");
+        if (authTime.ValueKind == JsonValueKind.Undefined) authTime = c.Field("auth_time");
+        long timestamp = 0;
+        if (cfg.Guarded)
+            Require(authTime.ValueKind == JsonValueKind.Number && authTime.TryGetInt64(out timestamp) &&
+                    timestamp > 0 && timestamp <= Now + 5);
+        var user = new Login(principal, Vault.Key(principal, c.Need("sid"), client, cfg.Resource,
             cfg.Renew ? "" : Vault.Hash(token)), sub, c.Field("exp").GetInt64(), c.Need("scope"),
-            c.Text("pilot") == "enabled", c.Text("writer") == "enabled");
+            c.Text("pilot") == "enabled", c.Text("writer") == "enabled" && source == AuthenticationSource.OAuth, timestamp, source);
         Require(user.Has("generic.read") && user.Exp > Now);
+        if (cfg.Guarded)
+            await (guard ?? throw new Rejected(503)).Check(user, ct);
         return user;
     }
 

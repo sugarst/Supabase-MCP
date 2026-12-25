@@ -22,7 +22,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         Require(user.Exp > identity.Now && until > identity.Now);
         await state.Check("link", new
         {
-            id, user.Principal, actor.Account, actor.Actor, login = user.LoginKey, until,
+            id, user.Principal, user.AuthTime, actor.Account, actor.Actor, login = user.LoginKey, until,
             reverify = body.Field("reverify").ValueKind == JsonValueKind.True,
             idle = cfg.Renew ? 1800 : 300, @sealed = vault.Seal("data/" + id, data)
         }, ct, 409);

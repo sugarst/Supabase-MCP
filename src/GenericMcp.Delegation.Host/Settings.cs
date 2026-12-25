@@ -64,6 +64,8 @@ internal sealed class Settings(IConfiguration config)
     internal string Web => Required("WEB_CLIENT");
     internal string Exchange => Required("EXCHANGE_CLIENT");
     internal bool Writes => config.GetValue<bool>("ENABLE_MRTR");
+    internal bool Guarded => config.GetValue<bool>("IDENTITY_GUARD");
+    internal string? Agent => config["DELEGATED_CLIENT"];
     internal bool Renew => config.GetValue<bool>("RENEW_SESSIONS");
     internal int Limit => config.GetValue("PERMITS_PER_MINUTE", 60);
     internal ReleasePolicy? Candidate { get; } = ReleasePolicy.Load(config);
@@ -87,6 +89,17 @@ internal sealed class Settings(IConfiguration config)
         if (Limit is < 1 or > 10000 || Web == Exchange) throw new InvalidOperationException("Invalid limits or client");
         var keys = new HashSet<string> { Required("EXCHANGE_SECRET"), Required("ANON_KEY"), Required("SEAL_KEY") };
         if (keys.Count != 3) throw new InvalidOperationException("Reuse of secrets");
+        if (config.GetValue<bool>("PAT_ACCEPT_ENABLED") || config.GetValue<bool>("PAT_ISSUANCE_ENABLED"))
+            throw new InvalidOperationException("PAT endpoints are not available in this release.");
+        if (Agent != null && (!Guarded || string.IsNullOrWhiteSpace(Agent) || Agent == Web || Agent == Exchange))
+            throw new InvalidOperationException("Delegated client requires a distinct, guarded identity.");
+        if (Guarded)
+        {
+            _ = IdentityGuard.AdminRoot(Issuer);
+            var reader = Required("EVENTS_CLIENT");
+            if (reader == Web || reader == Exchange || reader == Agent || !keys.Add(Required("EVENTS_SECRET")))
+                throw new InvalidOperationException("Use a dedicated event reader.");
+        }
         var tools = new HashSet<string>(StringComparer.Ordinal);
         var services = new HashSet<string>(StringComparer.Ordinal);
         Compatibility.Check(config, Enforce);

@@ -26,27 +26,31 @@ AGENT = "mcp-pat-agent"
 IMAGES = {"db", "auth", "kc", "adapter", "edge", "postgrest", "router", "generic", "order", "delegation"}
 
 
-def attach(action, name):
+def attach(action, name, profile="m0"):
+    if profile not in ("m0", "m1"):
+        raise ValueError("Unsupported lab profile")
+    prefix = "mcp-verify-" + profile + "-"
+    directory = Path("artifacts") / profile
     if not Path(os.environ.get("KUBECONFIG", "")).is_file():
         raise SystemExit("Set KUBECONFIG to one explicit file")
-    lab.state = OWNER
+    lab.state = directory / 'owner.json'
     if action != "destroy":
-        images = json.loads((OUT / "images.json").read_text(encoding="utf-8-sig"))
+        images = json.loads((directory / "images.json").read_text(encoding="utf-8-sig"))
         if set(images) != IMAGES or not all(re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", v) for v in images.values()):
             raise SystemExit("Require ten approved digest-pinned images")
         lab.images = images
     if action == "prepare":
-        if OWNER.exists():
-            raise SystemExit("Refusing to overwrite another M0 run")
-        lab.ns = "mcp-verify-m0-" + secrets.token_hex(4)
+        if lab.state.exists():
+            raise SystemExit("Refusing to overwrite another verification run")
+        lab.ns = prefix + secrets.token_hex(4)
         lab.start()
         return
-    owner = json.loads(OWNER.read_text())
+    owner = json.loads(lab.state.read_text())
     lab.ns = owner["name"]
-    if not re.fullmatch("mcp-verify-m0-[0-9a-f]{8}", lab.ns) or name != lab.ns:
-        raise SystemExit("Specify the current M0 lab name explicitly")
+    if not re.fullmatch(prefix + "[0-9a-f]{8}", lab.ns) or name != lab.ns:
+        raise SystemExit("Specify the current lab name explicitly")
     if lab.k("get", "ns", lab.ns, "-o", "jsonpath={.metadata.uid}") != owner["uid"]:
-        raise SystemExit("M0 namespace UID mismatch")
+        raise SystemExit("Lab namespace UID mismatch")
 
 
 def offline_realm(realm):
@@ -127,13 +131,13 @@ def wait_api():
     raise RuntimeError("Keycloak and Auth not ready")
 
 
-def initialize():
+def initialize(extra_routes=""):
     for app in ("db", "client", "kc"):
         lab.k("rollout", "status", "deploy/" + app, "--timeout=90s")
     lab.k("exec", "deploy/db", "--", "sh", "-ec",
           "for i in $(seq 1 45); do pg_isready -U postgres -d postgres -q && exit 0; sleep 1; done; exit 1")
     lab.database()
-    lab.foundation({"GOTRUE_JWT_EXP": "80", "GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED": "true"})
+    lab.foundation({"GOTRUE_JWT_EXP": "80", "GOTRUE_SECURITY_REFRESH_TOKEN_ROTATION_ENABLED": "true"}, extra_routes)
     lab.k("rollout", "status", "deploy/api", "--timeout=90s")
     wait_api()
     print("PASS synthetic Keycloak and GoTrue ready")
@@ -238,12 +242,14 @@ def render(root, images, jwks):
     return digest, items
 
 
-def deploy():
+def deploy(customize=None):
     wait_api()
     jwks = lab.node("console.log(JSON.stringify(await (await fetch('https://api/realms/mcp/protocol/openid-connect/certs')).json()))")
     digest, items = render(Path(os.environ["M0_RELEASE"]), lab.images, jwks)
     lab.sql("insert into mcp_private.audit_workloads(service,tool) values ('order','check_order') on conflict do nothing")
     create_secrets()
+    if customize:
+        customize(items)
     lab.resource("ConfigMap", "catalog-approval", data={"delegationSha256": digest})
     for item in items:
         item["metadata"]["namespace"] = lab.ns
@@ -368,7 +374,7 @@ def control(stage, traces, baseline):
         check_audit(traces)
 
 
-def run_client(values, baseline):
+def run_client(values, baseline, *, profile='m0', steps=STEPS, handle=control):
     # Test code contains no credentials. All runtime input travels via stdin, never argv or files.
     import threading
     header = """
@@ -382,8 +388,11 @@ def run_client(values, baseline):
     }
     """
     shared = (BASE / "client.mjs").read_text(encoding="utf-8").split("for (const u of input.users)")[0]
-    contract = (BASE / "m0-contract.mjs").read_text(encoding="utf-8")
-    source = header + shared + contract + (BASE / "m0-client.mjs").read_text(encoding="utf-8") + """
+    contract = (BASE / (profile + "-contract.mjs")).read_text(encoding="utf-8")
+    client = (BASE / "m0-client.mjs").read_text(encoding="utf-8")
+    if profile == "m1":
+        client = client.split("async function execute()")[0] + (BASE / "m1-client.mjs").read_text(encoding="utf-8")
+    source = header + shared + contract + client + """
     try {
         const metrics = await execute();
         const recovery = validateM0(metrics);
@@ -391,12 +400,15 @@ def run_client(values, baseline):
         process.exit(0);
     } catch (e) {
         const frame = e.stack?.match(/m0[.]mjs:(\\d+):/);
-        const reason = /^(?:[a-z0-9-]+|[a-z_\\/]+ (?:HTTP [0-9]+|rejected|RPC -?[0-9]+))$/.test(e.message)
-            ? e.message : 'client-error';
+        const message = e.message?.split('\\n')[0].trim();
+        const reason = /^(?:[a-z0-9-]+|[a-z_\\/]+ (?:HTTP [0-9]+|rejected|RPC -?[0-9]+))$/.test(message)
+            ? message : 'client-error';
         console.log(JSON.stringify({error:reason,line:Number(frame?.[1]||0)}));
         process.exit(1);
     }
     """
+    if profile == "m1":
+        source = source.replace("validateM0(metrics)", "validateM1(metrics)")
     lab.k("exec", "-i", "deploy/client", "--", "node", "-e",
           "require('fs').writeFileSync('/tmp/m0.mjs', require('fs').readFileSync(0))", data=source)
     with subprocess.Popen(["kubectl", "-n", lab.ns, "exec", "-i", "deploy/client", "--", "node", "/tmp/m0.mjs"],
@@ -404,17 +416,18 @@ def run_client(values, baseline):
         timer = threading.Timer(280, proc.kill)
         timer.start()
         try:
-            for expected in (*STEPS, "done"):
+            for expected in (*steps, "done"):
                 print(json.dumps(values), file=proc.stdin, flush=True)
                 event = json.loads(proc.stdout.readline() or "{}")
                 if "error" in event:
                     raise AssertionError(f"client {event['error']} at line {event['line']}")
                 if expected == "done":
                     assert proc.wait(timeout=15) == 0
-                    assert event["recovery"] in ("platform-revocation-required", "no-reactivation-observed")
+                    assert event["recovery"] in (("enforced",) if profile == "m1" else
+                        ("platform-revocation-required", "no-reactivation-observed"))
                     return event
                 assert event.get("stage") == expected, "missing client stage " + expected
-                control(expected, event["traces"], baseline)
+                handle(expected, event["traces"], baseline)
                 print("PASS", expected, flush=True)
                 values = expected
         finally:

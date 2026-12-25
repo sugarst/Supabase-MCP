@@ -16,12 +16,18 @@ internal sealed class Rejected(int status = 403) : Exception
     }
 }
 
-internal sealed record Login(string Principal, string LoginKey, string Subject, long Exp, string Scope, bool Pilot, bool Writer)
+internal enum AuthenticationSource { OAuth, Delegated }
+
+internal sealed record Login(string Principal, string LoginKey, string Subject, long Exp, string Scope, bool Pilot, bool Writer,
+    long AuthTime = 0, AuthenticationSource Source = AuthenticationSource.OAuth)
 {
     internal bool Has(string scope) => Scope.Split(' ').Contains(scope);
     internal bool CanWrite => Pilot && Writer && Has("generic.write");
 }
-internal sealed record Credentials(string Access, string? Refresh, long Exp);
+internal sealed record Credentials(string Access, string? Refresh, long Exp)
+{
+    public override string ToString() => "[credentials]";
+}
 internal sealed record Session(Guid Id, string Actor, string Sealed, long Generation, long Until, bool Busy);
 internal sealed record Grant(Guid Session, long Generation, string Bearer, string Principal, string LoginKey, string Subject,
     string? Tool, string? Policy, string? Argument, string? Fingerprint,
@@ -80,15 +86,18 @@ internal abstract class State
         await Execute<Session>("authorized_session", new { user.Principal, login = user.LoginKey }, ct) ?? throw new Rejected();
 }
 
-internal sealed class PostgresState(NpgsqlDataSource db) : State
+internal sealed class PostgresState(NpgsqlDataSource db, Settings? cfg = null) : State
 {
     internal override async Task<T?> Execute<T>(string op, object payload, CancellationToken ct) where T : default
     {
         using var timing = new Instrumentation.Timing("store." + op);
-        // 017 understands key checks but cannot serve the authorized_session operation from 020.
-        await using var cmd = db.CreateCommand(op == "keys"
-            ? "select mcp_identity.apply($1,$2)::text where to_regclass('mcp_identity.read_revocations') is not null"
-            : "select mcp_identity.apply($1,$2)::text");
+        // Only 024 provides the guarded entry point. After DBA cutover even old
+        // replicas using apply('keys',...) fail readiness instead of downgrading.
+        await using var cmd = db.CreateCommand(cfg?.Guarded == true
+            ? "select mcp_identity.apply_guarded($1,$2)::text"
+            : op == "keys"
+                ? "select mcp_identity.apply($1,$2)::text where to_regclass('mcp_identity.read_revocations') is not null"
+                : "select mcp_identity.apply($1,$2)::text");
         cmd.Parameters.AddWithValue(op);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(payload, JsonSerializerOptions.Web));
         var result = await cmd.ExecuteScalarAsync(ct);

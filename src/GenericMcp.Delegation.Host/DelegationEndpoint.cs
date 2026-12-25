@@ -12,6 +12,33 @@ internal static class DelegationEndpoint
     private static readonly System.Diagnostics.Metrics.Histogram<double> Duration =
         Instrumentation.Metrics.CreateHistogram<double>("mcp.delegation.duration", "ms");
 
+    // Keep one copy operation. A quiet stream must also notice a committed block.
+    internal static async Task Monitor(Func<CancellationToken, Task> copy, Func<CancellationToken, Task> verify,
+        TimeSpan interval, CancellationToken ct)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var transfer = copy(stop.Token);
+        try
+        {
+            while (!transfer.IsCompleted)
+            {
+                if (await Task.WhenAny(transfer, Task.Delay(interval, stop.Token)) == transfer) break;
+                ct.ThrowIfCancellationRequested();
+                await verify(ct);
+            }
+            await transfer;
+        }
+        finally
+        {
+            await stop.CancelAsync();
+            if (!transfer.IsCompletedSuccessfully)
+            {
+                // Observe cancellation of the copy without masking the revocation failure.
+                try { await transfer; } catch (Exception) { }
+            }
+        }
+    }
+
     internal static RequestDelegate Create(WebApplication app)
     {
         var cfg = app.Services.GetRequiredService<Settings>();
@@ -33,6 +60,7 @@ internal static class DelegationEndpoint
             {
                 if (!redeem && req.Method == "GET" && req.Path == "/healthz")
                 {
+                    if (cfg.Guarded) Require(app.Services.GetRequiredService<IdentityGuard>().Ready, 503);
                     var vault = app.Services.GetRequiredService<Vault>();
                     await app.Services.GetRequiredService<State>().Check("keys", new { ids = vault.KeyIds }, ct, 503);
                     res.StatusCode = 204;
@@ -64,6 +92,7 @@ internal static class DelegationEndpoint
 
                 Decision? decision = null;
                 string? directorySubject = null;
+                Func<bool, CancellationToken, Task>? recheck = null;
                 if (redeem)
                 {
                     var peer = context.Connection.ClientCertificate?.GetNameInfo(X509NameType.DnsName, false);
@@ -104,6 +133,19 @@ internal static class DelegationEndpoint
                     }
                     var (session, data, accountId) = await service.Current(user, null, ct);
                     directorySubject = accountId;
+                    if (cfg.Guarded)
+                    {
+                        var store = app.Services.GetRequiredService<State>();
+                        recheck = async (upstream, cancel) =>
+                        {
+                            if (upstream)
+                            {
+                                var current = await auth.Inspect(token, cancel);
+                                Require(current.LoginKey == user.LoginKey);
+                            }
+                            Require(user.Exp > auth.Now && (await store.Get(user, cancel)).Id == session.Id);
+                        };
+                    }
                     message.Headers.Authorization = new("Bearer", token);
                     foreach (var key in new[] { "mcp-session-id", "last-event-id" })
                         if (req.Headers.TryGetValue(key, out var values)) message.Headers.TryAddWithoutValidation(key, values.ToArray());
@@ -127,12 +169,17 @@ internal static class DelegationEndpoint
                         var latest = await authz.CurrentStatus(directorySubject!, ct);
                         Require(latest!.Epoch == decision!.Epoch);
                     }
+                    if (recheck != null) await recheck(false, ct);
                     res.Headers.CacheControl = "no-store";
                     await res.Body.WriteAsync(filtered, ct);
                     return;
                 }
+                if (recheck != null && response.IsSuccessStatusCode) await recheck(false, ct);
                 timeout.CancelAfter(Timeout.InfiniteTimeSpan);
-                await response.Content.CopyToAsync(res.Body, ct);
+                if (recheck != null && response.IsSuccessStatusCode)
+                    await Monitor(cancel => response.Content.CopyToAsync(res.Body, cancel),
+                        cancel => recheck(true, cancel), TimeSpan.FromSeconds(10), ct);
+                else await response.Content.CopyToAsync(res.Body, ct);
             }
             catch (Exception error)
             {
@@ -144,7 +191,11 @@ internal static class DelegationEndpoint
                     _ => 503
                 };
                 if (res.HasStarted) context.Abort();
-                else res.StatusCode = status;
+                else
+                {
+                    res.Clear();
+                    res.StatusCode = status;
+                }
                 app.Logger.LogWarning("Delegation {Operation} rejected {Status} ({Category})",
                     operation, status, error.GetType().Name);
             }
