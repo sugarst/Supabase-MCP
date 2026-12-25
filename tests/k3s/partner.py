@@ -66,7 +66,9 @@ def run(stage):
     proofs = read("proofs.json")
     for key in ("order","generic","delegation","partner"):
         assert proofs[key]["digest"] == lab.images[key].split("@")[1]
-    if stage=="withdraw":
+    if stage=="report":
+        report()
+    elif stage=="withdraw":
         withdraw()
     elif stage=="drain":
         drain()
@@ -177,6 +179,57 @@ def validate_partner(traces):
             and count(*) filter(where service='generic' and tool='{target}')=1
             and count(*) filter(where service='partner' and tool='{tool}')=1
             from mcp_private.audit_events where trace_id='{trace}'""") == "t"
+
+
+def report():
+    # Read back the actual database after drain. Do not infer a deployment from a plan.
+    releases = json.loads(lab.sql("""select json_agg(t order by revision) from (
+        select revision, release_id, previous_id, manifest_sha256, plan_sha256, policy_sha256,
+            generic_sha256, source_commit, retired_at is not null as retired
+        from mcp_private.catalog_releases where environment='m4-isolated') t"""))
+    assert [r["revision"] for r in releases]==[1,5,6,7,8,9,10]
+    previous = None
+    for epoch,row in enumerate(releases,1):
+        plan = load_plan(row["revision"])
+        record = plan["plan"]["record"]
+        assert plan["archive"]["epoch"]==epoch and row["retired"]==(epoch!=len(releases))
+        assert row["previous_id"]==previous and row["release_id"]==record["releaseId"]
+        assert row["source_commit"]==record["sourceCommit"] and row["manifest_sha256"]==record["manifestSha256"]
+        assert row["plan_sha256"]==plan["plan"]["planSha256"] and row["policy_sha256"]==record["policySha256"]
+        assert row["generic_sha256"]==record["genericSha256"]==releases[0]["generic_sha256"]
+        previous = row["release_id"]
+    final = check_head(load_plan(10))
+    assert final["epoch"]==len(releases)
+    before = read("before.json")
+    old = read("withdraw10.json")
+    assert old["old"] in (401,403) and old["stale"]==409
+    assert not lab.k("get","deployment/partner","service/partner","networkpolicy/partner","secret/partner-proof",
+                     "secret/partner-tls","secret/partner-env","--ignore-not-found","-o","name")
+    assert lab.sql("select count(*) from mcp_private.audit_workloads where service='partner'")=="0"
+    policy = json.loads(lab.k("get","networkpolicy/api","-o","json"))["spec"]
+    assert "partner" not in json.dumps(policy)
+    observations = []
+    seen = set()
+    for stage,revision in (("before",1),("active",5),("rejoined",7),("retry",9),("after",10)):
+        data = read(stage+".json")
+        active = revision in (5,7,9)
+        assert data["head"]["revision"]==revision and data["head"]["plan"]==load_plan(revision)["plan"]["planSha256"]
+        assert data["control"]==before["control"] and data["active"]==active
+        assert data["blocked"]==(10 if active else 2)
+        expected = before["images"] | ({"partner":lab.images["partner"].split("@")[1]} if active else {})
+        assert data["images"]==expected
+        assert data["tools"]==before["tools"]+(["partner__order_seen","partner__stock_seen"] if active else [])
+        if active:
+            validate_partner(data["traces"])
+            seen.update(data["traces"])
+        observations.append(dict(revision=revision, tools=len(data["tools"]),denied=data["blocked"]))
+    assert len(seen)==6 and read("after.json")["head"]==final
+    assert m0.runtime_images()==before["images"]
+    summary = dict(environment=g.ENV, head=final, releases=releases, sharedImages=before["images"],
+                   partnerImage=read("proofs.json")["partner"]["digest"], orderControl=before["control"],
+                   retainedTraces=len(seen), observations=observations, withdrawal=old)
+    (OUT/"f4-summary.json").write_text(json.dumps(summary,indent=2)+"\n")
+    print("PASS verified head, history, pinned images, control and retained traces",len(seen))
 
 
 def main():

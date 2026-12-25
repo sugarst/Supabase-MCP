@@ -1,0 +1,144 @@
+{
+  "environment": "m4-isolated",
+  "head": {
+    "environment": "m4-isolated",
+    "epoch": 7,
+    "revision": 10,
+    "active": "dfc1a7d0735a7f7bb072ed0c6d72c427441bc2a3f3e9a17502a5712049368189",
+    "manifest": "a8650d9adf513037b00f2fddc6354c575a98988d9c0bc1443d20ae3b21213c4e",
+    "projection": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+    "plan": "74f461726096468911f4ff7fe1e7462d7d229aa2db0f105fce56b0c0ea8a6607"
+  },
+  "releases": [
+    {
+      "revision": 1,
+      "release_id": "stock-example-v1-r1",
+      "previous_id": null,
+      "manifest_sha256": "58d6e70137a5e7bc9088e28a598a8de535393b3fec32482ce6a2afc2a0c65f79",
+      "plan_sha256": "bddf59db4d1feb2f44a7136b563ceabd25f92abff34b56e835b63720319d3b9f",
+      "policy_sha256": "b873866577e4346f923ef32c768ef620da6e927d0d6dc1b44597254e416081a4",
+      "generic_sha256": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+      "source_commit": "c63a83377a965e22020522cbef0c1528ada1662c",
+      "retired": true
+    },
+    {
+      "revision": 5,
+      "release_id": "stock-example-v1-r5",
+      "previous_id": "stock-example-v1-r1",
+      "manifest_sha256": "46b478d803b98c232aaa504df67e63e86560d8030a0e390b025add4d78c4b657",
+      "plan_sha256": "666320d4b5ba572f729ae76a77f7c7ef7388027f30aca193c6c52aa25f295eb4",
+      "policy_sha256": "8b957f56f0d29a55e0868540f51716a203bb4059ff544caa0e9555bc4f8be88c",
+      "generic_sha256": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+      "source_commit": "c63a83377a965e22020522cbef0c1528ada1662c",
+      "retired": true
+    },
+    {
+      "revision": 6,
+      "release_id": "stock-example-v1-r6",
+      "previous_id": "stock-example-v1-r5",
+      "manifest_sha256": "9d89ee651f043feec85a2cc148d9fcafc3bba7ffb950c6e376a5a69874ea53f1",
+      "plan_sha256": "223a193e710dc2b6e6fc281cd527be68b2b05ab9dd5c77c20055b43dbc2e4e18",
+      "policy_sha256": "dd120b27fe17fca8dd79681d936835bed52d634a2fd1e0ea6d007067ec67180b",
+      "generic_sha256": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+      "source_commit": "c63a83377a965e22020522cbef0c1528ada1662c",
+      "retired": true
+    },
+    {
+      "revision": 7,
+      "release_id": "stock-example-v1-r7",
+      "previous_id": "stock-example-v1-r6",
+      "manifest_sha256": "fdaabd2ec63a60e39bc46cee2ee171f619d6c29d97954f90188ac914a58f78b2",
+      "plan_sha256": "a3d6b1f54e3c53f735d7612da2599280ac589775140f978617e89634256e577c",
+      "policy_sha256": "d1adc8408cd61a19777f8730dc839ea785edd100e6cd14c4c57fc4c049b9b57b",
+      "generic_sha256": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+      "source_commit": "641d70ed472c35130f0ca73551a2699ff350496d",
+      "retired": true
+    },
+    {
+      "revision": 8,
+      "release_id": "stock-example-v1-r8",
+      "previous_id": "stock-example-v1-r7",
+      "manifest_sha256": "70951ae8f6b994491c06b7df936d0e46e55698daf011e5449b9336c1ffd01e91",
+      "plan_sha256": "e2742d6cec9d176b6fbaebf68d42364b1f92a604d1f9591e6c2bdc855cf1516b",
+      "policy_sha256": "dfeb9d33c65610d1eb17b990f5a24af678a41a88ae4a37ef5ec71dbf15a71992",
+      "generic_sha256": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+      "source_commit": "641d70ed472c35130f0ca73551a2699ff350496d",
+      "retired": true
+    },
+    {
+      "revision": 9,
+      "release_id": "stock-example-v1-r9",
+      "previous_id": "stock-example-v1-r8",
+      "manifest_sha256": "ec40983be2d7d316ba96fb40aee76e01861755e1fbc010722000c40d8454e594",
+      "plan_sha256": "cb4822cc912c002123b32fb5790a180dd4f66164c0f590ce5d90c209b1e95215",
+      "policy_sha256": "b81200cbfdb5c622d41bd99569e1f3d6b803423236ec9d3f6bc8852696e98b73",
+      "generic_sha256": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+      "source_commit": "c9a194ba43b1df52b1c6e33bc35632f360e18c2e",
+      "retired": true
+    },
+    {
+      "revision": 10,
+      "release_id": "stock-example-v1-r10",
+      "previous_id": "stock-example-v1-r9",
+      "manifest_sha256": "a8650d9adf513037b00f2fddc6354c575a98988d9c0bc1443d20ae3b21213c4e",
+      "plan_sha256": "74f461726096468911f4ff7fe1e7462d7d229aa2db0f105fce56b0c0ea8a6607",
+      "policy_sha256": "dfc1a7d0735a7f7bb072ed0c6d72c427441bc2a3f3e9a17502a5712049368189",
+      "generic_sha256": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+      "source_commit": "c9a194ba43b1df52b1c6e33bc35632f360e18c2e",
+      "retired": false
+    }
+  ],
+  "sharedImages": {
+    "auth": "sha256:b782026e322b3a6926c36cf2037b3d68e2a821f76e0c3fc5548d9cef47f395dd",
+    "edge": "sha256:3c8dd725483703e7b3b34e3b2f25fa75a249dd0126637e6db7d6fb83e5ebbbf8",
+    "adapter": "sha256:303ae591181b56f3c205518826d1ff124c3f69e944245749f83d7dd16fb94c7a",
+    "db": "sha256:5a4314708484bec672de2c09653a5c01fb1c84a998564ac231b0325e2238ed5b",
+    "delegation": "sha256:e1b6d19e99f1f7458ceb09b545f2af413c01bbf5472c029419a956fd2c2ccf4e",
+    "router": "sha256:102760de34c6befe86000a31eca44bff8797c810b8ee0f8bf6613d7fbcbedf10",
+    "generic": "sha256:a175da89eae9b38ac8dde477789541864d23baf3be1d3f5e2ffc154e40b6590e",
+    "postgrest": "sha256:c847127074bd26e1b8d3f7c0e6e01e5346f4b85dd34f5d699fd230af960827c0",
+    "kc": "sha256:13a477b1b27ce7ed31b9e036c51a2e76be8abda19845e8bb92304f306a36d5a6",
+    "order": "sha256:c07cdb07c580f3bc208e27b1ebb243898e621ee70776a0a32a9c421529045555"
+  },
+  "partnerImage": "sha256:f9bb06b8ee82a5f9275a0ae880c90faecace4df4c39e8daad853940d43ff2d96",
+  "orderControl": [
+    "8db230ae-eaca-4b30-b6b7-bd8f8a7ce1ac",
+    [
+      0,
+      0
+    ],
+    "d1d2bdaddccc43f877b255fabb34ba8c04eb976054cdc488c219243da008d4f0"
+  ],
+  "retainedTraces": 6,
+  "observations": [
+    {
+      "revision": 1,
+      "tools": 11,
+      "denied": 2
+    },
+    {
+      "revision": 5,
+      "tools": 13,
+      "denied": 10
+    },
+    {
+      "revision": 7,
+      "tools": 13,
+      "denied": 10
+    },
+    {
+      "revision": 9,
+      "tools": 13,
+      "denied": 10
+    },
+    {
+      "revision": 10,
+      "tools": 11,
+      "denied": 2
+    }
+  ],
+  "withdrawal": {
+    "old": 403,
+    "stale": 409
+  }
+}

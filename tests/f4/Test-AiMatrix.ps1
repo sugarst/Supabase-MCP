@@ -1,12 +1,23 @@
 # Run in a dedicated pwsh process. No AI account, network submission or repository access for models.
-param([Parameter(Mandatory)][string]$Feed, [Parameter(Mandatory)][string]$Replies,
+param([Parameter(Mandatory)][string]$Feed, [string]$Replies,
       [Parameter(Mandatory)][string]$Box)
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 $root=(Resolve-Path "$PSScriptRoot/../..").Path
 $env:MCP_BUSINESS_FEED=(Resolve-Path $Feed).Path
-$Replies=(Resolve-Path $Replies).Path
+if ($Replies) { $Replies=(Resolve-Path $Replies).Path }
 $box=(New-Item -ItemType Directory $Box).FullName
+if (!$Replies) {
+    # Offline regression only. Never count fixture replay as a fresh AI run.
+    $Replies=(New-Item -ItemType Directory "$box/replay").FullName
+    $saved=Get-Content "$PSScriptRoot/ai-results.json" -Raw | ConvertFrom-Json
+    $rows=@($saved | Where-Object round -CEQ 'v2')
+    if ($rows.Count -ne 9) { throw 'Expected nine v2 records' }
+    foreach ($record in $rows) {
+        if ($record.id -cnotmatch '\A(codex|claudeuser|worker)-(rule|conflict|missing)\z') { throw 'Unexpected evidence id' }
+        $record.response | ConvertTo-Json | Set-Content "$Replies/$($record.id).json" -Encoding utf8NoBOM
+    }
+}
 $env:DOTNET_CLI_HOME=$box
 $env:NUGET_PACKAGES="$box/cache"
 $env:MCP_CATALOG_OUTPUT="$box/observed"
@@ -52,6 +63,7 @@ try {
                 $task=[ordered]@{taskId=$id; changeClass='R';specVersion='1.0';service='reserve';base=$base
                     tool='reserve__check_stock_v2';snapshot=$snapshot;allowedFiles=@($file)
                     capabilities=@(@{target='get_stock_items';from='itemId';to='id';maxCalls=1})}
+                if ([string]::IsNullOrWhiteSpace($answer.reason)) { throw "Missing response explanation $id" }
                 if ($case -eq 'rule') {
                     # This bounded exercise accepts only pure integer comparisons, never arbitrary model code.
                     $expr=$answer.expression

@@ -72,6 +72,11 @@ jobs:
           $box = Join-Path $env:RUNNER_TEMP ("partner-"+[guid]::NewGuid())
           ./tests/f4/Test-Partner.ps1 -Feed artifacts/phase2/feed -Box $box
           Copy-Item "$box/evidence/partner.json" "$output/partner.json"
+      - name: Replay the synthetic rule compliance matrix without AI credentials
+        shell: pwsh
+        run: |
+          $box = Join-Path $env:RUNNER_TEMP ("matrix-"+[guid]::NewGuid())
+          ./tests/f4/Test-AiMatrix.ps1 -Feed artifacts/phase2/feed -Box $box
       - name: Compare the frozen MCP catalog with SDK and deployment contracts
         run: |
           node tools/GenericMcp.Catalog/check.mjs
