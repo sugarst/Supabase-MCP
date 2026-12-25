@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0-preview.1</Version>
+    <Description>Generic MCP business workload Templates</Description>
+    <PackageType>Template</PackageType>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../samples/InventoryMcp/*.props;../../samples/InventoryMcp/*.targets;../../samples/InventoryMcp/*.slnx;../../samples/InventoryMcp/NuGet.Config" Pack="true" PackagePath="content/" />
+    <None Include="../../samples/InventoryMcp/InventoryMcp.*/**/*.cs;../../samples/InventoryMcp/InventoryMcp.*/**/*.csproj"
+          Exclude="../../samples/InventoryMcp/**/obj/**;../../samples/InventoryMcp/**/bin/**" Pack="true" PackagePath="content/" />
+    <None Include="../../samples/InventoryMcp/InventoryMcp.Host/appsettings.json" Pack="true" PackagePath="content/InventoryMcp.Host/" />
+    <None Include="content/**/*" Pack="true" PackagePath="content/" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0-preview.1</Version>
+    <Description>Generic MCP business workload Sdk</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../GenericMcp.Business.Hosting/GenericMcp.Business.Hosting.csproj" />
+    <ProjectReference Include="../GenericMcp.Business.Analyzers/GenericMcp.Business.Analyzers.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="../GenericMcp.Business.Analyzers/bin/$(Configuration)/net10.0/GenericMcp.Business.Analyzers.dll" Pack="true" PackagePath="analyzers/dotnet/cs" />
+  </ItemGroup>
+</Project>

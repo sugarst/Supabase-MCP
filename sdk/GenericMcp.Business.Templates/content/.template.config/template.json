@@ -1,0 +1,17 @@
+{
+  "author": "GenericMcp",
+  "identity": "GenericMcp.Business",
+  "name": "Read-only business MCP",
+  "shortName": "genericmcp-business",
+  "sourceName": "InventoryMcp",
+  "preferNameDirectory": true,
+  "symbols": {
+    "service": {
+      "type": "parameter",
+      "datatype": "string",
+      "isRequired": true,
+      "replaces": "inventory",
+      "description": "Lowercase service identifier, e.g. warehouse"
+    }
+  }
+}

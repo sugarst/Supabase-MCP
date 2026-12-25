@@ -42,7 +42,7 @@ jobs:
           dotnet restore GenericMcp.slnx --locked-mode
           dotnet test GenericMcp.slnx -c Release --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
           dotnet pack src/GenericMcp.Core -c Release --no-build --no-restore -o artifacts/phase2/feed
-          for project in Contracts Client Hosting; do
+          for project in Contracts Client Hosting Sdk Testing Analyzers Cli Templates; do
             dotnet pack "sdk/GenericMcp.Business.$project" -c Release --no-build --no-restore -o artifacts/phase2/feed
           done
       - name: Restore independent workloads from local package
@@ -51,6 +51,7 @@ jobs:
           ./tests/phase2/Restore-Order.ps1
           ./tests/phase2/Restore-Order.ps1 -Solution InventoryMcp
           ./tests/phase2/Test-Standalone.ps1
+          ./tests/phase2/Test-BusinessSdk.ps1
       - name: Test independent workloads and check license inventory
         run: |
           dotnet test samples/OrderMcp/OrderMcp.slnx -c Release --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"

@@ -1,3 +1,4 @@
+using OrderMcp.Domain;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -8,7 +9,7 @@ internal sealed record CheckResult(string Result, string[] Differences, string[]
 
 internal sealed record OrderCheck(Guid Id, decimal? Amount, string? Status)
 {
-    private static bool Known(string? status) => status is "created" or "paid" or "cancelled";
+    private static bool Known(string? status) => OrderPolicy.Known(status);
 
     public static OrderCheck Parse(Guid id, string? amount, string? status)
     {
@@ -34,14 +35,14 @@ internal sealed record OrderCheck(Guid Id, decimal? Amount, string? Status)
             if (!row.TryGetProperty("amount", out var value) || value.ValueKind != JsonValueKind.Number ||
                 !value.TryGetDecimal(out var amount)) return new("needs_review", [], []);
             checks.Add("amount");
-            if (amount != Amount) differences.Add("amount");
+            if (!OrderPolicy.AmountMatches(amount, Amount.Value)) differences.Add("amount");
         }
         if (Status is not null)
         {
             if (!row.TryGetProperty("status", out var value) || value.ValueKind != JsonValueKind.String ||
                 !Known(value.GetString())) return new("needs_review", [], []);
             checks.Add("status");
-            if (value.GetString() != Status) differences.Add("status");
+            if (!OrderPolicy.StatusMatches(value.GetString(), Status)) differences.Add("status");
         }
         return new(differences.Count == 0 ? "match" : "mismatch", [.. differences], [.. checks]);
     }

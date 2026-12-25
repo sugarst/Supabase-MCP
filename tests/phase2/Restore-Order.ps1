@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 # Candidate-only path. Shipped consumers use the immutable feed + --locked-mode directly.
 $env:MCP_BUSINESS_FEED = (Resolve-Path artifacts/phase2/feed).Path
 $hashes = @{}
-foreach ($project in "$Solution.Host","$Solution.Tests") {
+foreach ($project in "$Solution.Domain","$Solution.Host","$Solution.Tests") {
     $dir = Join-Path "samples/$Solution" $project
     $lock = Get-Content -Raw -LiteralPath "$dir/packages.lock.json" | ConvertFrom-Json -AsHashtable
     foreach ($entry in $lock.dependencies.'net10.0'.GetEnumerator()) {

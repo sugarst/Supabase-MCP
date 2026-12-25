@@ -16,7 +16,7 @@ try {
         $dest = "$box/$s"
         New-Item -ItemType Directory -Path $dest | Out-Null
         Copy-Item "$source/*.props","$source/*.targets","$source/*.slnx","$source/NuGet.Config" $dest
-        foreach ($name in "$s.Host","$s.Tests") {
+        foreach ($name in "$s.Domain","$s.Host","$s.Tests") {
             New-Item -ItemType Directory -Path "$dest/$name" | Out-Null
             Copy-Item "$source/$name/*.cs","$source/$name/*.csproj","$source/$name/*.json" "$dest/$name"
             # CI candidate lock has only the local, first-party package hashes refreshed.

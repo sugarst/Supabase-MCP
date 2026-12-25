@@ -8,6 +8,15 @@
         "resolved": "10.1.1",
         "contentHash": "iRWGpNzKG6/pA0VzAt+WDzFAPMHvs/E4ZxeSYiEaAa7MzFhAcWcIWd7RDNLhCBenpSNdJCwm42UcQP4nGUbwJQ=="
       },
+      "GenericMcp.Business.Testing": {
+        "type": "Direct",
+        "requested": "[1.0.0-preview.1, 1.0.0-preview.1]",
+        "resolved": "1.0.0-preview.1",
+        "contentHash": "yePy2sOKseO/SHHKG1FPt6i6rJFe5ZCHU1OHmnE7BDuUGlgiNWM8IQ171fPNbwSf5NNZNGYUx5QUk/AVCCtLvQ==",
+        "dependencies": {
+          "GenericMcp.Business.Contracts": "1.0.0-preview.1"
+        }
+      },
       "Microsoft.NET.Test.Sdk": {
         "type": "Direct",
         "requested": "[18.13.0, )",
@@ -38,7 +47,7 @@
       "GenericMcp.Business.Client": {
         "type": "Transitive",
         "resolved": "1.0.0-preview.1",
-        "contentHash": "cDX/3h29cdoGH+VqPtk7i702Om+XCQU2sTCan58yuWq5042H7W3oxw9H7L9LGT6rouBCalQ+m5pqXDEMu386zQ==",
+        "contentHash": "RpTlbyLrw+ZgWGUHrgrnhw3dDcIhNEgE4cnX0jlrt/KutmN74OEFqri3a3qVdS9hy1Rh7z1mHAd64hwjaWrV1w==",
         "dependencies": {
           "GenericMcp.Business.Contracts": "1.0.0-preview.1",
           "GenericMcp.Core": "0.4.0",
@@ -48,7 +57,18 @@
       "GenericMcp.Business.Contracts": {
         "type": "Transitive",
         "resolved": "1.0.0-preview.1",
-        "contentHash": "nTCvMWh8SeRLG2RzKDKgurzG+HtdrOwGAMs1XQxt1wcNeEJzFjdrJu/vZM2rDAQ4j/3R804oPtrrSyIxJIa80A=="
+        "contentHash": "nWAG4mB92zIqtPciqFj/3XTbm+kVM6Bwj47bajS8TzfQ9eNmcrhwbpN6hOP9T94eXvfed/rU53PY4/hyNeRGhw=="
+      },
+      "GenericMcp.Business.Hosting": {
+        "type": "Transitive",
+        "resolved": "1.0.0-preview.1",
+        "contentHash": "LqsfA8Q79o0MWKMzm3afSS34cbBVQvN6JbL8Hxh+9VLGPJRDRq5Rm/wsq90UmA4So4XdbChpTwMD70T0nqx8FA==",
+        "dependencies": {
+          "GenericMcp.Business.Client": "1.0.0-preview.1",
+          "ModelContextProtocol.AspNetCore": "2.5.0",
+          "OpenTelemetry.Exporter.OpenTelemetryProtocol": "1.21.0",
+          "OpenTelemetry.Extensions.Hosting": "1.21.0"
+        }
       },
       "Microsoft.Bcl.AsyncInterfaces": {
         "type": "Transitive",
@@ -414,22 +434,23 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
+      "inventorymcp.domain": {
+        "type": "Project"
+      },
       "inventorymcp.host": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Business.Hosting": "[1.0.0-preview.1, 1.0.0-preview.1]"
+          "GenericMcp.Business.Sdk": "[1.0.0-preview.1, 1.0.0-preview.1]",
+          "InventoryMcp.Domain": "[1.0.0, )"
         }
       },
-      "GenericMcp.Business.Hosting": {
+      "GenericMcp.Business.Sdk": {
         "type": "CentralTransitive",
         "requested": "[1.0.0-preview.1, 1.0.0-preview.1]",
         "resolved": "1.0.0-preview.1",
-        "contentHash": "Ug452nmQ1F6j5qMbvEy8hkelgnIXCyma0sVqfQytNJ1izcVoql+M0TbZehmHIPxkM1P76oDuove0LZGVksS+Uw==",
+        "contentHash": "B59PX5o7wjvxuKOK0PNXPqyeYp6S6EgIyk1TInr5InZBVFFMBTQe/jUwwQtaxyXUMBxLaw3OOY8yuAb7Kg4FQQ==",
         "dependencies": {
-          "GenericMcp.Business.Client": "1.0.0-preview.1",
-          "ModelContextProtocol.AspNetCore": "2.5.0",
-          "OpenTelemetry.Exporter.OpenTelemetryProtocol": "1.21.0",
-          "OpenTelemetry.Extensions.Hosting": "1.21.0"
+          "GenericMcp.Business.Hosting": "1.0.0-preview.1"
         }
       },
       "GenericMcp.Core": {

@@ -7,7 +7,7 @@ from xml.etree import ElementTree
 
 root = Path(__file__).resolve().parents[1]
 rows = set()
-projects = ("src", "tests", "tools", "samples")
+projects = ("src", "tests", "tools", "samples", "sdk")
 for path in sorted(p for d in projects for p in (root / d).rglob("packages.lock.json")):
     assets = json.loads((path.parent / 'obj/project.assets.json').read_text(encoding='utf-8-sig'))
     for framework in json.loads(path.read_text(encoding='utf-8-sig'))['dependencies'].values():

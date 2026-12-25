@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
-    <PackageReference Include="GenericMcp.Business.Hosting" />
+    <PackageReference Include="GenericMcp.Business.Sdk" />
+    <ProjectReference Include="../OrderMcp.Domain/OrderMcp.Domain.csproj" />
     <InternalsVisibleTo Include="OrderMcp.Tests" />
   </ItemGroup>
 </Project>

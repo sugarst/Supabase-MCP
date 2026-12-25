@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0-preview.1</Version>
+    <Description>Generic MCP business workload Cli</Description>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>mcpbiz</ToolCommandName>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+</Project>

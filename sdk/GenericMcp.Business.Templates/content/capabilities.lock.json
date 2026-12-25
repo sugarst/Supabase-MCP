@@ -1,0 +1,14 @@
+{
+  "service": "inventory",
+  "scope": "inventory.check",
+  "tools": [
+    {
+      "name": "check_stock",
+      "target": "get_stock_items",
+      "from": "itemId",
+      "to": "id",
+      "maxCalls": 1,
+      "readOnly": true
+    }
+  ]
+}

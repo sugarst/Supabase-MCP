@@ -1,0 +1,7 @@
+{
+  "specVersion": "1.0",
+  "sdk": "1.0.0-preview.1",
+  "verifier": "1.0.0-preview.1",
+  "contract": "check_stock.v1",
+  "mode": "R"
+}
