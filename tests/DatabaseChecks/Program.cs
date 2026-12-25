@@ -81,6 +81,7 @@ foreach (var scenario in new[] { "inventory", "extension", "upgrade" })
             }
             await Sql(tests + "before-upgrade.sql");
             await Sql("022_platform_upgrade.sql");
+            await Sql("023_catalog_governance.sql");
             await Sql(tests + "after-upgrade.sql");
         }
         else
@@ -109,6 +110,11 @@ foreach (var scenario in new[] { "inventory", "extension", "upgrade" })
             await AuditCheck.Run(db, connection);
         }
         await Sql(tests + "audit.sql");
+        await Sql(tests + "governance.sql");
+        await GovernanceCheck.Run(db, connection);
+        if (scenario == "inventory" && Environment.GetEnvironmentVariable("MCP_CATALOG_OUTPUT") is { Length: > 0 } output)
+            await DeliveryCheck.Run(db, connection, output);
+        Console.WriteLine("PASS catalog activation, rollback, old grants, persistent blocks and role separation");
         Console.WriteLine($"PASS PostgreSQL {db.PostgreSqlVersion} {scenario}");
     }
     finally

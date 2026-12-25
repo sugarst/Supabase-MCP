@@ -13,3 +13,4 @@
 \ir ../017_binding_recovery.sql
 \ir ../020_identity_upgrade.sql
 \ir ../022_platform_upgrade.sql
+\ir ../023_catalog_governance.sql

@@ -22,7 +22,14 @@ class PlatformBoundaryTests(unittest.TestCase):
         files = [
             ROOT / "tools/GenericMcp.Catalog/business.mjs",
             ROOT / "tools/GenericMcp.Catalog/release.mjs",
+            ROOT / "tools/GenericMcp.Catalog/delivery.mjs",
+            ROOT / "tools/GenericMcp.Catalog/rehearse.mjs",
+            ROOT / "tools/workbuddy/relay.mjs",
+            ROOT / "tools/workbuddy/Start-WorkBuddy.ps1",
         ]
+        for tool in ("business.mjs", "delivery.mjs", "rehearse.mjs"):
+            text = (ROOT / "tools/GenericMcp.Catalog" / tool).read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"stock_items|inventory\.(read|export)|stock-items\.example")
         for folder in ("src", "tools/GenericMcp.Generator", "deploy/k3s/business"):
             files.extend(p for p in (ROOT / folder).rglob("*")
                          if p.suffix in {".cs", ".yaml", ".conf", ".json"}
@@ -34,7 +41,7 @@ class PlatformBoundaryTests(unittest.TestCase):
     def test_fresh_install_has_no_business_seeds_or_legacy_steps(self):
         script = ROOT / "docs/migrations/platform/install.sql"
         includes = re.findall(r"^\\ir (\S+)", script.read_text(encoding="utf-8"), re.M)
-        self.assertIn("../022_platform_upgrade.sql", includes)
+        self.assertEqual(includes[-2:], ["../022_platform_upgrade.sql", "../023_catalog_governance.sql"])
         for name in includes:
             with self.subTest(sql=name):
                 path = (script.parent / name).resolve()

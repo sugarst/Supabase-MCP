@@ -63,6 +63,7 @@ internal static class DelegationEndpoint
                     if (req.Headers.TryGetValue(key, out var values)) message.Headers.TryAddWithoutValidation(key, values.ToArray());
 
                 Decision? decision = null;
+                string? directorySubject = null;
                 if (redeem)
                 {
                     var peer = context.Connection.ClientCertificate?.GetNameInfo(X509NameType.DnsName, false);
@@ -102,6 +103,7 @@ internal static class DelegationEndpoint
                         return;
                     }
                     var (session, data, accountId) = await service.Current(user, null, ct);
+                    directorySubject = accountId;
                     message.Headers.Authorization = new("Bearer", token);
                     foreach (var key in new[] { "mcp-session-id", "last-event-id" })
                         if (req.Headers.TryGetValue(key, out var values)) message.Headers.TryAddWithoutValidation(key, values.ToArray());
@@ -119,6 +121,12 @@ internal static class DelegationEndpoint
                 {
                     if (!response.IsSuccessStatusCode) return;
                     var filtered = await CatalogResponse.Filter(response.Content, body, decision!, ct);
+                    if (cfg.Governed)
+                    {
+                        var authz = app.Services.GetRequiredService<ReleaseAuthorization>();
+                        var latest = await authz.CurrentStatus(directorySubject!, ct);
+                        Require(latest!.Epoch == decision!.Epoch);
+                    }
                     res.Headers.CacheControl = "no-store";
                     await res.Body.WriteAsync(filtered, ct);
                     return;

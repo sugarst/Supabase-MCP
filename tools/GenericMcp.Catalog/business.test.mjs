@@ -6,7 +6,7 @@ import {readFileSync, mkdtempSync, copyFileSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseAllDocuments} from 'yaml';
-import {inputs, inventoryOnly, releases, reviewFixture, writeBundle} from './business.mjs';
+import {inputs, inventoryOnly, registerReadResources, releases, reviewFixture, writeBundle} from './business.mjs';
 import {output} from './sources.mjs';
 
 const data = inputs();
@@ -18,6 +18,47 @@ const parse = text => parseAllDocuments(text).map(doc=>{
 });
 const hash = text => createHash('sha256').update(text).digest('hex');
 const business = 'inventory__check_stock';
+
+function twoTables() {
+  const profile = JSON.parse(readFileSync(new URL('../../catalog/stock-items.example.json',import.meta.url)));
+  profile.tables.parts = JSON.parse(JSON.stringify(profile.tables.stock_items).replaceAll('inventory.','parts.'));
+  const stock = JSON.parse(readFileSync(resolve(output,'stock.json')));
+  const parts = JSON.parse(JSON.stringify(stock).replaceAll('stock_items','parts'));
+  const spec = structuredClone(data.spec.data);
+  spec.resources.push({table:'parts',snapshot:'parts',read:'parts.read',export:'parts.export'});
+  const target = {entryScope:'generic.read',generic:[],direct:[],tables:{}};
+  const register = ()=>registerReadResources(spec,profile,name=>({parts,stock})[name],target);
+  return {profile,parts,spec,target,register};
+}
+
+test('another table only requires approved registration, projection and SDK evidence',()=>{
+  const {register,target} = twoTables();
+  const {metadata} = register();
+  assert.deepEqual(metadata.parts,['generic.read','parts.read']);
+  assert.equal(target.direct.length,8);
+  assert.deepEqual(target.direct.find(t=>t.tool==='generic__export_parts_csv').scopes,
+    ['generic.read','parts.read','parts.export']);
+  assert.equal(target.direct.find(t=>t.tool==='generic__get_parts').resource,'public.parts');
+  assert.deepEqual(target.tables.parts.operations['row.get'],['role:authenticated']);
+});
+
+test('mismatched table evidence, missing permissions and undeclared resources fail closed',()=>{
+  for (const change of [
+    x=>x.profile.tables.parts.operations['row.export'].pop(),
+    x=>x.profile.tables.parts.metadataScopes.pop(),
+    x=>x.profile.tables.parts.columns.shift(),
+    x=>x.profile.tables.parts.operations['row.get'].pop(),
+    x=>x.spec.resources.pop(),
+    x=>x.spec.resources[1].snapshot='../parts',
+    x=>x.parts.pop(),
+    x=>x.parts[0].sdk.name='list_stock_items',
+    x=>x.parts[0].sdk.annotations.readOnlyHint=false
+  ]) {
+    const fixture = twoTables();
+    change(fixture);
+    assert.throws(fixture.register,String(change));
+  }
+});
 
 test('standalone CLI depends only on discovery, stock and inventory snapshots',()=>{
   const dir = mkdtempSync(resolve(output,'only-'));
@@ -212,6 +253,10 @@ for (const {revision,files,policy} of builds) {
     const delegation = env('delegation'), generic = env('generic');
     assert.equal(generic.Catalog__DelegatedOnly,'true');
     assert.equal(delegation.CATALOG_MODE,'enforce');
+    assert.equal(delegation.CATALOG_GENERIC_SHA256,generic.Catalog__Sha256);
+    assert.equal(generic.Catalog__DelegationSha256,delegation.CATALOG_SHA256);
+    assert.deepEqual(generic.Catalog__Environment,delegation.CATALOG_ENVIRONMENT);
+    assert.equal(delegation.CATALOG_ENVIRONMENT.configMapKeyRef.key,'environment');
     assert.equal(delegation.CATALOG_APPROVED_SHA256.configMapKeyRef.name,'catalog-approval');
     assert.equal(hash(mounted('delegation','catalog-delegation','delegation.json')),delegation.CATALOG_SHA256);
     assert.equal(hash(mounted('generic','catalog-generic','generic.json')),generic.Catalog__Sha256);

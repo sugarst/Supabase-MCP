@@ -68,6 +68,9 @@ internal sealed class Settings(IConfiguration config)
     internal int Limit => config.GetValue("PERMITS_PER_MINUTE", 60);
     internal ReleasePolicy? Candidate { get; } = ReleasePolicy.Load(config);
     internal bool Enforce { get; } = config["CATALOG_MODE"] == "enforce";
+    internal bool Governed => Enforce && Candidate?.Revision > 0;
+    internal string? EnvironmentName => Governed ? Required("CATALOG_ENVIRONMENT") : null;
+    internal string? Projection => Governed ? Required("CATALOG_GENERIC_SHA256") : null;
     internal string? ActiveDigest { get; } = config["CATALOG_MODE"] == "enforce" ? config["CATALOG_SHA256"] : null;
     internal string? Capabilities { get; } = config["CAPABILITIES"];
     private readonly Rule[] legacy = JsonSerializer.Deserialize<Rule[]>(config["RULES"] ?? "[]", JsonSerializerOptions.Web)!;
@@ -87,6 +90,10 @@ internal sealed class Settings(IConfiguration config)
         var tools = new HashSet<string>(StringComparer.Ordinal);
         var services = new HashSet<string>(StringComparer.Ordinal);
         Compatibility.Check(config, Enforce);
+        if (Governed && (!Regex.IsMatch(EnvironmentName!, @"^[a-z][a-z0-9-]{0,47}\z") ||
+            !Regex.IsMatch(Projection!, @"^[a-f0-9]{64}\z")) ||
+            !Governed && (config["CATALOG_ENVIRONMENT"] != null || config["CATALOG_GENERIC_SHA256"] != null))
+            throw new InvalidOperationException("Invalid catalog environment or projection.");
         if (Compatibility.Reads.Count == 0 && legacy.Length != 0)
             throw new InvalidOperationException("Legacy rules are disabled in this build.");
         if (legacy.Any(r => r.To != null || r.WorkloadKeyRef != null))

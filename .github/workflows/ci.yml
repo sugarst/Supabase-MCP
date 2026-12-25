@@ -60,9 +60,10 @@ jobs:
           npm --prefix tools/GenericMcp.Catalog ci --ignore-scripts --no-fund --no-audit
           node tools/GenericMcp.Catalog/check.mjs
           node tools/GenericMcp.Catalog/check-overlays.mjs
-          node --test tools/GenericMcp.Catalog/catalog.test.mjs tools/GenericMcp.Catalog/business.test.mjs
+          npm --prefix tools/GenericMcp.Catalog test
           node tools/GenericMcp.Catalog/business.mjs
           node tools/GenericMcp.Catalog/business.mjs --inventory-only
+          node tools/GenericMcp.Catalog/rehearse.mjs
       - name: Publish delegation and test release safeguards
         run: |
           node --test tests/k3s/gate.test.mjs tests/k3s/order-contract.test.mjs tests/k3s/workbuddy.test.mjs
@@ -77,7 +78,7 @@ jobs:
             sudo apt-get install -y postgresql-16
           fi
           export MCP_PG_BIN="$(pg_config --bindir)"
-          dotnet publish src/GenericMcp.Host -c Release --no-restore -p:McpProfile=Platform -p:IncludeStockExample=true -o artifacts/platform/generic
+          dotnet publish src/GenericMcp.Host -c Release --no-restore -p:McpProfile=Platform -p:McpGeneratedDir="$GITHUB_WORKSPACE/samples/InventoryMcp/Generated" -o artifacts/platform/generic
           dotnet publish src/GenericMcp.Delegation.Host -c Release --no-restore -p:McpProfile=Platform -o artifacts/platform/delegation
           dotnet run --project tests/DatabaseChecks -c Release --no-restore -p:McpProfile=Platform -p:IncludeStockExample=true
       - name: Build and check documentation at both base paths

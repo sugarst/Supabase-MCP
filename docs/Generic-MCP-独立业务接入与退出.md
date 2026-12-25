@@ -51,11 +51,11 @@ dotnet publish samples/InventoryMcp/InventoryMcp.Host -c Release --no-restore -o
 ## 3. 部署前核对
 
 - **镜像**　默认模板使用示例仓库和候选标签。正式制品准备好后，将 `MCP_CATALOG_IMAGES` 设为受控 JSON 文件的绝对路径。键为 `generic`、`delegation`、`gateway`、`edge`、`postgrest` 和各业务服务名，值为各自完整的 `sha256:` 摘要。重新运行验收会生成 `business-pinned`。四个版本共用这份锁。替换环境仓库名后，再核对渲染结果与实际仓库的摘要。离线 CI 使用合成摘要检验规则，集群验收须核对实际 Pod 的 `imageID`。
-- **审批**　`generic.json` 的 `releaseId` 标识编译的数据投影，服务增减不改变它。委托策略的 `revision` 进入整份文件的 SHA-256，旧票绑定旧摘要。核对 `manifest.json` 后，由独立审批流程提供 `catalog-approval.delegationSha256` 和 `catalog-verification.delegationCertificateSha256` 两个 ConfigMap 键。Generic 只接受委托证书和绑定请求正文的只读上下文。严格执行模式不能单独开放普通监听器。
+- **审批**　`generic.json` 的 `releaseId` 标识编译的数据投影，服务增减不改变它。委托策略的 `revision` 进入整份文件的 SHA-256，旧票绑定旧摘要。核对 `manifest.json` 后，由独立审批流程提供 `catalog-approval.delegationSha256`、`catalog-approval.environment` 和 `catalog-verification.delegationCertificateSha256` 三个 ConfigMap 键。Generic 只接受委托证书和绑定请求正文的只读上下文。严格执行模式不能单独开放普通监听器。
 - **身份与网络**　按 `identity-plan.json` 配置桌面客户端、可选 scope、换票受众和 pilot。每个业务服务使用独立的 `<service>-tls`，证书 CN 与 DNS SAN 都必须匹配服务名。`<service>-env` 提供 `Delegation__Issuer`、`Delegation__JwksUrl`、`Delegation__ExchangeClient`。按[第三阶段指南](Generic-MCP-委托服务与网关联动.md)替换域名、公开 JWKS、外部 Secret 并补齐环境限定的身份和数据库出站规则。业务服务需要访问指定的 JWKS 地址，禁止授予数据库出站。网关加载挂载的 `route.yaml`，不要单独向集群提交该文件。
 - **凭据**　每个 `<service>-proof` Secret 含 `workload` 和每个工具独立的 `audit-<tool>`，使用各自随机的 32 字节小写十六进制值。委托仅引用工作负载键，Generic 仅引用审计键。不得将原始凭据放在登记、日志或 Git 中。
 - **Order 迁移**　新候选使用 `ORDER_WORKLOAD_KEY`、发送端 `Audit:Tools:check_order:Key`、接收端 `Audit:Workloads:order:Tools:check_order:Key` 和 `/internal/order-audit/check_order`。旧版使用 `WORKLOAD_KEY`、`Audit:OrderIngressKey` 与旧路径。准备独立候选环境，清除候选挂载目录中的旧键，禁止两种格式为同一工具同时登记。不要直接在旧副本上替换单侧凭据。
-- **数据与审计**　验证库存表白名单、属主与租户 RLS、列级权限和单列 UUID 主键。新库按[平台基线](Generic-MCP-数据库基线与写入扩展.md)安装。历史审计库须已安装 [018](migrations/018_workload_audit.sql) 与 [021](migrations/021_workload_tools.sql)。由部署角色审查并执行 `prepare.sql`，只补登记。审计接收端依次检查证书、精确路径、独立凭据与事件字段，拒绝调用方指定服务名或工具名。
+- **数据与审计**　验证库存表白名单、属主与租户 RLS、列级权限和单列 UUID 主键。新库按[平台基线](Generic-MCP-数据库基线与写入扩展.md)安装。历史审计库须按顺序完成 [018](migrations/018_workload_audit.sql)、[021](migrations/021_workload_tools.sql)、[022](migrations/022_platform_upgrade.sql) 和 [023](migrations/023_catalog_governance.sql)。由部署角色审查并执行 `prepare.sql`，只补登记。审计接收端依次检查证书、精确路径、独立凭据与事件字段，拒绝调用方指定服务名或工具名。
 - **客户端**　同一版本的 `Start-WorkBuddy.ps1`、`relay.mjs`、`workbuddy.json` 和 `manifest.json` 一起分发。客户端按本地清单申请 scope 和限制重试。实际可调用范围仍由服务端依据当前身份决定。
 
 ## 4. 退出、回退与验收证据
@@ -64,6 +64,6 @@ dotnet publish samples/InventoryMcp/InventoryMcp.Host -c Release --no-restore -o
 
 切换到只保留获批服务的候选环境，核查旧工具、旧票和旧审计入口被拒绝。确认在途审计已对账后执行该版本的 `after-drain.sql`，它只删除前一版本已移除的登记对。撤销对应身份、证书和凭据，显式清理旧工作负载、Service、ConfigMap 和 NetworkPolicy。单纯应用新清单不会自动移除旧资源。保留通用库存读取、数据库表及历史审计。
 
-失败回退需用新代次、重新审批的凭据与当前授权。编译器在同一发布序列中检查代次递增，运行时按活动摘要拒绝旧票。禁止重新激活旧摘要。跨副本的持久撤销代次和切流协调仍需发布治理支持。
+失败回退需用新代次、重新审批的凭据与当前授权。编译器在同一发布序列中检查代次递增，运行时按活动摘要拒绝旧票。禁止重新激活旧摘要。[交付治理](Generic-MCP-交付与治理.md)已提供持久化代次和前版校验。真实副本切流仍待隔离集群验收。
 
 **本地证据范围**包括真实 MCP SDK 目录和调用、带模拟外部依赖的委托 HTTP、回环审计收发、模拟下游的两端事件关联、四版离线渲染和旧票回退反例。真实集群中的 mTLS、Keycloak 换票、Supabase RLS、PostgreSQL 审计记录、镜像拉取和副本切流需在隔离环境逐项复核。无订单数据库基线与写入扩展拆分属于[第五阶段](Generic-MCP-业务解耦与统一工具登记授权技术方案.md)。

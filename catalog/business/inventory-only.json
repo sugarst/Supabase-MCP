@@ -1,4 +1,10 @@
 {
+  "data": {
+    "profile": "stock-items.example.json",
+    "resources": [
+      { "table": "stock_items", "snapshot": "stock", "read": "inventory.read", "export": "inventory.export" }
+    ]
+  },
   "contracts": [
     {
       "service": "inventory",

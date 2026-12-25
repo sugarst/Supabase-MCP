@@ -133,6 +133,7 @@ if (builder.Configuration.GetValue<bool>("Catalog:ComparisonOnly"))
 else
     builder.Services.AddToolCatalog(features, catalog);
 
+CatalogGate.Register(builder.Services, builder.Configuration, database.ReadOnlyConnectionString);
 var app = builder.Build();
 app.UseCapabilities();
 var audit = app.Services.GetRequiredService<IAuditSink>();

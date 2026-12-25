@@ -35,6 +35,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     internal string Tenant = "north";
     internal string Sid = "login";
     internal string Scope = "generic.read order.check generic.write";
+    internal CatalogStatus? Status { get => store.Status; set => store.Status = value; }
     internal bool Writer;
     internal bool Pilot = true;
     internal bool Active = true;
@@ -80,6 +81,8 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
             config["CATALOG_MODE"] = mode;
             if (policy != null)
             {
+                config["CATALOG_ENVIRONMENT"] = "fixture";
+                config["CATALOG_GENERIC_SHA256"] = new string('a', 64);
                 config["WORKLOAD_KEY"] = null;
                 config["ORDER_WORKLOAD_KEY"] = proof;
                 config["INVENTORY_WORKLOAD_KEY"] = InventoryProof;
@@ -202,6 +205,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     // Keep only the rows touched by these single-login tests. Unknown operations must fail.
     private sealed class Store : State
     {
+        internal CatalogStatus? Status = new(1, []);
         private Session? session;
         private string? login;
         private readonly Dictionary<string, Receipt> tickets = [];
@@ -216,6 +220,8 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                 var current = data.Text("login") == login ? session : null;
                 var digest = data.Text("digest") ?? "";
                 object? result;
+                if (data.Text("environment") != null && op is "issue" or "consume" or "live" &&
+                    data.Field("epoch").GetInt64() != Status?.Epoch) return Task.FromResult(default(T));
                 switch (op)
                 {
                     case "session": case "authorized_session": result = current; break;
@@ -230,6 +236,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                         if (current != null) { session = null; tickets.Clear(); }
                         result = current != null;
                         break;
+                    case "catalog": result = Status; break;
                     case "quota": result = true; break;
                     case "issue": result = tickets.TryAdd(digest, new(current!.Id, data.Need("sealed"))); break;
                     case "peek": result = tickets.GetValueOrDefault(digest); break;

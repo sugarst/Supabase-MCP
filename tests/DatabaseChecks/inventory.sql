@@ -20,3 +20,7 @@ set request.jwt.claims='{"sub":"11111111-1111-1111-1111-111111111111"}';
 select verify((select count(id)=0 from public.stock_items), 'missing tenant');
 reset role;
 select verify(to_regclass('public.orders') is null, 'stock only');
+insert into public.stock_items(user_id,tenant_id,sku,available,private_note)
+values ('11111111-1111-1111-1111-111111111111','a','mine-2',7,'hidden');
+update public.stock_items set id='bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' where sku='other tenant';
+update public.stock_items set id='cccccccc-cccc-cccc-cccc-cccccccccccc' where sku='other user';

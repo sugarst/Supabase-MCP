@@ -45,6 +45,8 @@ internal sealed class PlatformCheck : IAuthProvider
             var digest = Vault.Hash(File.ReadAllText(file));
             using var config = new ConfigurationManager
             {
+                ["CATALOG_ENVIRONMENT"] = "fixture",
+                ["CATALOG_GENERIC_SHA256"] = Vault.Hash(File.ReadAllText(Path.Combine(bundle, "generic.json"))),
                 ["CATALOG_MODE"] = "enforce", ["CATALOG_FILE"] = file,
                 ["CATALOG_SHA256"] = digest, ["CATALOG_APPROVED_SHA256"] = digest,
                 ["GENERIC"] = "https://generic/mcp", ["CAPABILITIES"] = "https://generic/internal/capabilities",
@@ -93,6 +95,10 @@ internal sealed class PlatformCheck : IAuthProvider
         var services = builder.Services;
         services.AddHttpContextAccessor();
         services.AddSingleton<IAuthProvider>(new PlatformCheck());
+        using var transport = new InventoryTransport(db);
+        var provider = new SupabaseClientProvider(Options.Create(new SupabaseOptions
+            { Url = "https://fixture.invalid", AnonKey = "sb_publishable_fixture-key" }), transport);
+        services.AddSingleton<IPostgrestTableGateway>(new SupabaseTableGateway(provider));
         services.AddScoped<ICurrentPrincipalAccessor, HttpCurrentPrincipalAccessor>();
         services.AddSingleton(Options.Create(new DatabaseOptions { ReadOnlyConnectionString = reader.ConnectionString }));
         services.AddSingleton<ISchemaIntrospector, SchemaIntrospector>();
@@ -127,6 +133,39 @@ internal sealed class PlatformCheck : IAuthProvider
         var text = result.GetProperty("content")[0].GetProperty("text").GetString()!;
         if (!text.Contains("available") || text.Contains("private_note") || text.Contains("tenant_id"))
             throw new InvalidOperationException("Unexpected inventory projection.");
+        async Task<string> Call(string name, object args)
+        {
+            var reply = await Rpc("tools/call", new { name, arguments = args });
+            var body = reply.GetProperty("content")[0].GetProperty("text").GetString()!;
+            if (reply.TryGetProperty("isError", out var failed) && failed.GetBoolean())
+                throw new InvalidOperationException("Inventory call failed: " + name + " " + body);
+            return body;
+        }
+        var tables = JsonSerializer.Deserialize<JsonElement>(await Call("list_tables", new { }));
+        if (tables.GetArrayLength()!=1 || tables[0].GetProperty("ColumnCount").GetInt32()!=3 ||
+            await Call("list_views",new { })!="[]" ||
+            await Call("describe_table",new { tableName="unapproved" })!="null")
+            throw new InvalidOperationException("Unexpected visible objects.");
+        var rows = JsonSerializer.Deserialize<JsonElement>(await Call("list_stock_items",new { limit=10 }));
+        var second = JsonSerializer.Deserialize<JsonElement>(await Call("list_stock_items",new { limit=1, offset=1 }));
+        if (rows.GetArrayLength()!=2 || second.GetArrayLength()!=1 || !JsonElement.DeepEquals(second[0],rows[1]) ||
+            await Call("count_stock_items",new { })!="""{"count":2}""")
+            throw new InvalidOperationException("RLS or paging mismatch.");
+        var csv = (await Call("export_stock_items_csv", new { })).ReplaceLineEndings("\n").TrimEnd().Split('\n');
+        if (csv.Length!=3 || csv[0]!="id,sku,available") throw new InvalidOperationException("Unexpected CSV.");
+        for (var i=0; i<2; i++)
+        {
+            var row = rows[i];
+            var key = row.GetProperty("id").GetGuid();
+            var single = JsonSerializer.Deserialize<JsonElement>(await Call("get_stock_items",new { id=key }));
+            if (!JsonElement.DeepEquals(row,single) || row.EnumerateObject().Count()!=3 ||
+                csv[i+1]!=$"{key},{row.GetProperty("sku")},{row.GetProperty("available")}")
+                throw new InvalidOperationException("List, single lookup and CSV disagree.");
+        }
+        foreach (var hidden in new[] { "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "cccccccc-cccc-cccc-cccc-cccccccccccc" })
+            if (await Call("get_stock_items",new { id=hidden })!="null")
+                throw new InvalidOperationException("Cross-user or cross-tenant row returned.");
+        Console.WriteLine("PASS seven inventory HTTP tools, SDK projection, RLS, pagination and CSV reconciliation");
         await using (var close = new NpgsqlCommand("update public.mcp_exposed_tables set exposed=false", db))
             await close.ExecuteNonQueryAsync();
         var stale = await Rpc("tools/call", new { name = "get_stock_items", arguments = new { id = Guid.NewGuid() } });

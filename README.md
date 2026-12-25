@@ -32,6 +32,7 @@ dotnet test GenericMcp.slnx -c Release --no-restore
 | 想做什么 | 阅读入口 |
 | --- | --- |
 | 运行默认只读 Host | [数据库基础配置](#数据库基础配置) · [配置与启动](#配置与启动) |
+| 准备候选、比较权限、撤权与回退 | [第六阶段交付与治理](docs/Generic-MCP-交付与治理.md) · [治理迁移 023](docs/migrations/023_catalog_governance.sql) |
 | 新装无订单平台或升级旧库 | [第五阶段指南](docs/Generic-MCP-数据库基线与写入扩展.md) · [平台基线](docs/migrations/platform/install.sql) · [旧库升级](docs/migrations/022_platform_upgrade.sql) |
 | 独立业务 MCP 接入与退出 | [第四阶段指南](docs/Generic-MCP-独立业务接入与退出.md) · [业务服务登记](catalog/business/services.json) · [库存样例](samples/InventoryMcp/InventoryMcp.slnx) |
 | 核对委托、网关和客户端联动 | [影子比对与切换指南](docs/Generic-MCP-委托服务与网关联动.md) · [候选发布清单](catalog/releases/phase2-readonly-v1/manifest.json) |

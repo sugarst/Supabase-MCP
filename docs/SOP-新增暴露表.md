@@ -11,6 +11,8 @@
 
 新表如需限制列或按操作配置读取权限，请先阅读[统一授权与列投影](Generic-MCP-统一授权与列投影.md)。在步骤 5 生成时传入 `--catalog`，Host 通过 `Catalog__File` 加载同一份只读清单。使用独立目录预览，避免全量生成清理旧表。
 
+受控发布还需按[交付与治理](Generic-MCP-交付与治理.md)登记表和 SDK 快照，检查新增列、权限和业务依赖。仅在隔离生成库开启暴露，目标库先保持关闭，随激活事务切换。下文的直接开关命令适用于隔离库和未启用治理的兼容场景。
+
 先区分三个检查点。`list_tables` 和 `describe_table` 读取元数据，`tools/list` 列出已编译且有权使用的工具，实际行数据由 PostgREST 以用户身份查询。前两者成功，仍可能没有业务行权限。[SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) 固定读取 `public`，基础表需要在白名单中、开启 RLS 且对内省账号可见。`list_views` 只列白名单视图名，生成器不为视图生成 CRUD。
 
 ## 步骤 1：确认表已开启 RLS

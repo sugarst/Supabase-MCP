@@ -13,6 +13,15 @@ internal sealed class CatalogAuthorization(ToolCatalog catalog, ISchemaIntrospec
     private CapabilityRequest? restriction;
     private Task<ToolRoles>? roles;
 
+    private Task CheckCurrentAsync(CancellationToken ct)
+    {
+        var gate = services.GetService<CatalogGate>();
+        if (gate != null) return gate.CheckAsync(restriction, ct);
+        if (restriction is { Epoch: not null } or { Policy: not null } or { Source: not null } or { Environment: not null })
+            throw new UnauthorizedAccessException();
+        return Task.CompletedTask;
+    }
+
     internal void Restrict(CapabilityRequest request, AuthenticatedPrincipal principal)
     {
         if (restriction != null || profile == null || request.ReleaseId != profile.ReleaseId ||
@@ -106,13 +115,16 @@ internal sealed class CatalogAuthorization(ToolCatalog catalog, ISchemaIntrospec
     {
         var grants = await RolesAsync(principal, ct);
         var table = tool.Table == null ? null : catalog.Project(await schema.DescribeTableAsync(tool.Table, ct));
+        await CheckCurrentAsync(ct);
         return Allows(tool, principal, grants, table);
     }
 
     internal async Task<HashSet<string>> VisibleAsync(AuthenticatedPrincipal principal, CancellationToken ct)
     {
         var tables = await schema.ListTablesAsync(ct);
-        return Visible(principal, await RolesAsync(principal, ct), tables);
+        var visible = Visible(principal, await RolesAsync(principal, ct), tables);
+        await CheckCurrentAsync(ct);
+        return visible;
     }
 
     private HashSet<string> Visible(AuthenticatedPrincipal principal, ToolRoles grants, IReadOnlyList<TableInfo> tables)
@@ -146,11 +158,12 @@ internal sealed class CatalogAuthorization(ToolCatalog catalog, ISchemaIntrospec
         if (names.Contains("list_views"))
             foreach (var view in await schema.ListViewsAsync(ct))
                 if (VisibleView(view, principal)) resources.Add("public." + view);
+        await CheckCurrentAsync(ct);
         return new(profile!.ReleaseId, names.Select(n => "generic__" + n).Order(StringComparer.Ordinal).ToArray(),
             resources.Order(StringComparer.Ordinal).ToArray());
     }
 }
 
 internal sealed record CapabilityRequest(string ReleaseId, string Subject, string Kind, bool ReadOnly,
-    string[] Tools, string[] Resources);
+    string[] Tools, string[] Resources, long? Epoch = null, string? Policy = null, string? Source = null, string? Environment = null);
 internal sealed record Capabilities(string ReleaseId, string[] Tools, string[] Resources);

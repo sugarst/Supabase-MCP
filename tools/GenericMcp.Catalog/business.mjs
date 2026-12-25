@@ -25,7 +25,23 @@ const contract = z.strictObject({
     table:z.string().regex(/^[a-z][a-z0-9_]{0,62}$/).optional()
   })).min(1)
 });
+const identifier = z.string().regex(/^[a-z][a-z0-9_]{0,62}$/);
+const scope = z.string().regex(/^[a-z][a-z0-9]{0,23}\.[a-z]+$/);
+const dataSchema = z.strictObject({
+  profile:z.string().regex(/^[a-z][a-z0-9.-]{0,70}\.json$/),
+  resources:z.array(z.strictObject({table:identifier,snapshot:identifier,read:scope,export:scope})).min(1)
+});
+const scopes = z.array(scope).min(1);
+const dataProfile = z.strictObject({
+  releaseId:z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$/),
+  tables:z.record(identifier,z.strictObject({
+    columns:z.array(identifier).min(1),metadataScopes:scopes,
+    operations:z.record(z.enum(['row.get','row.list','row.count','row.export']),scopes)
+  })),
+  views:z.strictObject({})
+});
 const plan = z.strictObject({
+  data:dataSchema,
   contracts:z.array(contract),
   releases:z.array(z.strictObject({revision:z.int().positive().max(2147483647),services:z.array(service)})).min(1)
 });
@@ -35,7 +51,7 @@ export function inputs() {
   const v1 = compile(src); // Keep the frozen profile under its own evidence and compatibility checks.
   const {direct,entryScope} = JSON.parse(v1['delegation.json']);
   const {tables} = JSON.parse(v1['generic.json']);
-  return withStock(approved('services.json'),src.registry.tools.filter(t=>t.service==='generic'),
+  return withResources(approved('services.json'),src.registry.tools.filter(t=>t.service==='generic'),
     src.registry.services.generic,src.route.securityPolicy.oauth.audiences,direct,entryScope,tables,src.sdk);
 }
 
@@ -48,10 +64,10 @@ export function inventoryOnly() {
   assert.deepEqual(generic.map(t=>t.sdk.name).sort(),['describe_table','list_tables','list_views']);
   const direct = generic.map(t=>({tool:t.publicName,resource:'public',operation:'metadata',scopes:[entryScope]}));
   const base = {path:'/generic',forwardHeaders:[{name:'X-Generic-Grant'}],gatewayScope:entryScope,requiredClaims:{}};
-  return withStock(approved('inventory-only.json'),generic,base,['https://mcp.example.invalid/mcp'],direct,entryScope,{},{});
+  return withResources(approved('inventory-only.json'),generic,base,['https://mcp.example.invalid/mcp'],direct,entryScope,{},{});
 }
 
-function withStock(registration,generic,base,audiences,direct,entryScope,tables,verified) {
+function withResources(registration,generic,base,audiences,direct,entryScope,tables,verified) {
   const spec = plan.parse(registration);
   const snapshots = new Map();
   for (const {service:name} of spec.contracts) {
@@ -59,26 +75,60 @@ function withStock(registration,generic,base,audiences,direct,entryScope,tables,
     assert.deepEqual(observed,verified[name]??approved(name+'.v1.json'),name+' SDK or lookup drift');
     snapshots.set(name,observed);
   }
-  const stock = evidence('stock.json');
-  assert.deepEqual(stock,approved('stock.v1.json'),'stock projection drift');
-  const stockProfile = strictJson(read('catalog/stock-items.example.json'),'stock profile');
-  const metadata = {};
-  const resource = stockProfile.tables.stock_items;
-  metadata.stock_items = resource.metadataScopes;
-  tables.stock_items = {columns:resource.columns,metadataScopes:['role:authenticated'],operations:{}};
-  for (const {operation,sdk} of stock) {
-    const scopes = resource.operations[operation];
-    assert(scopes.includes(entryScope) && scopes.includes('inventory.read'));
-    if (operation==='row.export') assert(scopes.includes('inventory.export'));
-    const publicName = 'generic__'+sdk.name;
-    generic.push({publicName,service:'generic',sdk});
-    direct.push({tool:publicName,operation,resource:'public.stock_items',scopes,
-      ...(operation==='row.get'?{key:sdk.inputSchema.required[0]}:{})});
-    tables.stock_items.operations[operation] = ['role:authenticated'];
-  }
+  const file = 'catalog/'+spec.data.profile;
+  const configured = strictJson(read(file),file);
+  const source = name=>{
+    const observed = evidence(name+'.json');
+    assert.deepEqual(observed,approved(name+'.v1.json'),name+' projection drift');
+    return observed;
+  };
+  const {releaseId,metadata} = registerReadResources(spec.data,configured,source,{entryScope,generic,tables,direct});
   return {spec,snapshots,generic,base,resource:audiences,
-    genericProfile:{releaseId:stockProfile.releaseId,tables,views:{}},
-    policy:{releaseId:stockProfile.releaseId,entryScope,direct,metadata}};
+    genericProfile:{releaseId,tables,views:{}},
+    policy:{releaseId,entryScope,direct,metadata}};
+}
+
+// A profile, a generated SDK snapshot and an explicit permission floor must agree for every table.
+export function registerReadResources(data,configured,source,{entryScope,generic,tables,direct}) {
+  const {resources} = dataSchema.parse(data);
+  const profile = dataProfile.parse(configured);
+  distinct(resources.map(r=>r.table));
+  distinct(resources.map(r=>r.snapshot));
+  assert.deepEqual(resources.map(r=>r.table).sort(),Object.keys(profile.tables).sort(),'incomplete table registration');
+  const metadata = {};
+  for (const {table,snapshot,read,export:exportScope} of resources) {
+    assert(table!=='mcp_exposed_tables' && !(table in tables),'duplicate or reserved table');
+    distinct([entryScope,read,exportScope]);
+    const resource = profile.tables[table];
+    distinct(resource.columns);
+    assert(resource.columns.includes('id'),'missing primary key');
+    distinct(resource.metadataScopes);
+    assert(resource.metadataScopes.includes(entryScope) && resource.metadataScopes.includes(read),'missing metadata permission');
+    metadata[table] = resource.metadataScopes;
+    tables[table] = {columns:resource.columns,metadataScopes:['role:authenticated'],operations:{}};
+    const tools = source(snapshot);
+    assert.deepEqual(tools.map(t=>t.operation).sort(),Object.keys(resource.operations).sort(),'unexpected operation set');
+    for (const {operation,sdk} of tools) {
+      const expected = operation.slice(4)+'_'+table+(operation==='row.export'?'_csv':'');
+      assert(sdk.name===expected && sdk.annotations?.readOnlyHint===true,'unexpected read contract');
+      tool.parse(sdk.name);
+      const required = resource.operations[operation];
+      distinct(required);
+      assert(resource.metadataScopes.every(s=>required.includes(s)),'read bypasses metadata permission');
+      if (operation==='row.export') assert(required.includes(exportScope),'missing export permission');
+      if (operation==='row.get') {
+        assert.deepEqual(sdk.inputSchema.required,['id']);
+        assert.equal(sdk.inputSchema.properties.id.format,'uuid');
+      }
+      const publicName = 'generic__'+sdk.name;
+      generic.push({publicName,service:'generic',sdk});
+      direct.push({tool:publicName,operation,resource:'public.'+table,scopes:required,
+        ...(operation==='row.get'?{key:'id'}:{})});
+      tables[table].operations[operation] = ['role:authenticated'];
+    }
+  }
+  assert(direct.length<=128,'too many direct tools');
+  return {releaseId:profile.releaseId,metadata};
 }
 
 // One discovery credential per service. Each actual call is bound to exactly one rule.
@@ -166,6 +216,7 @@ export function releases(input, images) {
     previous = pairs;
     const files = {
       'delegation.json':json(policy),'generic.json':json(input.genericProfile),
+      'contracts.json':json(Object.fromEntries(tools.map(t=>[t.publicName,t.sdk]))),
       'identity-plan.json':json({releaseId,client:'desktop',defaultScopes:[entryScope],optionalScopes,
         resource:input.resource,exchangeOnly,workloads:names.map(name=>({name,certificate:name+'-tls',
           proof:name+'-proof',audit:pairs.filter(p=>p.service===name)})),retired}),
@@ -212,12 +263,17 @@ function render(files,names,pairs,images) {
     const patch = parse(item.patch);
     if (patch.kind!=='Deployment') continue;
     const env = patch.spec.template.spec.containers[0].env;
+    const environment = {valueFrom:{configMapKeyRef:{name:'catalog-approval',key:'environment'}}};
     if (patch.metadata.name==='generic') {
+      env.push({name:'Catalog__Environment',...environment},
+        {name:'Catalog__DelegationSha256',value:sha(files['delegation.json'])});
       env.find(e=>e.name==='Catalog__DelegatedOnly').value='true';
       env.find(e=>e.name==='Catalog__ComparisonOnly').value='false';
       for (const p of pairs) env.push(secret('Audit__Workloads__'+p.service+'__Tools__'+p.tool+'__Key',p.service,'audit-'+p.tool));
     } else {
       assert.equal(patch.metadata.name,'delegation');
+      env.push({name:'CATALOG_ENVIRONMENT',...environment},
+        {name:'CATALOG_GENERIC_SHA256',value:sha(files['generic.json'])});
       env.find(e=>e.name==='CATALOG_MODE').value='enforce';
       env.push({name:'CATALOG_APPROVED_SHA256',valueFrom:{configMapKeyRef:{name:'catalog-approval',key:'delegationSha256'}}});
       for (const name of names) env.push(secret(name.toUpperCase()+'_WORKLOAD_KEY',name,'workload'));

@@ -77,19 +77,42 @@ internal sealed record ReleasePolicy(string ReleaseId, string EntryScope, Direct
 }
 
 internal sealed record CapabilityQuery(string ReleaseId, string Subject, string Kind, bool ReadOnly,
-    string[] Tools, string[] Resources);
+    string[] Tools, string[] Resources,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Epoch = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Policy = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Source = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Environment = null);
+internal sealed record CatalogStatus(long Epoch, string[] Denied)
+{
+    internal bool Allows(string name) => !Denied.Contains("tool:" + name) &&
+        !Denied.Contains("service:" + name.Split("__", StringSplitOptions.None)[0]);
+}
 internal sealed record CapabilityResponse(string ReleaseId, string[] Tools, string[] Resources);
-internal sealed record Decision(HashSet<string> Tools, string[] Resources)
+internal sealed record Decision(HashSet<string> Tools, string[] Resources, long? Epoch = null)
 {
     internal Decision Intersect(Grant grant) => new(Tools.Intersect(grant.Allowed ?? []).ToHashSet(StringComparer.Ordinal),
-        Resources.Intersect(grant.Resources ?? []).ToArray());
+        Resources.Intersect(grant.Resources ?? []).ToArray(), Epoch);
 }
 
 // The candidate sees the verified Supabase subject, never the Keycloak token or browser-supplied claims.
-internal sealed class ReleaseAuthorization(Settings cfg, IHttpClientFactory clients, ILogger<ReleaseAuthorization> logger)
+internal sealed class ReleaseAuthorization(Settings cfg, State state, IHttpClientFactory clients, ILogger<ReleaseAuthorization> logger)
 {
     private static readonly System.Diagnostics.Metrics.Counter<long> Comparisons =
         Instrumentation.Metrics.CreateCounter<long>("mcp.delegation.policy.comparisons");
+
+    internal async Task<CatalogStatus?> CurrentStatus(string subject, CancellationToken ct)
+    {
+        if (!cfg.Governed) return null;
+        var status = await state.Execute<CatalogStatus>("catalog", new
+        {
+            environment = cfg.EnvironmentName, policy = cfg.ActiveDigest, projection = cfg.Projection,
+            subject = Vault.Hash(subject.ToLowerInvariant())
+        }, ct);
+        if (status is not { Epoch: > 0, Denied: not null }) throw new Rejected(503);
+        if (status.Denied.Contains("subject") || status.Denied.Contains("service:generic"))
+            throw new Rejected();
+        return status;
+    }
 
     internal async Task<Decision?> Evaluate(Login user, string subject, string access, string stage,
         string? requested, Rule? nested, CancellationToken ct)
@@ -100,22 +123,26 @@ internal sealed class ReleaseAuthorization(Settings cfg, IHttpClientFactory clie
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(TimeSpan.FromSeconds(cfg.Enforce ? 3 : 1));
+            var status = await CurrentStatus(subject, deadline.Token);
+            bool Visible(string resource) => status?.Denied.Contains("resource:" + resource) != true;
             var candidates = policy.Direct.Where(t => t.Scopes.All(user.Has) &&
+                Visible(t.Resource) && status?.Allows(t.Tool) != false &&
                 (nested == null || t.Tool == "generic__" + nested.Target)).ToArray();
             var tools = candidates.Select(t => t.Tool).ToArray();
-            var metadata = (policy.Metadata ?? []).Where(m => m.Value.All(user.Has) &&
+            var metadata = (policy.Metadata ?? []).Where(m => m.Value.All(user.Has) && Visible("public." + m.Key) &&
                 (nested == null || nested.Table == m.Key)).Select(m => "public." + m.Key);
             var resources = candidates.Select(t => t.Resource).Where(r => r != "public")
                 .Union(metadata, StringComparer.Ordinal).ToArray();
-            var query = new CapabilityQuery(policy.ReleaseId, subject, nested == null ? "direct" : "nested", true, tools, resources);
+            var query = new CapabilityQuery(policy.ReleaseId, subject, nested == null ? "direct" : "nested", true, tools, resources,
+                status?.Epoch, cfg.Governed ? cfg.ActiveDigest : null, cfg.Governed ? nested?.Tool : null, cfg.EnvironmentName);
             var result = nested != null && (tools.Length == 0 || resources.Length != 1)
                 ? new Decision([], []) : await Query(query, access, deadline.Token);
             foreach (var rule in policy.Rules)
-                if (rule.Allows(user) && result.Tools.Contains("generic__" + rule.Target) &&
+                if (status?.Allows(rule.Tool) != false && rule.Allows(user) && result.Tools.Contains("generic__" + rule.Target) &&
                     (rule.Table == null || result.Resources.Contains("public." + rule.Table)))
                     result.Tools.Add(rule.Tool);
 
-            if (cfg.Enforce) return result;
+            if (cfg.Enforce) return result with { Epoch = status?.Epoch };
             var previous = Delegation.Reads.Select(t => "generic__" + t)
                 .Concat(cfg.Rules.Where(r => r.Allows(user)).Select(r => r.Tool)).ToHashSet(StringComparer.Ordinal);
             if (requested != null)
@@ -126,6 +153,7 @@ internal sealed class ReleaseAuthorization(Settings cfg, IHttpClientFactory clie
                 foreach (var name in previous.Union(result.Tools))
                     Compare(stage, name, previous.Contains(name), result.Tools.Contains(name));
         }
+        catch (Rejected) when (cfg.Enforce) { throw; }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
             if (cfg.Enforce) throw new Rejected(503);
