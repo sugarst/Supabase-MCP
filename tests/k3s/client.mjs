@@ -32,7 +32,9 @@ for (const u of input.users) {
     const init=await send(u,'/mcp',{jsonrpc:'2.0',method:'notifications/initialized'},'POST',
       u.session?{'mcp-session-id':u.session,'mcp-protocol-version':'2025-11-25'}:{});
     assert(init.ok,'notification '+init.status);
-    const names=(await rpc(u,'tools/list')).tools.map(t=>t.name);
+    const catalog=(await rpc(u,'tools/list')).tools;
+    assert(catalog.every(t=>t.annotations?.readOnlyHint===true),'missing read-only annotation');
+    const names=catalog.map(t=>t.name);
     const wanted=['list_tables','list_views','describe_table','list_orders','count_orders','get_orders','export_orders_csv']
         .map(n=>'generic__'+n);
     if(u.pilot)wanted.push('order__check_order');
@@ -45,6 +47,9 @@ for (const u of input.users) {
     assert(Array.isArray(await tool(u,'generic__list_views',{})));
     const table=await tool(u,'generic__describe_table',{tableName:'orders'});
     assert((table.Name??table.name)==='orders');
+    assert(!('AllowWrite' in table));
+    assert.equal(table.Permissions.CanRead,true);
+    for(const key of ['CanInsert','CanUpdate','CanDelete']) assert.equal(table.Permissions[key],false);
     assert.equal((await tool(u,'generic__count_orders',{})).count,1);
     assert.deepEqual(await tool(u,'generic__get_orders',{id:u.order}),list[0]);
     const other=input.users.find(v=>v.order!==u.order);

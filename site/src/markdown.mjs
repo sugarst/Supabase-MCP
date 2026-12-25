@@ -2,7 +2,7 @@ import { statSync } from 'node:fs';
 import { relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderMermaidSVG } from 'beautiful-mermaid';
-import { repository, route } from './documents.mjs';
+import { base, repository, route } from './documents.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
@@ -24,9 +24,22 @@ export const projectMarkdown = {
     const first = node.children[0];
     if (first?.type === 'heading' && first.depth === 1) context.removeNode(first);
   },
+  inlineCode(node, { fileURL }) {
+    // Only substitute the site's own endpoint in the live access guide.
+    if (!base || !process.env.MCP_DOCS_ORIGIN || !fileURL.pathname.endsWith('/docs/access.md')) return;
+    const origin = new URL(process.env.MCP_DOCS_ORIGIN);
+    if (origin.protocol !== 'https:' || origin.origin !== process.env.MCP_DOCS_ORIGIN) {
+      throw new Error('MCP_DOCS_ORIGIN must be an HTTPS origin without a path');
+    }
+    return { ...node, value: node.value.replace(/^https:\/\/mcp\.example\.invalid:30443\//, origin.origin + '/') };
+  },
   link: rewriteLink,
   definition: rewriteLink,
-  code(node) {
+  code(node, { fileURL }) {
+    if (base && process.env.MCP_DOCS_ORIGIN && fileURL.pathname.endsWith('/docs/access.md') &&
+        node.lang === 'powershell' && node.value.includes('Start-WorkBuddy.ps1')) {
+      return { ...node, value: node.value.replace('https://mcp.example.invalid:30443', new URL(process.env.MCP_DOCS_ORIGIN).origin) };
+    }
     if (node.lang !== 'mermaid') return;
     // Isolate SVG styles and IDs between diagrams, with no external font requests.
     const svg = renderMermaidSVG(node.value, { font: 'system-ui', accent: '#047857' })

@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using GenericMcp.Core;
 using GenericMcp.Core.Auth;
 using Microsoft.AspNetCore.Http;
@@ -41,7 +42,15 @@ public sealed class HttpCurrentPrincipalAccessor(
             return null;
         }
 
-        _principal = await authProvider.ValidateAsync(token, ct);
+        var validated = await authProvider.ValidateAsync(token, ct);
+        if (httpContext.Request.Headers.ContainsKey("X-Mcp-Read-Only"))
+        {
+            // Restrict this request only. The provider may reuse the original principal.
+            var claims = new ClaimsPrincipal(validated.Claims.Identities.Select(identity => identity.Clone()));
+            claims.AddIdentity(new ClaimsIdentity([new Claim("read_only", "true")]));
+            validated = validated with { Claims = claims };
+        }
+        _principal = validated;
         return _principal;
     }
 

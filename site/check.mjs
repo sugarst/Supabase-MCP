@@ -14,6 +14,16 @@ for (const source of sources) {
   pages.set(path, html);
 }
 
+const access = pages.get(route('docs/access.md'));
+const example = 'https://mcp.example.invalid:30443';
+const expected = base && process.env.MCP_DOCS_ORIGIN || example;
+for (const path of ['/mcp', '/realms/mcp-pilot/.well-known/openid-configuration']) {
+  assert(access.includes(expected + path), 'Missing access URL ' + path);
+}
+if (expected !== example) assert(!access.includes(example + '/'));
+assert(access.includes('18764/mcp') && access.includes('TableAllowWrite') && access.includes('128.50'));
+assert(access.includes('3rd party check iframe') && access.includes('DELETE /pilot/session'));
+
 let count = 0;
 for (const [path, html] of pages) {
   assert(pages.get(base + '/').includes('href="' + path + '"'), 'Missing navigation for ' + path);
@@ -33,7 +43,7 @@ assert.equal(meta.languages['zh-cn'].page_count, pages.size);
 globalThis.fetch = async url => new Response(await readFile(new URL(url)));
 const index = createInstance({ basePath: new URL('./' + output + '/pagefind/', import.meta.url).href });
 await index.init();
-for (const term of ['身份委托', '新增暴露表', 'get_orders']) {
+for (const term of ['Keycloak', 'reverify', '身份委托', '新增暴露表', 'get_orders']) {
   const { results } = await index.search(term);
   assert(results.length > 0, 'No matches for ' + term);
 }

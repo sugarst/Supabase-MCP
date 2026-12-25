@@ -1,0 +1,191 @@
+# Generic MCP 专项介绍
+
+**Generic MCP 是面向 AI 客户端和业务 MCP 的公共数据访问服务。** 它把 Supabase 中获准开放的表和视图转换为可发现、可授权、可审计的工具。AI 可以先了解表结构，再按用户身份查询、统计或导出数据。业务服务可以复用同一条数据访问路径，专注于判断订单是否匹配、库存是否充足等业务问题。
+
+**当前开发 k3s 的统一入口只开放读取。** Generic MCP 提供 7 个工具，Order MCP 另外提供 1 个订单核对工具。具备订单核对权限的测试账号能看到全部 8 个工具。即使用户具有数据库写入角色，也不能通过当前入口增删改订单。
+
+> 本文以 2026-12-24 的开发环境为准，覆盖 `main` 基线 `d2dc679` 及其后已部署的权限展示、只读标注和会话续期改动。首次使用请参阅 [MCP 登录与接入指南](access.md)。下文分别说明现有部署、可选能力和后续建议。
+
+## 1. 哪些问题交给 Generic MCP
+
+划分职责时，可以先考虑换成另一张表后，这个操作的含义是否仍然成立。
+
+| 用户提出的问题 | 应由谁处理 | 原因 |
+| --- | --- | --- |
+| 我能看哪些表？订单金额是什么类型？ | Generic MCP | 读取获准公开的结构和注释 |
+| 我有多少笔订单？请导出为 CSV | Generic MCP | 复用过滤、分页、统计、导出及行级权限 |
+| 这笔订单的金额和付款状态与预期一致吗？ | Order MCP 调用 Generic MCP | Generic 取数，Order 定义匹配规则并解释差异 |
+| 取消订单后怎样释放库存、处理退款？ | 未来的订单业务流程 | 需要检查状态、幂等性和事务边界，当前入口未提供此功能 |
+
+以最后一项为例，如果让 AI 分别更新订单和库存，第二步失败时就可能留下不一致的数据。业务服务应对外提供一个可验证的业务动作，并由后端协调事务或补偿。通用查询仍可用于展示操作前后的状态。
+
+## 2. 一次请求经过哪些服务
+
+客户端只需连接一个逻辑入口 `/mcp`。身份委托服务校验登录和绑定，网关根据授权选择工具，Generic MCP 在用户可见的数据范围内执行查询。
+
+```mermaid
+flowchart TB
+    C["WorkBuddy 或其他 MCP 客户端"] -->|HTTPS 直连| E["统一入口 mcp-entry"]
+    C -->|可选| L["本机连接工具"]
+    L -->|自动换发上游令牌| E
+    E -->|业务登录| K["Keycloak"]
+    E -->|绑定与 MCP 请求| A["身份委托 · 入口校验"]
+    A -->|内省与换票| K
+    A -->|登录及身份复核| S["Supabase Auth"]
+    A -->|共享绑定与会话| I["PostgreSQL · 身份状态"]
+    A --> G["独立网关 · Agent Router + Envoy"]
+    G -->|generic__ 工具| D["身份委托 · 内部兑换"]
+    G -->|order__ 工具| O["Order MCP"]
+    O -->|仅限指定订单| D
+    D -->|用户数据身份| M["Generic MCP"]
+    M -->|结构与白名单| DB["PostgreSQL · 元数据与业务表"]
+    M --> P["PostgREST"]
+    P -->|按用户及租户执行 RLS| DB
+    O -.->|业务审计| M
+    M -.-> AU["PostgreSQL · 审计事件"]
+```
+
+图中的“入口校验”和“内部兑换”由同一套身份委托服务提供。身份状态、业务表和审计事件是逻辑分区，当前共用 PostgreSQL 基础设施。图中省略响应路径和内部代理。
+
+| 所在位置 | 组件 | 职责 |
+| --- | --- | --- |
+| 用户电脑 | WorkBuddy、可选的本机连接工具 | 发起 MCP 请求，为固定 Bearer 客户端处理令牌轮换和重连 |
+| `supabase` | `mcp-entry`、Supabase Auth、PostgreSQL | 入口代理、数据身份验证、业务数据与行级访问控制 |
+| `infra` | Keycloak 的 `mcp-pilot` 域 | 用户登录、颁发和校验入口令牌 |
+| `mcp-runtime` | `delegation`，2 个副本 | 关联两侧身份，管理共享会话，签发与兑换受限委托 |
+| `mcp-runtime` | `gateway`，1 个副本 | 聚合工具，添加服务前缀，按作用域和工具白名单路由 |
+| `mcp-runtime` | `generic`，2 个副本 | 提供通用工具，每个 Pod 内配套 PostgREST |
+| `mcp-runtime` | `order`，1 个副本 | 核对订单金额和状态，提交业务审计事件 |
+
+当前集群为单节点。双副本支持部分服务滚动替换和跨副本会话复用，尚不能覆盖节点故障。入口、网关和 Order MCP 也仍为单副本。
+
+### 两条数据访问路径
+
+- **发现结构**：Generic MCP 使用受限的数据库内省账号读取 `public` 下的元数据。基础表必须在 `mcp_exposed_tables` 中启用、对内省账号可见，并开启 PostgreSQL 行级安全策略（RLS）。视图使用单独的发现逻辑。
+- **读取记录**：Generic MCP 使用所绑定的 Supabase 用户身份访问 PostgREST。数据库按当前用户和租户执行 RLS。筛选参数可以缩小查询范围，不能扩大访问权限。
+
+因此，`list_tables` 能看到表、`tools/list` 能看到查询工具、`list_orders` 能返回记录，是三个不同的检查点。即使前两项成功，当前用户的查询结果也可能为空。
+
+## 3. 当前开放的工具
+
+网关对外使用 `服务名__工具名`。下表前 7 项属于 Generic MCP，最后一项属于 Order MCP。当前版本的 8 项工具均声明 `readOnlyHint: true`。
+
+| 工具 | 用途 | 参数与行为 |
+| --- | --- | --- |
+| `generic__list_tables` | 发现可见表 | 返回 Schema、表名、注释和列数 |
+| `generic__list_views` | 发现可见视图 | 当前测试账号返回空列表 |
+| `generic__describe_table` | 查看结构与工具权限 | 必填 `tableName`，传 `orders`，不带 Schema 前缀。未暴露的表返回 `null` |
+| `generic__get_orders` | 按主键读取单条订单 | 必填 UUID 格式的 `id`，记录不存在或不可见时返回 `null` |
+| `generic__list_orders` | 分页和筛选订单 | `limit` 默认 20、最大 1000，`offset` 默认 0。支持 `id`、`userId`、`tenantId`、`status`、`amount`、`createdAt` |
+| `generic__count_orders` | 统计可见订单总量 | 无参数。需要按状态分组时，客户端应取全可见数据后统计 |
+| `generic__export_orders_csv` | 导出可见订单 | `limit` 默认 1000、最大 1000，返回 CSV 文本 |
+| `order__check_order` | 核对金额和状态 | 必填 `orderId`，`expectedAmount` 与 `expectedStatus` 至少提供一项 |
+
+**分页示例。** 测试用户有 36 笔订单。默认调用 `list_orders` 只能获得 20 笔，直接对第一页求和会漏掉 16 笔。应先调用 `count_orders`，再设置合适的 `limit` 或按 `offset` 分页。单次 CSV 导出也有上限。
+
+## 4. 怎样判断用户能不能写
+
+当前 `generic__describe_table` 对 `orders` 返回的权限片段如下。
+
+```json
+{
+  "Permissions": {
+    "TableAllowWrite": true,
+    "CanRead": true,
+    "CanInsert": false,
+    "CanUpdate": false,
+    "CanDelete": false
+  }
+}
+```
+
+`TableAllowWrite` 反映表白名单配置。其余四项反映当前身份在 Generic 服务中可以使用的表操作工具。`CanRead` 为真不保证每一行都可见。即使未来某项写入能力为真，实际请求仍需通过网关、委托、确认和数据库策略检查。
+
+| 控制位置 | 当前开发环境 | 实际影响 |
+| --- | --- | --- |
+| 网关 | 默认拒绝，允许 `generic.read` 和 `order.check` 对应的工具 | 没有写入路由，手工构造写工具名同样无法放行 |
+| 身份委托 | `ENABLE_MRTR=false` | 不为写操作签发有效委托 |
+| Generic Host | `Features__Extended=false`、`Features__Crud__Write=false` | 不注册写工具，扩展角色路径也未启用 |
+| 数据库 | 表白名单与 RLS | 控制可暴露对象及实际可读行 |
+
+`readOnlyHint` 帮助客户端展示工具行为。安全边界由服务端和数据库执行。这里的“只读”指业务数据操作，登录、会话续期、配额和审计仍会更新内部状态。
+
+### 代码中已有的可选能力
+
+Generic Host 支持按配置注册受控 SQL、通用导出、存储桶和文件列表、获批的只读函数、用户目录以及生成的写工具。扩展模式下，Reader、Analyst、Writer、Integrations 和 Admin 角色按工具授权。Writer 可在获批表上新增和修改，删除需要 Admin。功能开关、实际注册的方法和用户身份仍会限制这些能力。
+
+写入链路还要求支持多轮确认（MRTR）的客户端。当前代码包含一次性确认、订单原子操作、版本冲突检查和操作回执。将原子写入、版本检查和回执机制用于其他业务时，需要逐项设计和验收。详见 [写操作确认流程](MRTR-写操作确认流程.md)、[订单原子写入迁移](migrations/optional/016_atomic_order_writes.sql) 和 [订单回执迁移](migrations/optional/019_order_receipt.sql)。
+
+## 5. 用订单核对理解业务委托
+
+假设用户提出“这笔订单是否已支付，金额是否为 128.50？”客户端调用 `order__check_order`，传入以下工具参数。
+
+```json
+{
+  "orderId": "dec02401-b001-4000-8000-000000000001",
+  "expectedAmount": "128.50",
+  "expectedStatus": "paid"
+}
+```
+
+1. **入口校验身份。** 委托服务检查 Keycloak 令牌是否仍有效，以及当前登录是否已绑定 Supabase 用户。订单核对还需 `order.check` 和 `pilot=enabled`。
+2. **网关选择业务工具。** Order MCP 收到面向本服务的短期授权。它不需要取得用户的 Supabase 密码。
+3. **限定此次读取。** Order MCP 通过内部双向 TLS（mTLS）连接提交工作负载证明。委托服务核对主体、规则、目标工具和订单 ID，消费一次性委托。当前[业务委托规则](../deploy/k3s/phase2/rules.json)只允许这次核对使用指定 ID 调用 `get_orders`。
+4. **Generic MCP 获取记录。** Generic 通过用户身份读取订单，RLS 决定该行是否可见。
+5. **Order MCP 判断结果。** 它比较金额和状态，返回 `result`、`checked`、`differences` 及 `traceId`。排查问题时，按这次请求的 `traceId` 关联 Generic 与 Order 审计事件。
+
+| 场景 | 预期结果 |
+| --- | --- |
+| 示例订单金额和状态均一致 | `match`，差异列表为空 |
+| 仅将预期金额改为 `128.51` | `mismatch`，差异为 `["amount"]` |
+| 订单不存在或当前用户不可见 | `not_found_or_not_visible`，避免泄露其他用户的订单是否存在 |
+
+上述 ID 来自[开发环境模拟订单](../tests/k3s/seed-workbuddy.sql)。核对逻辑见 [OrderCheck.cs](../samples/OrderMcp/OrderMcp.Host/OrderCheck.cs)。业务规则集中在 Order 服务，Generic 的职责到返回授权数据为止。
+
+## 6. 登录、续期与重连
+
+客户端通过 Streamable HTTP 连接 `/mcp`。启动时调用 `initialize`，发送 `notifications/initialized`，再用 `tools/list` 发现当前身份的工具。切换身份后需要重新握手并刷新目录。
+
+| 对象 | 有效范围与处理方式 |
+| --- | --- |
+| Keycloak 访问令牌 | `desktop` 客户端通过授权码和 PKCE S256 获取，当前寿命 600 秒。直连客户端需要自行换发令牌 |
+| Supabase 绑定会话 | 首次通过 `POST /pilot/link` 建立。启用 `RENEW_SESSIONS=true` 后，同一主体、客户端、资源及登录 `sid` 可复用绑定。空闲上限 30 分钟，累计上限 8 小时，上游会话可能更早失效 |
+| MCP 协议会话 | 用 `Mcp-Session-Id` 关联请求。会话失效时重新握手，不能跨账号复用 |
+| 本机连接令牌 | 仅用于 `http://127.0.0.1:18764/mcp`，每次启动重新生成。不得把它填到远程 HTTPS 入口 |
+
+使用固定 Bearer 的 WorkBuddy 可以通过[本机启动脚本](../tools/workbuddy/Start-WorkBuddy.ps1)接入。收到请求时，若上游令牌剩余不超过 75 秒，[本机连接程序](../tools/workbuddy/relay.mjs)会刷新令牌并重建上游会话。对已登记的读取请求，遇到上游会话 404 时重连并重试一次。403 不自动重试。刷新结果不确定时停止使用旧刷新令牌，要求重新登录。
+
+登录回调临时使用 `127.0.0.1:18763`，与本机 MCP 端口 `18764` 用途不同。具体操作和故障排查见[接入指南](access.md)。
+
+## 7. 开发者如何扩展
+
+### 代码分层
+
+| 工程 | 主要职责 | 阅读入口 |
+| --- | --- | --- |
+| `GenericMcp.Core` | 可独立打包的 .NET 公共库，提供身份抽象、元数据、工具执行守卫、审计、限流和确认机制 | [Core 说明](../src/GenericMcp.Core/README.md)、[SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) |
+| `GenericMcp.Tools` | 实现发现工具、生成的表工具、导出及写入执行器 | [DiscoveryTools](../src/GenericMcp.Tools/DiscoveryTools.cs)、[OrdersTools](../src/GenericMcp.Tools/Generated/OrdersTools.cs) |
+| `GenericMcp.Host` | ASP.NET Core 服务宿主，注册和过滤工具，接入数据源、实时授权和审计 | [McpEndpoints](../src/GenericMcp.Host/McpEndpoints.cs)、[ToolRoles](../src/GenericMcp.Host/ToolRoles.cs) |
+| `GenericMcp.Generator` | 开发期读取获批结构，生成强类型模型和表工具，产物随服务编译发布 | [生成器](../tools/GenericMcp.Generator)、[生成产物说明](../src/GenericMcp.Tools/Generated/README.md) |
+| `GenericMcp.Delegation.Host` | 独立的 .NET 10 服务，处理登录绑定、委托签发、兑换与凭据刷新 | [Delegation](../src/GenericMcp.Delegation.Host/Delegation.cs)、[委托策略](../src/GenericMcp.Delegation.Host/Settings.cs) |
+
+### 新增一张表
+
+以未来的 `customers` 表为例，当前通用化依靠**强类型代码生成**。修改表白名单不会自动产生 `generic__list_customers`。
+
+1. 审查所有者、租户字段、列授权和 RLS。先以只读方式加入表白名单。
+2. 生成并审查数据模型及工具，重新编译 Generic MCP。视图发现不自动生成增删改查工具。
+3. 同步委托服务允许列表、[网关路由](../deploy/k3s/phase2/route.yaml)和使用中的本机连接工具允许列表。
+4. 用授权用户、未授权用户和不同租户分别验证目录、实际调用、撤权、导出及审计。按[新增暴露表 SOP](SOP-新增暴露表.md)执行部署与回退检查。
+
+### 新增一个业务 MCP
+
+若用户需要“根据现有库存和待发订单判断是否缺货”，应由独立库存服务定义判断规则。接入时登记工作负载身份、工具契约、授权范围、可委托的数据操作和审计事件，并验证服务退出后旧授权失效。
+
+当前委托规则支持指定 UUID 的单条读取和获批的表结构查询。批量读取、聚合及跨表事务还需单独设计，不能假定新增配置就能获得这些权限。
+
+### 下一步的架构重点
+
+目前工具名分别出现在委托服务、网关和本机连接程序中。新增表时只更新其中一处，就可能出现“工具已生成，但网关不可见”或“目录可见，但调用被拒绝”。
+
+建议以同一份经过审批的工具清单生成各层允许列表，在 CI 中比较工具名、参数约束、读写属性、授权范围与审计登记。未知工具继续默认拒绝。这样可以减少新增业务时需要同步修改的公共代码，同时保留各层独立的权限检查。

@@ -156,7 +156,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         Require(user.Exp > identity.Now && (await state.Get(user, ct)).Id == session.Id);
     }
 
-    internal async Task<string> Redeem(HttpRequest req, JsonElement body, string peer, CancellationToken ct)
+    internal async Task<(string Access, bool ReadOnly)> Redeem(HttpRequest req, JsonElement body, string peer, CancellationToken ct)
     {
         Require(!req.Headers.ContainsKey("authorization") && !cfg.Rules.Any(r => req.Headers.ContainsKey($"X-{r.Service}-Token")));
         var nested = req.Path == "/mcp";
@@ -202,6 +202,6 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         Require(session.Generation == g.Generation);
         await state.Check("live", new { digest, row.Id, g.Principal, g.Generation, login = g.LoginKey, call }, ct);
         Require(user.Exp > identity.Now && data.Exp > identity.Now);
-        return data.Access;
+        return (data.Access, nested || !cfg.Writes || !user.CanWrite);
     }
 }

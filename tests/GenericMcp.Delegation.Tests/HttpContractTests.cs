@@ -17,6 +17,28 @@ public sealed class HttpContractTests
         Assert.Equal(expected, (int)response.StatusCode);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RotationRequiresRenewalAndSameActiveSession(bool renew)
+    {
+        await using var f = await Start(renew);
+        await Post(f, "/link", LinkBody, 204);
+        f.Client.DefaultRequestHeaders.Authorization = new("Bearer", "refreshed");
+        await Post(f, "/mcp", Init, renew ? 200 : 403);
+        f.Sid = "unrelated";
+        await Post(f, "/mcp", Init, 403);
+        f.Sid = "login";
+        f.Active = false;
+        await Post(f, "/mcp", Init, 403);
+        f.Active = true;
+        f.Client.DefaultRequestHeaders.Authorization = new("Bearer", "alice");
+        using var logout = await f.Client.DeleteAsync("/session", Ct);
+        Assert.Equal(204, (int)logout.StatusCode);
+        f.Client.DefaultRequestHeaders.Authorization = new("Bearer", "refreshed");
+        await Post(f, "/mcp", Init, 403);
+    }
+
     [Fact]
     public async Task PublicHttpContract()
     {
@@ -96,6 +118,7 @@ public sealed class HttpContractTests
         await Denied(() => f.Redeem(Call("list_orders", new { id })));
         await Denied(() => f.Redeem(Call("get_orders", new { id = Guid.NewGuid() })));
         Assert.Equal("data-only", await f.Redeem(read));
+        Assert.True(f.LastReadOnly);
         await Denied(() => f.Redeem(read));
     }
 
@@ -155,6 +178,7 @@ public sealed class HttpContractTests
         await Denied(() => f.Redeem(Write("update_orders", false), "gateway"));
         await Denied(() => f.Redeem(Write("update_orders", state: "changed"), "gateway"));
         Assert.Equal("data-only", await f.Redeem(Write("update_orders"), "gateway"));
+        Assert.False(f.LastReadOnly);
         await Post(f, "/mcp", Write(name), 200);
         f.Scope = "generic.read order.check";
         await Denied(() => f.Redeem(Write("update_orders"), "gateway"));

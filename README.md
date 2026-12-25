@@ -2,6 +2,8 @@
 
 [English](README.en.md) · [Apache-2.0](LICENSE) · [参与贡献](CONTRIBUTING.md) · [安全报告](SECURITY.md) · [第三方许可](THIRD_PARTY_NOTICES.md) · [发布检查](docs/发布检查.md)
 
+**[连接现有 MCP 服务 · 登录、WorkBuddy 自动续期与模拟订单验收](docs/access.md)**
+
 **让数据访问成为公共基础设施，让业务 MCP 专注于业务规则，让 AI 通过一个入口持续获得新的业务能力。**
 
 - **Supabase** 负责数据和权限底座。
@@ -23,9 +25,9 @@ dotnet restore GenericMcp.slnx --locked-mode
 dotnet test GenericMcp.slnx -c Release --no-restore
 ```
 
-第二阶段候选版采用 .NET 10 身份委托和 PostgreSQL 共享状态。在[独立 k3s 命名空间](docs/第二阶段增强-k3s隔离验证与交付.md)用合成数据完成[只读功能与可选写入分开验收](docs/第二阶段增强-功能闭环验收.md)。正式入口、HS256 和默认只读策略保持不变。此前的[30 分钟压测](docs/第二阶段增强-30分钟压测报告.md)仅作历史参考，本轮未做性能或长稳测试。
+第二阶段已在开发 k3s 使用 .NET 10 身份委托和 PostgreSQL 共享状态。见[现网接入与架构](docs/access.md)、[隔离部署步骤](docs/第二阶段增强-k3s隔离验证与交付.md)和[功能闭环验收](docs/第二阶段增强-功能闭环验收.md)。只读与可选写入分开验收，当前入口仅开放只读。[30 分钟压测](docs/第二阶段增强-30分钟压测报告.md)仅作历史参考。
 
-目标 k3s 只通过 `/mcp` 提供第二阶段聚合服务。客户端需要 Keycloak 登录和 Supabase 账号绑定。详见[当前接入说明和架构图](docs/第二阶段-k3s灰度验收.md)。第一阶段的直连部署和下方角色表保留为历史参考。
+目标 k3s 只通过 `/mcp` 提供第二阶段聚合服务。客户端需要 Keycloak 登录和 Supabase 账号绑定。使用 `mcp-pilot` 业务用户登录，绑定后用同一访问令牌连接。第一阶段的直连部署和下方角色表保留为历史参考。
 
 | 想做什么 | 阅读入口 |
 | --- | --- |
@@ -72,7 +74,7 @@ dotnet test GenericMcp.slnx -c Release --no-restore
 
 ## 第二阶段统一入口
 
-2026-12-23 目标 k3s 的 `/mcp` 已切至第二阶段，原直连服务下线，`/pilot/mcp` 返回 404。网关按权限提供 7 个通用读工具和 1 个订单核对工具。Order 通过内部委托调用 Generic，未开放独立订单入口。
+2026-12-24 开发 k3s 的 `/mcp` 已切至独立部署的委托、网关、Generic 和 Order，旧六容器服务下线，`/pilot/mcp` 返回 404。网关按权限提供 7 个通用读工具和 1 个订单核对工具。Order 通过内部委托调用 Generic，未开放独立订单入口。
 
 委托服务统一使用 .NET 10。参阅[功能闭环验收](docs/第二阶段增强-功能闭环验收.md)和[k3s 部署步骤](docs/第二阶段增强-k3s隔离验证与交付.md)。
 
@@ -139,7 +141,7 @@ Gateway API Standard 已收敛为 **v1.6.3**。本轮在临时 k3s 验证 Secret
 
 Generic 和 Order 默认均为 `Telemetry__Enabled=false`，不注册 OTLP 追踪和指标导出器，无需部署采集器。接入已有平台时，给两个服务设置 `Telemetry__Enabled=true` 和 `OTEL_EXPORTER_OTLP_ENDPOINT`，例如 `http://collector:4317`。开关在进程启动时读取。数据库审计和应用日志独立配置。
 
-第二阶段 k3s 可通过[统一开关脚本](deploy/k3s/Set-McpTelemetry.ps1)预检和应用配置，见[操作说明](docs/第二阶段-k3s灰度验收.md#可选的-opentelemetry)。
+当前开发 k3s 需分别管理 Generic 和 Order 的部署配置。[旧开关脚本](deploy/k3s/Set-McpTelemetry.ps1)面向已退役的六容器工作负载，仅供[历史查阅](docs/第二阶段-k3s灰度验收.md#可选的-opentelemetry)。
 
 `/mcp` 的调用者必须持有有效的用户 JWT，且数据库角色为 `authenticated`。Keycloak 模式须在目标 Supabase 环境验证同一枚令牌能够被 PostgREST 接受，且示例策略使用的 `sub` 能映射到 UUID 用户 ID。独立的 `/healthz` 端点报告进程状态和当前启用功能。
 

@@ -82,6 +82,11 @@ public sealed class ReadOnlyHttpIntegrationTests
             Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         var tools = await ListAsync(http, ct);
+        await AssertPermissions(http, true, writes, effective == 8, ct);
+        http.DefaultRequestHeaders.Add("X-Mcp-Read-Only", "true");
+        await AssertPermissions(http, true, false, false, ct);
+        Assert.DoesNotContain("insert_orders", await ListAsync(http, ct));
+        http.DefaultRequestHeaders.Remove("X-Mcp-Read-Only");
         Assert.Equal(writes, tools.Contains("insert_orders"));
         Assert.Equal(writes, tools.Contains("get_order_operation"));
         Assert.Equal(directory, tools.Contains("auth_list_users"));
@@ -92,6 +97,7 @@ public sealed class ReadOnlyHttpIntegrationTests
         Assert.Equal(effective == 8, tools.Contains("delete_orders"));
         Assert.Equal(writes, tools.Contains("update_orders"));
         grants.Current = ToolRoles.Reader;
+        await AssertPermissions(http, true, false, false, ct);
         Assert.Equal(7, (await ListAsync(http, ct)).Length);
         foreach (var name in new[] { "insert_orders", "update_orders", "delete_orders", "run_sql",
                      "get_order_operation", "export_table_csv", "list_files", "auth_list_users", "INSERT_ORDERS" })
@@ -104,6 +110,7 @@ public sealed class ReadOnlyHttpIntegrationTests
         }
         grants.Current = (ToolRoles)mask;
         schema.Writable = false;
+        await AssertPermissions(http, false, false, false, ct);
         tools = await ListAsync(http, ct);
         Assert.Contains("list_orders", tools);
         Assert.DoesNotContain("insert_orders", tools);
@@ -118,7 +125,7 @@ public sealed class ReadOnlyHttpIntegrationTests
     public async Task CatalogAndCallsEnforceTheReadOnlyLaunch(bool exportEnabled)
     {
         var ct = TestContext.Current.CancellationToken;
-        var schema = new ToggleSchema();
+        var schema = new ToggleSchema { Writable = true };
         var gateway = new GeneratedToolsTests.FakeTables();
         var features = new FeatureOptions { RunSql = true, AdminTools = true, ExportCsv = exportEnabled };
         features.Crud.Write = true;
@@ -130,7 +137,7 @@ public sealed class ReadOnlyHttpIntegrationTests
         builder.Services.AddSingleton<ISchemaIntrospector>(schema);
         builder.Services.AddSingleton<IPostgrestTableGateway>(gateway);
         builder.Services.AddSingleton(Options.Create(features));
-        builder.Services.AddSingleton(Options.Create(new RateLimitOptions { PermitsPerMinute = 4 }));
+        builder.Services.AddSingleton(Options.Create(new RateLimitOptions { PermitsPerMinute = 6 }));
         builder.Services.AddSingleton<IAuditSink, LoggingAuditSink>();
         builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
         builder.Services.AddSingleton<ToolGuard>();
@@ -155,6 +162,7 @@ public sealed class ReadOnlyHttpIntegrationTests
 
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "user");
         var tools = await ListAsync(http, ct);
+        await AssertPermissions(http, true, false, false, ct);
         Assert.Contains("list_tables", tools);
         Assert.Contains("list_orders", tools);
         Assert.Equal(exportEnabled, tools.Contains("export_orders_csv"));
@@ -174,6 +182,10 @@ public sealed class ReadOnlyHttpIntegrationTests
         Assert.Equal(1, gateway.ReadCalls);
 
         schema.Exposed = false;
+        using (var hidden = await RequestAsync(http, "tools/call", ct,
+            new { name = "describe_table", arguments = new { tableName = "orders" } }))
+        using (var result = await ParseAsync(hidden, ct))
+            Assert.Equal("null", result.RootElement.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
         Assert.DoesNotContain("list_orders", await ListAsync(http, ct));
         using var withdrawn = await RequestAsync(http, "tools/call", ct, new { name = "list_orders", arguments = new { } });
         using var denied = await ParseAsync(withdrawn, ct);
@@ -185,6 +197,17 @@ public sealed class ReadOnlyHttpIntegrationTests
         Assert.True(IsError(limitedResult.RootElement));
     }
 
+    private static async Task AssertPermissions(HttpClient http, bool writable, bool writer, bool admin, CancellationToken ct)
+    {
+        using var response = await RequestAsync(http, "tools/call", ct,
+            new { name = "describe_table", arguments = new { tableName = "orders" } });
+        using var result = await ParseAsync(response, ct);
+        using var table = JsonDocument.Parse(result.RootElement.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!);
+        Assert.False(table.RootElement.TryGetProperty("AllowWrite", out _));
+        var permissions = table.RootElement.GetProperty("Permissions").Deserialize<TablePermissions>();
+        Assert.Equal(new TablePermissions(writable, true, writer, writer, admin), permissions);
+    }
+
     private static Task<HttpResponseMessage> RequestAsync(
         HttpClient http, string method, CancellationToken ct, object? parameters = null) =>
         http.PostAsJsonAsync("mcp", new { jsonrpc = "2.0", id = 1, method, @params = parameters ?? new { } }, ct);
@@ -193,8 +216,13 @@ public sealed class ReadOnlyHttpIntegrationTests
     {
         using var response = await RequestAsync(http, "tools/list", ct);
         using var document = await ParseAsync(response, ct);
-        return document.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
-            .Select(tool => tool.GetProperty("name").GetString()!).ToArray();
+        var catalog = document.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().ToArray();
+        foreach (var name in new[] { "list_tables", "list_views", "describe_table" })
+        {
+            var item = Assert.Single(catalog, t => t.GetProperty("name").GetString() == name);
+            Assert.True(item.GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
+        }
+        return catalog.Select(tool => tool.GetProperty("name").GetString()!).ToArray();
     }
 
     private static async Task<JsonDocument> ParseAsync(HttpResponseMessage response, CancellationToken ct)

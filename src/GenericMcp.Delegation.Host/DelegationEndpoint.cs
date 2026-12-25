@@ -64,8 +64,10 @@ internal static class DelegationEndpoint
                 if (redeem)
                 {
                     var peer = context.Connection.ClientCertificate?.GetNameInfo(X509NameType.DnsName, false);
-                    var token = await service.Redeem(req, body, peer ?? "", ct);
+                    var (token, readOnly) = await service.Redeem(req, body, peer ?? "", ct);
                     message.Headers.Authorization = new("Bearer", token);
+                    // This header can only narrow the Supabase principal. Never copy it from ingress.
+                    if (readOnly) message.Headers.Add("X-Mcp-Read-Only", "true");
                 }
                 else
                 {
