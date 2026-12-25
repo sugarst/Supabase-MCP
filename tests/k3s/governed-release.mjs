@@ -2,11 +2,13 @@
 import assert from 'node:assert/strict';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {inputs,releases,writeBundle} from '../../tools/GenericMcp.Catalog/business.mjs';
+import {inputs,partners,releases,writeBundle} from '../../tools/GenericMcp.Catalog/business.mjs';
 import {activation,planDelivery} from '../../tools/GenericMcp.Catalog/delivery.mjs';
 import {implementation} from '../../tools/GenericMcp.Catalog/implementation.mjs';
 
-const [destination,commit] = process.argv.slice(2);
+const [destination,commit,profile='business'] = process.argv.slice(2);
+assert(['business','partners'].includes(profile));
+const external = profile==='partners';
 const read = file=>JSON.parse(readFileSync(resolve(destination,file),'utf8').replace(/^\uFEFF/,''));
 const base = read('images.json'), refs = read('refs.json');
 const proofs = read('proofs.json'), sdk = read('locks.json');
@@ -14,7 +16,7 @@ const owner = read('owner.json');
 assert(/^mcp-verify-m4-[a-f0-9]{8}$/.test(owner.name));
 assert(/^[a-f0-9]{40}$/.test(commit));
 const digest = ref=>ref.split('@')[1];
-for (const key of ['a','b','inventory','generic']) {
+for (const key of ['a','b','inventory','generic',...external?['partner']:[]]) {
   assert(/^[^@\s]+@sha256:[0-9a-f]{64}$/.test(refs[key]));
   assert.equal(digest(refs[key]),proofs[key].digest);
   assert(/^[0-9a-f]{40}$/.test(proofs[key].commit));
@@ -27,16 +29,16 @@ assert.deepEqual(Object.keys(proofs.a.files).sort(),Object.keys(proofs.b.files).
 assert.deepEqual(Object.keys(proofs.a.files).filter(k=>proofs.a.files[k]!==proofs.b.files[k]),['OrderMcp.Domain.dll']);
 const env = 'm4-isolated';
 let previous=null;
-for (const [i,revision] of [1,2,4].entries()) {
+for (const [i,revision] of (external?[1,5,6]:[1,2,4]).entries()) {
   // Deliberately stale platform lock on the next release, to prove the approved A is retained.
-  const images = {...base, generic:refs.generic, inventory:refs.inventory,
+  const images = {...base, partner:refs.partner, generic:refs.generic, inventory:refs.inventory,
     order:revision===4?base.order:refs.a, gateway:base.router};
-  const lock = Object.fromEntries(['generic','delegation','gateway','edge','postgrest','inventory','order']
+  const lock = Object.fromEntries(['generic','delegation','gateway','edge','postgrest','inventory','order',...external?['partner']:[]]
     .map(k=>[k,digest(images[k])]));
-  const {files}=releases(inputs(),lock).find(r=>r.revision===revision);
+  const {files}=releases(external?partners():inputs(),lock).find(r=>r.revision===revision);
   const directory = resolve(destination,'r'+revision);
   writeBundle(directory,files);
-  const request={directory,revision,previous,environment:env,profile:'business',
+  const request={directory,revision,previous,environment:env,profile,
     visibility:revision===1?{stock_items:true}:{}};
   const plan=planDelivery(request,lock,commit);
   const sql=activation(plan,{planSha256:plan.planSha256,businessApproval:'lab-business-'+owner.name,

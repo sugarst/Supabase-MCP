@@ -7,7 +7,7 @@ import {resolve} from 'node:path';
 import {parse,parseAllDocuments} from 'yaml';
 import {capacity,checkIsolation} from './isolation.mjs';
 import {z} from 'zod';
-import {inputs, inventoryOnly, releases} from './business.mjs';
+import {inputs, inventoryOnly, partners, releases} from './business.mjs';
 import {strictJson} from './sources.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -16,7 +16,7 @@ const reference = z.string().regex(/^[A-Za-z0-9._/-]{1,96}$/);
 const component = z.string().regex(/^[a-z][a-z0-9]{0,23}$/);
 const requestSchema = z.strictObject({
   environment:z.string().regex(/^[a-z][a-z0-9-]{0,47}$/),
-  profile:z.enum(['business','inventory-only']),
+  profile:z.enum(['business','inventory-only','partners']),
   revision:z.int().positive(),
   directory:z.string().min(1),
   previous:z.strictObject({directory:z.string().min(1),manifestSha256:digest}).nullable(),
@@ -152,7 +152,7 @@ export function difference(previous,current) {
 
 export function planDelivery(raw,images,commit,dirty=false) {
   const request = requestSchema.parse(raw);
-  const input = request.profile==='inventory-only' ? inventoryOnly() : inputs();
+  const input = ({business:inputs,'inventory-only':inventoryOnly,partners})[request.profile]();
   const builds = releases(input,lock.parse(images));
   assert.deepEqual(builds,releases(input,images),'non-reproducible release');
   const expected = builds.find(b=>b.revision===request.revision);
@@ -171,6 +171,14 @@ export function planDelivery(raw,images,commit,dirty=false) {
       canonical(pairs(previous))!==canonical(pairs(current))) {
     for (const key of ['generic','delegation','gateway','edge','postgrest'])
       assert.equal(current.images[key],previous.images[key],'shared image changed during service transition: '+key);
+  }
+  if (previous && request.profile==='partners') {
+    assert.deepEqual(current.generic,previous.generic,'partner cannot change data projection');
+    assert.deepEqual(request.visibility,{},'partner cannot change data visibility');
+    for (const {name} of current.identity.workloads) {
+      if (previous.identity.workloads.some(w=>w.name===name))
+        assert.equal(current.images[name],previous.images[name],'unrelated workload changed: '+name);
+    }
   }
   for (const [table,enabled] of Object.entries(request.visibility)) {
     assert(Object.hasOwn(current.generic.tables,table) ||

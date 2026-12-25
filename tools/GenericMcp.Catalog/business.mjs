@@ -57,6 +57,29 @@ export function inputs() {
     src.registry.services.generic,src.route.securityPolicy.oauth.audiences,direct,entryScope,tables,src.sdk);
 }
 
+// The protected registry, never an uploaded archive, selects names, capabilities and rollout order.
+export function partners(load = file => readFileSync(resolve(output,file))) {
+  const input = inputs();
+  const registry = z.strictObject({
+    version:z.literal(1),
+    registrations:z.array(contract.extend({snapshotSha256:z.string().regex(/^[a-f0-9]{64}$/)})).min(1),
+    releases:plan.shape.releases
+  }).parse(approved('partners.v1.json'));
+  const profiles = z.record(service,z.literal('read-v1')).parse(approved('isolation-services.json'));
+  for (const {snapshotSha256,...registration} of registry.registrations) {
+    const name = registration.service;
+    assert(!input.snapshots.has(name) && Object.hasOwn(profiles,name),'duplicate or unapproved partner');
+    const bytes = load(name+'.json');
+    assert(bytes.length <= 1024*1024 && sha(bytes)===snapshotSha256,'partner SDK evidence drift');
+    const snapshot = strictJson(bytes.toString('utf8'),name);
+    bind(input.policy,registration,snapshot);
+    input.snapshots.set(name,snapshot);
+    input.spec.contracts.push({...registration,isolation:profiles[name]});
+  }
+  input.spec.releases = registry.releases;
+  return input;
+}
+
 // Standalone platform: no frozen sample, legacy rules, business keys or reference database required.
 export function inventoryOnly() {
   const entryScope = 'generic.read';

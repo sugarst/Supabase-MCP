@@ -8,10 +8,14 @@ using GenericMcp.Core.RateLimiting;
 
 namespace BusinessMcp;
 
-public static class WorkloadHost
+public static partial class WorkloadHost
 {
     public static void Run(WebApplicationBuilder builder, Workload workload,
         Action<IServiceCollection> register, string? legacyKey = null)
+        => Start(builder, workload, register, legacyKey, null);
+
+    private static void Start(WebApplicationBuilder builder, Workload workload,
+        Action<IServiceCollection> register, string? legacyKey, ReadSuite? suite)
     {
         if (builder.Configuration["SecretsDirectory"] is { } directory)
             builder.Configuration.AddKeyPerFile(directory, optional: false, reloadOnChange: false);
@@ -42,7 +46,7 @@ public static class WorkloadHost
         if (legacy != null && scoped != null)
             throw new InvalidOperationException("Configure exactly one audit path.");
         var auditKey = scoped ?? legacy;
-        if (auditKey is not { Length: 64 } || !auditKey.All(char.IsAsciiHexDigit))
+        if (suite == null && (auditKey is not { Length: 64 } || !auditKey.All(char.IsAsciiHexDigit)))
             throw new InvalidOperationException("An independent audit workload key is required.");
         builder.Services.AddSingleton<LoggingAuditSink>();
         var tls = config["Delegation:CertificateDirectory"];
@@ -58,8 +62,6 @@ public static class WorkloadHost
         }
         builder.Services.AddHttpClient("audit", http => http.BaseAddress = endpoint)
             .ConfigurePrimaryHttpMessageHandler(WorkloadHandler);
-        builder.Services.AddSingleton<IAuditSink>(sp => new WorkloadAuditSink(sp.GetRequiredService<IHttpClientFactory>(),
-            sp.GetRequiredService<LoggingAuditSink>(), workload, auditKey, legacy != null));
         var limits = config.GetSection(RateLimitOptions.SectionName).Get<RateLimitOptions>() ?? new();
         limits.Validate();
         if (!limits.Enabled)
@@ -72,13 +74,23 @@ public static class WorkloadHost
         if (string.IsNullOrWhiteSpace(exchangeClient) || workloadKey is not { Length: 64 }
             || !workloadKey.All(char.IsAsciiHexDigit) || workloadKey.Equals(auditKey, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Configure an exchange client and an independent workload credential.");
-        builder.Services.AddSingleton(workload);
-        builder.Services.AddHttpClient<SingleReadClient>(http =>
-            {
-                http.BaseAddress = endpoint;
-                http.DefaultRequestHeaders.Add($"X-{workload.Service}-Workload", workloadKey);
-            })
-            .ConfigurePrimaryHttpMessageHandler(WorkloadHandler);
+        void ConfigureRead(HttpClient http)
+        {
+            http.BaseAddress = endpoint;
+            http.DefaultRequestHeaders.Add($"X-{workload.Service}-Workload", workloadKey);
+        }
+        if (suite is null)
+        {
+            builder.Services.AddSingleton<IAuditSink>(sp => new WorkloadAuditSink(sp.GetRequiredService<IHttpClientFactory>(),
+                sp.GetRequiredService<LoggingAuditSink>(), workload, auditKey!, legacy != null));
+            builder.Services.AddSingleton(workload);
+            builder.Services.AddHttpClient<SingleReadClient>(ConfigureRead).ConfigurePrimaryHttpMessageHandler(WorkloadHandler);
+        }
+        else
+        {
+            suite.ConfigureAudit(builder.Services, config, workloadKey);
+            builder.Services.AddHttpClient(ReadSuite.Client, ConfigureRead).ConfigurePrimaryHttpMessageHandler(WorkloadHandler);
+        }
         register(builder.Services);
         var app = builder.Build();
         app.Use(async (context, next) =>

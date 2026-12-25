@@ -1,0 +1,8 @@
+{
+  "service":"partner",
+  "scope":"partner.check",
+  "tools":[
+    {"name":"order_seen","from":"orderId","target":"get_orders","to":"id","maxCalls":1,"readOnly":true},
+    {"name":"stock_seen","from":"itemId","target":"get_stock_items","to":"id","maxCalls":1,"readOnly":true}
+  ]
+}
