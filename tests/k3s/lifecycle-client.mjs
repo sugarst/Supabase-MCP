@@ -90,6 +90,10 @@ async function execute() {
             await control('during-replace',[[peer,j]]);
         } finally { await recovery; }
         await check(target,i,c.tools[i].expected);
+        // Start the first wave like all following waves. The M0 lab uses an 80s
+        // data token with a 60s refresh lead. Mixing the replacement and outage
+        // probes can split a nested grant across generations and share a rate bucket.
+        await delay(62000);
         await step('stop',events);
         for (let wave=0;wave<4;wave++) {
             if (wave) await delay(62000);

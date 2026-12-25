@@ -425,7 +425,9 @@ def run_client(values, baseline, *, profile='m0', steps=STEPS, handle=control, s
           "require('fs').writeFileSync('/tmp/m0.mjs', require('fs').readFileSync(0))", data=source)
     with subprocess.Popen(["kubectl", "-n", lab.ns, "exec", "-i", "deploy/client", "--", "node", "/tmp/m0.mjs"],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as proc:
-        timer = threading.Timer(280, proc.kill)
+        # The isolated fault scenario includes four fixed one-minute cooldowns.
+        timeout = 420 if profile == "m2" and scenario and values.get("probe") and values["probe"].get("stage") == "fault" else 280
+        timer = threading.Timer(timeout, proc.kill)
         timer.start()
         try:
             for expected in (*steps, "done"):
