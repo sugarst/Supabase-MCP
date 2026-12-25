@@ -22,6 +22,7 @@ for (const solution of ['GenericMcp.slnx', 'samples/OrderMcp/OrderMcp.slnx', 'sa
     '--filter', 'FullyQualifiedName~CatalogSnapshot']);
 }
 run(process.execPath, [join(import.meta.dirname, 'check.mjs')]);
+run(process.execPath, [join(import.meta.dirname, 'baseline.mjs')]);
 run(process.execPath, ['--test', join(import.meta.dirname, 'catalog.test.mjs'), join(import.meta.dirname, 'business.test.mjs'), join(import.meta.dirname, 'delivery.test.mjs')]);
 run(process.execPath, [join(import.meta.dirname, 'business.mjs')]);
 run(process.execPath, [join(import.meta.dirname, 'business.mjs'), '--inventory-only']);

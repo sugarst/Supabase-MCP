@@ -239,6 +239,13 @@ for (const {revision,files,policy} of builds) {
     const env = name=>Object.fromEntries(pod(name).containers.find(c=>c.name===name).env.map(e=>[e.name,e.value??e.valueFrom]));
     const mounted = (name,volume,file)=>one('ConfigMap',pod(name).volumes.find(v=>v.name===volume).configMap.name).data[file];
     const client = (await import(pathToFileURL(resolve(dir,'relay.mjs')))).clientPolicy();
+    assert(files['Start-WorkBuddy.ps1'].includes("'discover.mjs'"));
+    for (const script of ['discover.mjs','oauth.mjs','relay.mjs']) {
+      assert(manifest.sha256[script]);
+      for (const [,dependency] of files[script].matchAll(/from ['"]\.\/([^'"]+)['"]/g))
+        assert(manifest.sha256[dependency], 'missing standalone client dependency '+dependency);
+    }
+    assert.equal(typeof (await import(pathToFileURL(resolve(dir,'oauth.mjs')))).discover,'function');
     const included = revision===2 || revision===4;
     assert.equal(client.tools.includes(business),included);
     assert(client.tools.includes('generic__get_stock_items'));

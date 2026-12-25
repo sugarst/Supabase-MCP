@@ -59,6 +59,7 @@ jobs:
         run: |
           npm --prefix tools/GenericMcp.Catalog ci --ignore-scripts --no-fund --no-audit
           node tools/GenericMcp.Catalog/check.mjs
+          node tools/GenericMcp.Catalog/baseline.mjs
           node tools/GenericMcp.Catalog/check-overlays.mjs
           npm --prefix tools/GenericMcp.Catalog test
           node tools/GenericMcp.Catalog/business.mjs

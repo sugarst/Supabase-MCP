@@ -1,0 +1,19 @@
+{
+  "commit": "48fdc81eec51cd62ee6c36ab614efef7ba8cb4c7",
+  "snapshots": {
+    "generic.json": "7e8ee480a0b677e9a4563a23504d23b0d8148ae7ff31033b8d42c904a8c85de7",
+    "generic-extended.json": "7e8ee480a0b677e9a4563a23504d23b0d8148ae7ff31033b8d42c904a8c85de7",
+    "order.json": "d0921ae178a0b86a2e1c84538b57f8c6ff9a5273baeae834ff28dc312eff2077",
+    "inventory.json": "76bd49687e255bf855e07dd8ace258cdb97a0fa4a8093b6d9cbe4b74a4b4706d",
+    "stock.json": "c5f1bff77b9d828be592e5b8d327ef8fa6cdfdf4901e1b9c70acf06e75841681",
+    "discovery.json": "cd2bfeaf571cfe8f59e02aebf7705358b38cb9ada8d1b11bf3dccced3196352b",
+    "delegation.json": "74a847cf7f9225482494074dcacf5f1147b753bfd343981d60ccba7f78bc60f8"
+  },
+  "contracts": {
+    "catalog/business/services.json": "fe69971fa6c5991a8c7736e8f07429c27c2368d7cf0418789e4e62d5033961fa",
+    "catalog/business/inventory.v1.json": "76bd49687e255bf855e07dd8ace258cdb97a0fa4a8093b6d9cbe4b74a4b4706d",
+    "catalog/business/check_stock.result.v1.json": "ce4940ec46ee13ecabeb197ccbbad01411945381b931b89d11d03c2a50a332fc",
+    "catalog/stock-items.example.json": "eca3ec9eac1df19f8a9fe81faf6bbbb7b7ad922a8ba7c81063a3f6cb1a8ebad1",
+    "catalog/phase2-readonly.json": "86727b0e92dce393b6908fe1fff6ffa16a8e3d9f2a3cfa85089523560c9e6113"
+  }
+}

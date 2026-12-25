@@ -225,6 +225,9 @@ export function releases(input, images) {
       ...routeAndProxy(services,tools,scopes),'policies.yaml':policies(names)
     };
     render(files,names,pairs,images);
+    // Optional WorkBuddy discovery must work from the standalone release archive.
+    for (const script of ['discover.mjs','oauth.mjs'])
+      files[script] = read('tools/workbuddy/'+script);
     for (const script of ['relay.mjs','Start-WorkBuddy.ps1']) {
       const source = read('tools/workbuddy/'+script);
       const path = '../../catalog/releases/phase2-readonly-v1/workbuddy.json';
