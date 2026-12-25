@@ -165,7 +165,7 @@ Generic Host 支持按配置注册受控 SQL、通用导出、存储桶和文件
 | --- | --- | --- |
 | `GenericMcp.Core` | 可独立打包的 .NET 公共库，提供身份抽象、元数据、工具执行守卫、审计、限流和确认机制 | [Core 说明](../src/GenericMcp.Core/README.md)、[SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) |
 | `GenericMcp.Tools` | 实现发现工具、生成的表工具、导出及写入执行器 | [DiscoveryTools](../src/GenericMcp.Tools/DiscoveryTools.cs)、[OrdersTools](../src/GenericMcp.Tools/Generated/OrdersTools.cs) |
-| `GenericMcp.Host` | ASP.NET Core 服务宿主，注册和过滤工具，接入数据源、实时授权和审计 | [McpEndpoints](../src/GenericMcp.Host/McpEndpoints.cs)、[ToolRoles](../src/GenericMcp.Host/ToolRoles.cs) |
+| `GenericMcp.Host` | ASP.NET Core 服务宿主，注册和过滤工具，接入数据源、实时授权和审计 | [McpEndpoints](../src/GenericMcp.Host/McpEndpoints.cs)、[ToolCatalog](../src/GenericMcp.Host/ToolCatalog.cs)、[CatalogAuthorization](../src/GenericMcp.Host/CatalogAuthorization.cs) |
 | `GenericMcp.Generator` | 开发期读取获批结构，生成强类型模型和表工具，产物随服务编译发布 | [生成器](../tools/GenericMcp.Generator)、[生成产物说明](../src/GenericMcp.Tools/Generated/README.md) |
 | `GenericMcp.Delegation.Host` | 独立的 .NET 10 服务，处理登录绑定、委托签发、兑换与凭据刷新 | [Delegation](../src/GenericMcp.Delegation.Host/Delegation.cs)、[委托策略](../src/GenericMcp.Delegation.Host/Settings.cs) |
 
@@ -188,6 +188,8 @@ Generic Host 支持按配置注册受控 SQL、通用导出、存储桶和文件
 
 目前工具名分别出现在委托服务、网关和本机连接程序中。新增表时只更新其中一处，就可能出现“工具已生成，但网关不可见”或“目录可见，但调用被拒绝”。
 
-第一步已建立 [8 项工具的统一登记清单](../catalog/phase2-readonly.json)，通过 [离线差异检查](Generic-MCP-只读工具契约与差异检查.md) 比较 SDK 描述、调用样例、委托、网关和客户端配置。当前清单只用于验收。后续再由获批清单生成各层配置并接入运行时授权。
+第一步已建立 [8 项工具的统一登记清单](../catalog/phase2-readonly.json)，通过 [离线差异检查](Generic-MCP-只读工具契约与差异检查.md) 比较 SDK 描述、调用样例、委托、网关和客户端配置。冻结清单用于验收。
+
+第二步已在 Generic Host 统一目录、调用、表权限和内部能力查询。生成工具显式选择批准列，新表可通过[只读资源清单与列投影](Generic-MCP-统一授权与列投影.md)按操作限定读取范围。内部能力查询默认关闭。下一步由委托和网关联动执行入口限制。
 
 具体设计见 [Generic MCP 业务解耦与统一工具登记授权技术方案](Generic-MCP-业务解耦与统一工具登记授权技术方案.md)。方案以库存表和库存核对服务为例，说明接入流程、订单特例迁移、权限撤销和验收标准。

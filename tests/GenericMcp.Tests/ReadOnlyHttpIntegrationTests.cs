@@ -16,7 +16,7 @@ using Microsoft.Extensions.Options;
 
 namespace GenericMcp.Tests;
 
-public sealed class ReadOnlyHttpIntegrationTests
+public sealed partial class ReadOnlyHttpIntegrationTests
 {
     // Exercise production registration, HTTP filters and serialization with a synthetic data source.
     [Theory]
@@ -92,8 +92,13 @@ public sealed class ReadOnlyHttpIntegrationTests
         if (Environment.GetEnvironmentVariable("MCP_CATALOG_OUTPUT") is { Length: > 0 } output)
         {
             Directory.CreateDirectory(output);
+            var authorization = app.Services.GetRequiredService<ToolCatalog>().Entries.ToDictionary(t => t.Name, t => new
+            {
+                operation = t.Operation.StartsWith("metadata.", StringComparison.Ordinal) ? "metadata" : t.Operation,
+                resource = t.Table == null ? "public" : "public." + t.Table
+            });
             await File.WriteAllTextAsync(Path.Combine(output, extended ? "generic-extended.json" : "generic.json"),
-                JsonSerializer.Serialize(new { tools, samples }), ct);
+                JsonSerializer.Serialize(new { tools, samples, authorization }), ct);
         }
     }
 
@@ -326,7 +331,7 @@ public sealed class ReadOnlyHttpIntegrationTests
         public bool Exposed { get; set; } = true;
         public bool Writable { get; set; }
         public bool Sample { get; init; }
-        private ColumnInfo[] Columns => !Sample ? [] :
+        private ColumnInfo[] Columns =>
         [
             new("id", "uuid", false, true, null), new("user_id", "uuid", false, false, null),
             new("tenant_id", "text", true, false, null), new("status", "text", false, false, null),

@@ -120,15 +120,19 @@ if (features.Extended)
         builder.Services.AddSingleton<WriteToolExecutor>();
     }
 }
-builder.Services.AddToolCatalog(features);
+var catalog = builder.Configuration["Catalog:File"] is { } file
+    ? ReadCatalog.Parse(File.ReadAllText(file)) : null;
+builder.Services.AddToolCatalog(features, catalog);
 
 var app = builder.Build();
+app.UseCapabilities();
 var audit = app.Services.GetRequiredService<IAuditSink>();
 app.UseWorkloadAudit(audit);
 var pathBase = builder.Configuration["Mcp:PathBase"]?.TrimEnd('/') ?? "";
 if (pathBase.Length > 0 && (!pathBase.StartsWith('/') || pathBase.Length == 1 ||
     !pathBase.Skip(1).All(c => char.IsAsciiLetterOrDigit(c) || c == '-')))
     throw new InvalidOperationException("Mcp:PathBase 必须是单段路径，例如 /extended。");
+var registered = app.Services.GetRequiredService<ToolCatalog>().Entries.Select(t => t.Operation).ToHashSet();
 app.MapGet(pathBase + "/healthz", () => Results.Ok(new
 {
     status = "ok",
@@ -136,14 +140,14 @@ app.MapGet(pathBase + "/healthz", () => Results.Ok(new
     supabaseTokenValidation = auth.Mode == AuthMode.Supabase ? auth.Supabase.TokenValidation.ToString() : null,
     features = new
     {
-        crudRead = features.Crud.Read,
-        crudWrite = features.Extended && features.Crud.Write,
-        runSql = features.Extended && features.RunSql,
-        exportCsv = features.Crud.Read && features.ExportCsv,
-        exportTableCsv = features.Extended && features.RunSql && features.ExportCsv,
-        storage = features.Extended && features.StorageBuckets.Length > 0,
-        functions = features.Extended && features.ReadOnlyFunctions.Length > 0,
-        adminTools = features.Extended && features.AdminTools
+        crudRead = registered.Overlaps(["row.get", "row.list", "row.count", "row.export"]),
+        crudWrite = registered.Overlaps(["row.insert", "row.update", "row.delete"]),
+        runSql = registered.Contains("sql.read"),
+        exportCsv = registered.Contains("row.export"),
+        exportTableCsv = registered.Contains("sql.export"),
+        storage = registered.Contains("storage.buckets"),
+        functions = registered.Contains("function.read"),
+        adminTools = registered.Contains("directory.read")
     }
 }));
 app.MapAuthenticatedMcp(pathBase + "/mcp");

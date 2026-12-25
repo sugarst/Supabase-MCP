@@ -19,6 +19,7 @@ namespace GenericMcp.Tools.Generated;
 
 /// <summary>订单表：记录客户下单信息</summary>
 [McpServerToolType]
+[GeneratedTableContract(TableName, Projection, "id", null)]
 public sealed class OrdersTools(
     IPostgrestTableGateway tables,
     ICurrentPrincipalAccessor principalAccessor,
@@ -30,8 +31,9 @@ public sealed class OrdersTools(
     private const int MaxLimit = 1000;
 
     private const string TableName = "orders";
+    private const string Projection = "id,user_id,tenant_id,status,amount,created_at";
 
-    [GeneratedTableRead(TableName)]
+    [GeneratedTableTool("row.list")]
     [McpServerTool(Name = "list_orders", ReadOnly = true)]
     [Description("列出 orders 表记录（受 RLS 约束）。订单表：记录客户下单信息")]
     public async Task<string> ListOrders(
@@ -61,7 +63,7 @@ public sealed class OrdersTools(
                 var rows = await tables.GetAsync<OrdersRow>(
                     t =>
                     {
-                        IPostgrestTable<OrdersRow> q = t;
+                        IPostgrestTable<OrdersRow> q = t.Select(Projection);
                         if (id is not null)
                         {
                             q = q.Filter("id", Constants.Operator.Equals, id.Value);
@@ -96,7 +98,7 @@ public sealed class OrdersTools(
             ct);
     }
 
-    [GeneratedTableRead(TableName)]
+    [GeneratedTableTool("row.count")]
     [McpServerTool(Name = "count_orders", ReadOnly = true)]
     [Description("统计 orders 表当前用户可见的记录数（受 RLS 约束）。订单表：记录客户下单信息")]
     public async Task<string> CountOrders(CancellationToken ct = default)
@@ -113,13 +115,13 @@ public sealed class OrdersTools(
             action: async innerCt =>
             {
                 await EnsureExposedAsync(innerCt);
-                var count = await tables.CountAsync<OrdersRow>(t => t, principal.RawToken, innerCt);
+                var count = await tables.CountAsync<OrdersRow>(t => t.Select(Projection), principal.RawToken, innerCt);
                 return JsonSerializer.Serialize(new { count });
             },
             ct);
     }
 
-    [GeneratedTableRead(TableName)]
+    [GeneratedTableTool("row.get")]
     [McpServerTool(Name = "get_orders", ReadOnly = true)]
     [Description("按主键 id 获取 orders 表单条记录（受 RLS 约束）。订单表：记录客户下单信息")]
     public async Task<string> GetOrders(Guid id, CancellationToken ct = default)
@@ -137,7 +139,7 @@ public sealed class OrdersTools(
             {
                 await EnsureExposedAsync(innerCt);
                 var rows = await tables.GetAsync<OrdersRow>(
-                    t => t.Filter("id", Constants.Operator.Equals, id).Limit(1),
+                    t => t.Select(Projection).Filter("id", Constants.Operator.Equals, id).Limit(1),
                     principal.RawToken,
                     innerCt);
 
@@ -146,7 +148,7 @@ public sealed class OrdersTools(
             ct);
     }
 
-    [GeneratedTableRead(TableName, IsExport = true)]
+    [GeneratedTableTool("row.export")]
     [McpServerTool(Name = "export_orders_csv", ReadOnly = true)]
     [Description("把 orders 表导出为 CSV 文本（受 RLS 约束）。订单表：记录客户下单信息")]
     public async Task<string> ExportOrdersCsv(int limit = 1000, CancellationToken ct = default)
@@ -172,7 +174,7 @@ public sealed class OrdersTools(
             action: async innerCt =>
             {
                 await EnsureExposedAsync(innerCt);
-                var rows = await tables.GetAsync<OrdersRow>(t => t.Limit(limit), principal.RawToken, innerCt);
+                var rows = await tables.GetAsync<OrdersRow>(t => t.Select(Projection).Limit(limit), principal.RawToken, innerCt);
                 return CsvWriter.Write(
                     ["id", "user_id", "tenant_id", "status", "amount", "created_at"],
                     rows.Select(row => (IReadOnlyList<string?>)new string?[]
@@ -188,7 +190,7 @@ public sealed class OrdersTools(
             ct);
     }
 
-    [GeneratedTableWrite(TableName)]
+    [GeneratedTableTool("row.insert")]
     [McpServerTool(Name = "insert_orders")]
     [Description("向 orders 表插入一条记录（需用户确认；仅发送已提供的字段）。订单表：记录客户下单信息")]
     public async Task<string> InsertOrders(
@@ -258,7 +260,7 @@ public sealed class OrdersTools(
             ct);
     }
 
-    [GeneratedTableWrite(TableName)]
+    [GeneratedTableTool("row.update")]
     [McpServerTool(Name = "update_orders")]
     [Description("按主键 id 更新 orders 表记录（需用户确认；仅更新已提供的字段）。订单表：记录客户下单信息")]
     public async Task<string> UpdateOrders(
@@ -328,7 +330,7 @@ public sealed class OrdersTools(
             ct);
     }
 
-    [GeneratedTableWrite(TableName)]
+    [GeneratedTableTool("row.delete")]
     [McpServerTool(Name = "delete_orders")]
     [Description("按主键 id 删除 orders 表记录（需用户确认；删除后不可恢复）。订单表：记录客户下单信息")]
     public async Task<string> DeleteOrders(

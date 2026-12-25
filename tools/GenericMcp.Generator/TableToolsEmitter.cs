@@ -53,12 +53,17 @@ internal static class TableToolsEmitter
         }
 
         sb.Append("[McpServerToolType]\n");
+        sb.Append("[GeneratedTableContract(TableName, Projection, ")
+            .Append(plan.SinglePrimaryKey is { } key ? $"\"{key.ColumnName}\"" : "null").Append(", ")
+            .Append(plan.CatalogRelease is { } release ? $"\"{release}\"" : "null").Append(")]\n");
         sb.Append("public sealed class ").Append(ClassName(plan)).Append("(\n");
         sb.Append("    ").Append(string.Join(",\n    ", dependencies)).Append(")\n");
         sb.Append("{\n");
         sb.Append("    private const int MaxLimit = 1000;\n\n");
         sb.Append("    private const string TableName = \"")
-          .Append(Naming.EscapeStringLiteral(plan.TableName)).Append("\";\n\n");
+          .Append(Naming.EscapeStringLiteral(plan.TableName)).Append("\";\n");
+        sb.Append("    private const string Projection = \"")
+          .Append(string.Join(",", plan.Columns.Select(c => c.ColumnName))).Append("\";\n\n");
 
         EmitListTool(sb, plan, modelClass);
         EmitCountTool(sb, plan, modelClass);
@@ -111,7 +116,7 @@ internal static class TableToolsEmitter
         parameters.AddRange(plan.Columns.Select(FilterParameter));
         parameters.Add("CancellationToken ct = default");
 
-        sb.Append("    [GeneratedTableRead(TableName)]\n");
+        sb.Append("    [GeneratedTableTool(\"row.list\")]\n");
         sb.Append("    [McpServerTool(Name = \"list_").Append(plan.TableName).Append("\", ReadOnly = true)]\n");
         sb.Append("    [Description(\"")
           .Append(Naming.EscapeStringLiteral(Describe($"列出 {plan.TableName} 表记录（受 RLS 约束）。", plan.Comment)))
@@ -134,7 +139,7 @@ internal static class TableToolsEmitter
         sb.Append("                var rows = await tables.GetAsync<").Append(modelClass).Append(">(\n");
         sb.Append("                    t =>\n");
         sb.Append("                    {\n");
-        sb.Append("                        IPostgrestTable<").Append(modelClass).Append("> q = t;\n");
+        sb.Append("                        IPostgrestTable<").Append(modelClass).Append("> q = t.Select(Projection);\n");
 
         foreach (var column in plan.Columns)
         {
@@ -164,7 +169,7 @@ internal static class TableToolsEmitter
     {
         var paramType = primaryKey.ClrType;
 
-        sb.Append("    [GeneratedTableRead(TableName)]\n");
+        sb.Append("    [GeneratedTableTool(\"row.get\")]\n");
         sb.Append("    [McpServerTool(Name = \"get_").Append(plan.TableName).Append("\", ReadOnly = true)]\n");
         sb.Append("    [Description(\"")
           .Append(Naming.EscapeStringLiteral(
@@ -186,7 +191,7 @@ internal static class TableToolsEmitter
         sb.Append("            {\n");
         sb.Append("                await EnsureExposedAsync(innerCt);\n");
         sb.Append("                var rows = await tables.GetAsync<").Append(modelClass).Append(">(\n");
-        sb.Append("                    t => t.Filter(\"")
+        sb.Append("                    t => t.Select(Projection).Filter(\"")
           .Append(Naming.EscapeStringLiteral(primaryKey.ColumnName))
           .Append("\", Constants.Operator.Equals, ")
           .Append(primaryKey.ParamName)
@@ -201,7 +206,7 @@ internal static class TableToolsEmitter
 
     private static void EmitCountTool(StringBuilder sb, TablePlan plan, string modelClass)
     {
-        sb.Append("    [GeneratedTableRead(TableName)]\n");
+        sb.Append("    [GeneratedTableTool(\"row.count\")]\n");
         sb.Append("    [McpServerTool(Name = \"count_").Append(plan.TableName).Append("\", ReadOnly = true)]\n");
         sb.Append("    [Description(\"")
           .Append(Naming.EscapeStringLiteral(
@@ -221,7 +226,7 @@ internal static class TableToolsEmitter
         sb.Append("            {\n");
         sb.Append("                await EnsureExposedAsync(innerCt);\n");
         sb.Append("                var count = await tables.CountAsync<").Append(modelClass)
-          .Append(">(t => t, principal.RawToken, innerCt);\n");
+          .Append(">(t => t.Select(Projection), principal.RawToken, innerCt);\n");
         sb.Append("                return JsonSerializer.Serialize(new { count });\n");
         sb.Append("            },\n");
         sb.Append("            ct);\n");
@@ -230,7 +235,7 @@ internal static class TableToolsEmitter
 
     private static void EmitExportTool(StringBuilder sb, TablePlan plan, string modelClass)
     {
-        sb.Append("    [GeneratedTableRead(TableName, IsExport = true)]\n");
+        sb.Append("    [GeneratedTableTool(\"row.export\")]\n");
         sb.Append("    [McpServerTool(Name = \"export_").Append(plan.TableName).Append("_csv\", ReadOnly = true)]\n");
         sb.Append("    [Description(\"")
           .Append(Naming.EscapeStringLiteral(
@@ -258,7 +263,7 @@ internal static class TableToolsEmitter
         sb.Append("            {\n");
         sb.Append("                await EnsureExposedAsync(innerCt);\n");
         sb.Append("                var rows = await tables.GetAsync<").Append(modelClass)
-          .Append(">(t => t.Limit(limit), principal.RawToken, innerCt);\n");
+          .Append(">(t => t.Select(Projection).Limit(limit), principal.RawToken, innerCt);\n");
         sb.Append("                return CsvWriter.Write(\n");
         sb.Append("                    [");
         sb.Append(string.Join(", ", plan.Columns.Select(c => $"\"{Naming.EscapeStringLiteral(c.ColumnName)}\"")));

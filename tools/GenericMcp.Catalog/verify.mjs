@@ -56,6 +56,11 @@ export function verify(src) {
     const actual = index(label, snapshot.tools, t => t.name);
     compare(label + '.tools', Object.fromEntries(members(service).map(t => [t.sdk.name, t.sdk])), actual);
     compare(label + '.samples', locals(service), sorted(Object.keys(snapshot.samples)));
+    if (service === 'generic') {
+      const expected = Object.fromEntries(members(service).map(t =>
+        [t.sdk.name, {operation: t.operation, resource: t.resource}]));
+      compare(label + '.authorization', expected, snapshot.authorization);
+    }
     for (const t of members(service)) {
       const name = t.sdk.name, sample = snapshot.samples[name];
       if (!sample) continue;

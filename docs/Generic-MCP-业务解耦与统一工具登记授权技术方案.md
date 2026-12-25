@@ -1,6 +1,8 @@
 # Generic MCP 业务解耦与统一工具登记授权技术方案
 
-> **第 1 步已实施离线契约冻结与差异检查。** 参见 [验收指南](Generic-MCP-只读工具契约与差异检查.md) 和 [v1 登记清单](../catalog/phase2-readonly.json)。代码基线为 [PR #7](https://github.com/sugarst/Supabase-MCP/pull/7) 合并后的 [`main · b740e5b`](https://github.com/sugarst/Supabase-MCP/commit/b740e5be8741182807e1ee5c8f98fc08d927ce8e)。现网行为见 [Generic MCP 专项介绍](Generic-MCP-专项介绍.md)。下文的目标架构、库存示例与数据库对象仍属设计，未切换运行时授权。
+> **第 1 步已实施离线契约冻结与差异检查。** 参见 [验收指南](Generic-MCP-只读工具契约与差异检查.md) 和 [v1 登记清单](../catalog/phase2-readonly.json)。代码基线为 [PR #7](https://github.com/sugarst/Supabase-MCP/pull/7) 合并后的 [`main · b740e5b`](https://github.com/sugarst/Supabase-MCP/commit/b740e5be8741182807e1ee5c8f98fc08d927ce8e)。现网行为见 [Generic MCP 专项介绍](Generic-MCP-专项介绍.md)。
+
+> **第 2 步已实现 [Generic 统一授权与列投影](Generic-MCP-统一授权与列投影.md)。** 库存表使用编译测试样例，内部能力查询默认关闭。尚未切换线上配置。网关、委托联动及后续数据库对象仍按下文规划推进。
 
 ## 1. 建议与完成标准
 
@@ -22,8 +24,8 @@
 
 | 链路 | 基线实现与限制 | 改造动作 |
 | --- | --- | --- |
-| 元数据与工具生成 | [SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) 检查 `public`、白名单、可见列和基础表 RLS。[生成器](../tools/GenericMcp.Generator/Program.cs) 生成强类型 C#，单列主键决定是否有 `get`。目前没有跨组件共享的机器可读契约 | 保留生成流程，同时输出工具描述。把生成物视为可替换的业务产物 |
-| 目录与授权 | [McpEndpoints](../src/GenericMcp.Host/McpEndpoints.cs) 分别注册发现、生成及扩展工具。非扩展模式下调用过滤器直接进入工具，生成方法另查白名单。[ToolRoles](../src/GenericMcp.Host/ToolRoles.cs) 对生成读取默认允许，部分权限靠拼接名称判断 | 所有模式共用授权判定，目录、调用和表权限使用同一登记。保留执行前的实时校验 |
+| 元数据与工具生成 | [SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) 检查 `public`、白名单、可见列和基础表 RLS。[生成器](../tools/GenericMcp.Generator/Program.cs) 生成强类型 C#，单列主键决定是否有 `get`。基线缺少共享的机器可读契约，现已冻结 8 项工具 | 保留生成流程，同时输出工具描述。把生成物视为可替换的业务产物 |
+| 目录与授权 | [McpEndpoints](../src/GenericMcp.Host/McpEndpoints.cs) 分别注册发现、生成及扩展工具。改造前非扩展模式下调用过滤器直接进入工具，生成方法另查白名单。[ToolRoles](../src/GenericMcp.Host/ToolRoles.cs) 对生成读取默认允许，部分权限靠拼接名称判断 | 第 2 步已在 [CatalogAuthorization](../src/GenericMcp.Host/CatalogAuthorization.cs) 统一判定，保留执行前的实时校验 |
 | 委托 | [Delegation](../src/GenericMcp.Delegation.Host/Delegation.cs) 固定 7 个读取名、3 个订单写入名和回执名。[Settings](../src/GenericMcp.Delegation.Host/Settings.cs) 单独处理 Order 密钥，按 `get_` 前缀及回执例外判定目标 | 将直接调用和业务委托都绑定到确切工具与策略版本。按服务解析密钥引用 |
 | 网关与部署 | [route.yaml](../deploy/k3s/phase2/route.yaml) 重复列出后端选择和授权规则。[gateway.conf](../deploy/k3s/phase2/gateway.conf)、[generic.conf](../deploy/k3s/phase2/generic.conf)、[网络策略](../deploy/k3s/phase2/policies.yaml) 和 [Kustomize](../deploy/k3s/phase2/kustomization.yaml) 显式配置 Order | 保留默认拒绝，用同一发布清单渲染路由、精确身份匹配、网络边界和工作负载资源 |
 | 业务审计 | [018](migrations/018_workload_audit.sql) 与 [021](migrations/021_workload_tools.sql) 已支持 `(service, tool)` 登记，[PostgresAuditSink](../src/GenericMcp.Host/PostgresAuditSink.cs) 已可写入多个服务。[入口](../src/GenericMcp.Host/WorkloadAuditIngress.cs) 仍兼容 `Audit:OrderIngressKey`，代理仍固定订单路径 | 复用现有表、触发器及事件格式，统一生成逐工具入口和登记差异，迁完再移除兼容分支 |
@@ -242,7 +244,7 @@ flowchart TB
 3. **生成并审查。** 隔离库白名单设 `exposed=true`、`allow_write=false`，目标库保留关闭状态。使用现有生成器做定向预览，连接由环境变量 `MCP_SCHEMA_CONNECTION_STRING` 注入。
 
 ```powershell
-dotnet run --project tools/GenericMcp.Generator -- --table stock_items --output artifacts/preview/stock
+dotnet run --project tools/GenericMcp.Generator -- --catalog catalog/stock-items.example.json --table stock_items --output artifacts/preview/stock
 ```
 
 4. **按批准的完整表集重建。** 预览不会清理旧表产物。正式构建从干净目录全量生成，核对模型、四个读取契约和列集合。禁止在只装有一张表的环境直接覆盖其他业务的生成目录。将工具与现有发现能力一起编译到 Generic，提交可复现的差异报告。
@@ -316,7 +318,7 @@ dotnet run --project tools/GenericMcp.Generator -- --table stock_items --output 
 | 顺序 | 建议拆分的 PR | 评审与退出条件 |
 | --- | --- | --- |
 | 1 | **冻结现有契约，生成只读登记快照**。新增 Schema、订单样例、工具描述导出和差异报告 | 不改变运行行为。对照实际 SDK、委托、网关和 WorkBuddy。能有意删掉一条路由或篡改一个字段使 CI 失败 |
-| 2 | **统一 Generic 授权**。改造生成器、列投影、目录、调用过滤、表权限和内部能力查询 | 增加库存表无需新增手写运行时代码。非扩展模式、缓存工具及隐藏列测试通过 |
+| 2 | **[统一 Generic 授权](Generic-MCP-统一授权与列投影.md)**。改造生成器、列投影、目录、调用过滤、表权限和内部能力查询 | 增加库存表无需新增手写运行时代码。非扩展模式、缓存工具及隐藏列测试通过 |
 | 3 | **委托与网关联动**。发布编译器生成直接和嵌套规则、代理、身份配置与客户端清单 | 先并行计算旧、新决策并记录差异，仍由旧规则执行。差异归零或逐项批准后切换，禁止将两套允许集合取并集 |
 | 4 | **业务接入与审计**。迁移 Order，复用 `review` 多工具用例，加入 Inventory，验证服务独立退出 | 接入前后公共镜像摘要不变。跨服务凭据、双端审计、撤销和回退验证通过 |
 | 5 | **拆分数据库和订单专用写入**。建立无订单基线，完成独立扩展包与旧配置迁移 | 无订单构建及全新部署通过，旧库可升级。公共代码中的订单专用路径清零，原可选写入单独验收 |
@@ -326,7 +328,7 @@ dotnet run --project tools/GenericMcp.Generator -- --table stock_items --output 
 
 ## 10. 验收矩阵
 
-以下是完整改造的验收要求。第 1 步仅覆盖 A01 中现有工具的离线校验与部分反例，未开展库存接入和集群演练。数量用于辅助核对，验收应逐项比较工具名、参数、权限和结果。
+以下是完整改造的验收要求。第 1 步仅覆盖 A01 中现有工具的离线校验与部分反例，第 2 步已使用生成的库存测试样例验证 Generic 单表和多表组合。真实库存数据库接入和集群演练尚未执行。数量用于辅助核对，验收应逐项比较工具名、参数、权限和结果。
 
 ### 10.1 示例身份与目录
 

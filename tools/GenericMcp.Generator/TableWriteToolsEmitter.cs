@@ -42,6 +42,7 @@ internal static class TableWriteToolsEmitter
 
         EmitHeader(
             sb,
+            "row.insert",
             toolName,
             $"向 {plan.TableName} 表插入一条记录（需用户确认；仅发送已提供的字段）。",
             plan,
@@ -107,6 +108,7 @@ internal static class TableWriteToolsEmitter
 
         EmitHeader(
             sb,
+            "row.update",
             toolName,
             $"按主键 {primaryKey.ColumnName} 更新 {plan.TableName} 表记录（需用户确认；仅更新已提供的字段）。",
             plan,
@@ -185,6 +187,7 @@ internal static class TableWriteToolsEmitter
 
         EmitHeader(
             sb,
+            "row.delete",
             toolName,
             $"按主键 {primaryKey.ColumnName} 删除 {plan.TableName} 表记录（需用户确认；删除后不可恢复）。",
             plan,
@@ -219,13 +222,14 @@ internal static class TableWriteToolsEmitter
 
     private static void EmitHeader(
         StringBuilder sb,
+        string operation,
         string toolName,
         string prefix,
         TablePlan plan,
         string methodName,
         List<string> parameters)
     {
-        sb.Append("    [GeneratedTableWrite(TableName)]\n");
+        sb.Append("    [GeneratedTableTool(\"").Append(operation).Append("\")]\n");
         sb.Append("    [McpServerTool(Name = \"").Append(toolName).Append("\")]\n");
         sb.Append("    [Description(\"")
           .Append(Naming.EscapeStringLiteral(Describe(prefix, plan.Comment)))

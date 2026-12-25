@@ -7,6 +7,8 @@
 >
 > [009](migrations/009_tool_rbac.sql) 的写策略只覆盖 `orders`。新表须单独定义属主、租户、运行时白名单和列授权，并为每种写操作添加限制性 RLS。通过 `mcp_private.permitted(array['writer'])` 限制新增和更新，删除使用 `mcp_private.permitted(array[]::text[])` 仅允许 admin。用默认用户、writer、admin 分别验证目录与调用，并确认共享 REST 无法直接写入。
 
+新表如需限制列或按操作配置读取权限，请先阅读[统一授权与列投影](Generic-MCP-统一授权与列投影.md)。在步骤 5 生成时传入 `--catalog`，Host 通过 `Catalog__File` 加载同一份只读清单。使用独立目录预览，避免全量生成清理旧表。
+
 先区分三个检查点。`list_tables` 和 `describe_table` 读取元数据，`tools/list` 列出已编译且有权使用的工具，实际行数据由 PostgREST 以用户身份查询。前两者成功，仍可能没有业务行权限。[SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) 固定读取 `public`，基础表需要在白名单中、开启 RLS 且对内省账号可见。`list_views` 只列白名单视图名，生成器不为视图生成 CRUD。
 
 ## 步骤 1：确认表已开启 RLS

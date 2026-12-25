@@ -44,7 +44,7 @@ npm --prefix tools/GenericMcp.Catalog run verify
 
 | 文件 | 数据来源和用途 |
 | --- | --- |
-| `generic.json`、`generic-extended.json` | [Generic HTTP 测试](../tests/GenericMcp.Tests/ReadOnlyHttpIntegrationTests.cs) 经真实注册、过滤和序列化得到两套工具描述及样例 |
+| `generic.json`、`generic-extended.json` | [Generic HTTP 测试](../tests/GenericMcp.Tests/ReadOnlyHttpIntegrationTests.cs) 经真实注册、过滤和序列化得到两套工具描述、样例及实际授权映射 |
 | `order.json` | [Order 测试](../samples/OrderMcp/OrderMcp.Tests/CatalogTests.cs) 复用服务的注册入口，通过 SDK 取目录并调用工具，捕获发往模拟下游的实际工具名和参数 |
 | `delegation.json` | [委托测试](../tests/GenericMcp.Delegation.Tests/ContractTests.cs) 从运行中的 .NET 代码导出直接读取名单。[HTTP 测试](../tests/GenericMcp.Delegation.Tests/HttpContractTests.cs) 另核对签发、兑换、入口 scope 和 pilot 限制 |
 | `report.json` | 校验器输出状态、清单摘要及差异。通过时列出全量工具名和无效参数样例数，失败时命令返回非零状态 |
@@ -58,6 +58,7 @@ CI 设置绝对路径 `MCP_CATALOG_OUTPUT`，让两套完整测试在同一作�
 | 检查范围 | 拦截示例 |
 | --- | --- |
 | 清单与 SDK | 重复名称、漏项、新工具、参数类型或默认值变化、只读提示变化、样例输出或拒绝用例变化 |
+| [Generic 授权](Generic-MCP-统一授权与列投影.md) | 两种配置下的授权证据缺失、操作与登记不符、资源指向其他表 |
 | 身份委托 | 直接名单不一致、错误受众或 scope、目标未获批、来源与目标不是必填 UUID、订单 ID 与下游请求不符 |
 | 网关 | `toolSelector` 与授权目标不一致、默认拒绝被移除、重复授权、pilot 条件放宽、转发头变化 |
 | 部署及审计 | 规则挂载错误、写入开关变化、旧版业务审计入口的路径或证书名称与登记不一致、018 初始化登记缺失 |

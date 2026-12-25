@@ -129,7 +129,8 @@ public class GeneratorTests
             plan, "GenericMcp.Tools.Generated", "GenericMcp.Tools.Generated.Models");
 
         Assert.Contains("WriteToolExecutor? writer = null", code);
-        Assert.Equal(3, code.Split("[GeneratedTableWrite(TableName)]").Length - 1);
+        foreach (var op in new[] { "insert", "update", "delete" })
+            Assert.Contains($"[GeneratedTableTool(\"row.{op}\")]", code);
         Assert.Contains("[McpServerTool(Name = \"insert_orders\")]", code);
         Assert.Contains("[McpServerTool(Name = \"update_orders\")]", code);
         Assert.Contains("[McpServerTool(Name = \"delete_orders\")]", code);
