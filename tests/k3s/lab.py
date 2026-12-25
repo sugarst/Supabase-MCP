@@ -11,19 +11,21 @@ Path = pathlib.Path
 out = Path("artifacts/p2lab")
 if not __debug__:
     raise SystemExit("Run without Python optimization. Tests require assertions.")
-images = {} if sys.argv[1:2]==["destroy"] else json.loads((out/"images.json").read_text(encoding="utf-8-sig"))
-state = out/"owner.json"
-if not os.getenv("KUBECONFIG") or not Path(os.environ["KUBECONFIG"]).is_file():
-    raise SystemExit("Set KUBECONFIG to one explicit file")
-action = sys.argv[1]
-if action == 'prepare':
-    if state.exists():
-        raise SystemExit("Lab already exists")
-    ns = "mcp-verify-" + secrets.token_hex(4)
-else:
-    ns = json.loads(state.read_text())["name"]
-    if not ns.startswith("mcp-verify-"):
-        raise SystemExit("Refusing non-lab namespace")
+# Importing helpers must not dispatch CLI actions or attach to another lab.
+action = sys.argv[1] if __name__ == "__main__" else None
+if action:
+    images = {} if action=="destroy" else json.loads((out/"images.json").read_text(encoding="utf-8-sig"))
+    state = out/"owner.json"
+    if not os.getenv("KUBECONFIG") or not Path(os.environ["KUBECONFIG"]).is_file():
+        raise SystemExit("Set KUBECONFIG to one explicit file")
+    if action == 'prepare':
+        if state.exists():
+            raise SystemExit("Lab already exists")
+        ns = "mcp-verify-" + secrets.token_hex(4)
+    else:
+        ns = json.loads(state.read_text())["name"]
+        if not ns.startswith("mcp-verify-"):
+            raise SystemExit("Refusing non-lab namespace")
 
 def k(*args, data=None, check=True):
     p = subprocess.run(["kubectl", "-n", ns, *args], input=data.encode() if isinstance(data,str) else data,
@@ -126,7 +128,7 @@ def start():
                      {"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},
                        "podSelector":{"matchLabels":{"k8s-app":"kube-dns"}}}],
                       "ports":[{"protocol":p,"port":53} for p in ["TCP","UDP"]]}]))
-def provision():
+def provision(configure_realm=None):
     if k("get","secret","bootstrap","--ignore-not-found","-o","name"):
         raise SystemExit("Refusing to regenerate an active lab's credentials")
     pki()
@@ -152,6 +154,8 @@ def provision():
     realm=json.loads(subprocess.check_output(["node","--input-type=module","-e",
         "import {configuration} from './tests/k3s/realm.mjs';let s='';for await(const c of process.stdin)s+=c;console.log(JSON.stringify(configuration(...JSON.parse(s))))"],
         input=json.dumps([s["admin"],s["exchange"]]).encode()))
+    if configure_realm:
+        configure_realm(realm)
     secret("realm",{"mcp-realm.json":json.dumps(realm)})
     kc=container("kc","kc",["/opt/keycloak/bin/kc.sh","start-dev","--import-realm"],dict(
         KC_HOSTNAME="https://api",KC_HTTP_ENABLED="true",JAVA_OPTS_KC_HEAP="-Xms64m -Xmx330m -XX:ActiveProcessorCount=2"),mem=900,cpu=130)
@@ -161,7 +165,7 @@ def provision():
     mount(client,"client-tls","/tls")
     deploy("client",[client],{})
 
-if action!="prepare" and k("get","namespace",ns,"-o","jsonpath={.metadata.uid}")!=json.loads(state.read_text())["uid"]:
+if action and action!="prepare" and k("get","namespace",ns,"-o","jsonpath={.metadata.uid}")!=json.loads(state.read_text())["uid"]:
     raise SystemExit("Lab UID mismatch")
 if action=="prepare": start()
 if action=="provision": provision()
@@ -228,7 +232,7 @@ grant create on database postgres to auth_admin;
 create role service_role nologin bypassrls;""")
     assert sql("select has_table_privilege('lab_identity','public.orders','SELECT') or has_table_privilege('authenticated','mcp_identity.credentials','SELECT')")=="f"
 
-def foundation():
+def foundation(auth_settings=None):
     s=read_secret("bootstrap")
     url="https://api/auth/v1"
     secret("auth-env",dict(GOTRUE_DB_DATABASE_URL="postgres://auth_admin:"+s["authdb"]+"@db:5432/postgres?search_path=auth&sslmode=require",
@@ -238,7 +242,7 @@ def foundation():
          GOTRUE_JWT_AUD="authenticated",GOTRUE_JWT_DEFAULT_GROUP_NAME="authenticated",
         GOTRUE_DB_MAX_POOL_SIZE="12",GOTRUE_DB_MAX_IDLE_POOL_SIZE="12",
         GOTRUE_DB_CONN_MAX_IDLE_TIME="5m",GOTRUE_DB_CONN_MAX_LIFETIME="30m",
-        GOTRUE_EXTERNAL_EMAIL_ENABLED="true",GOTRUE_MAILER_AUTOCONFIRM="true"),keys="auth-env",mem=160)
+        GOTRUE_EXTERNAL_EMAIL_ENABLED="true",GOTRUE_MAILER_AUTOCONFIRM="true", **(auth_settings or {})),keys="auth-env",mem=160)
     api=sidecar("api","""server {
  listen 8443 ssl;
  location /auth/v1/ {proxy_pass http://127.0.0.1:9778/;}
