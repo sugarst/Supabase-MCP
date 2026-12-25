@@ -11,7 +11,8 @@ public sealed partial class HttpContractTests
     private static ReleasePolicy Business => JsonSerializer.Deserialize<ReleasePolicy>(
         File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "business-policy.json")), ReleasePolicy.Json)!;
 
-    private static async Task<HttpFixture> Activate(int revision = 2, HttpFixture? previous = null, bool review = false)
+    private static async Task<HttpFixture> Activate(int revision = 2, HttpFixture? previous = null, bool review = false,
+        bool twoRows = false)
     {
         var file = Path.GetTempFileName();
         try
@@ -24,6 +25,10 @@ public sealed partial class HttpContractTests
                 Rules = profile.Rules.Where(r => (review || r.Service != "review") &&
                     (revision != 3 || r.Service != "inventory")).ToArray()
             };
+            if (twoRows)
+                profile = profile with { Rules = profile.Rules.Select(r => r.Service != "review" ? r :
+                    r.Tool == "review__visible" ? r with { Tool = "review__order_seen", From = "orderId" } :
+                    r with { Tool = "review__stock_seen", From = "itemId", Target = "get_stock_items", To = "id", Table = null }).ToArray() };
             await File.WriteAllTextAsync(file, JsonSerializer.Serialize(profile, ReleasePolicy.Json), Ct);
             var f = await Start(mode: "enforce", policy: file, previous: previous);
             if (previous == null)
@@ -123,6 +128,21 @@ public sealed partial class HttpContractTests
         Assert.Equal("data-only", await f.Redeem(read, "review"));
         f.Capability = q => new(q.ReleaseId, q.Tools, ["public.orders"]);
         await Post(f, "/mcp", Call("review__schema", new { resource = "lab_inventory" }), 403);
+    }
+
+    [Theory]
+    [InlineData("order_seen", "orderId", "get_orders", "get_stock_items")]
+    [InlineData("stock_seen", "itemId", "get_stock_items", "get_orders")]
+    public async Task SharedWorkloadDoesNotShareRowGrants(string tool, string field, string target, string other)
+    {
+        await using var f = await Activate(review: true, twoRows: true);
+        var id = Guid.NewGuid();
+        await Post(f, "/mcp", Call("review__" + tool, new Dictionary<string, Guid> { [field] = id }), 200);
+        await Denied(() => f.Redeem(Call(other, new { id }), "review"));
+        await Denied(() => f.Redeem(Call(target, new { id = Guid.NewGuid() }), "review"));
+        await Denied(() => f.Redeem(Call(target, new { id, extra = true }), "review"));
+        Assert.Equal("data-only", await f.Redeem(Call(target, new { id }), "review"));
+        await Denied(() => f.Redeem(Call(target, new { id }), "review"));
     }
 
     [Fact]

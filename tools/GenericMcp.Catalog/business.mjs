@@ -354,12 +354,13 @@ export function writeBundle(dir, files) {
 }
 
 if (import.meta.main) {
-  const platform = process.argv[2]==='--inventory-only';
-  assert(process.argv.length===(platform?3:2),'unsupported profile');
-  const input = platform ? inventoryOnly() : inputs();
+  const profile = process.argv[2];
+  assert(process.argv.length===2 || process.argv.length===3 && ['--inventory-only','--partners'].includes(profile),
+    'unsupported profile');
+  const input = profile==='--partners' ? partners() : profile ? inventoryOnly() : inputs();
   const lock = process.env.MCP_CATALOG_IMAGES;
   const result = releases(input,lock ? strictJson(readFileSync(lock,'utf8'),lock) : undefined);
-  const dir = resolve(output,(platform?'inventory-only':'business')+(lock?'-pinned':''));
+  const dir = resolve(output,(profile?profile.slice(2):'business')+(lock?'-pinned':''));
   for (const {revision,files} of result) writeBundle(resolve(dir,'r'+revision),files);
   console.log('Unapproved offline candidates: '+dir);
 }

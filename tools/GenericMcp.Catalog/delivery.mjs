@@ -172,7 +172,19 @@ export function planDelivery(raw,images,commit,dirty=false) {
     for (const key of ['generic','delegation','gateway','edge','postgrest'])
       assert.equal(current.images[key],previous.images[key],'shared image changed during service transition: '+key);
   }
+  if (request.profile==='partners') {
+    const index = builds.indexOf(expected);
+    assert.equal(previous?.policy.revision,builds[index-1]?.revision,'partner transition out of sequence');
+    if (index===0) assert.equal(current.identity.workloads.some(w=>!inputs().snapshots.has(w.name)),false,
+      'a partner must enter through a reviewed transition');
+  }
   if (previous && request.profile==='partners') {
+    const delta = difference(previous,current);
+    for (const key of ['expanded','restricted','remapped','contracts','resources'])
+      assert.deepEqual(delta[key],[],'unexpected change to retained tools: '+key);
+    const original = inputs().snapshots;
+    assert([...delta.added,...delta.removed].every(t=>!original.has(t.split('__')[0])),
+      'cannot add or remove existing services in partner profile');
     assert.deepEqual(current.generic,previous.generic,'partner cannot change data projection');
     assert.deepEqual(request.visibility,{},'partner cannot change data visibility');
     for (const {name} of current.identity.workloads) {

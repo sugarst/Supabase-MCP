@@ -1,0 +1,195 @@
+"""Disposable, UID-bound F4 acceptance. The platform is never exposed outside this lab."""
+import argparse
+import copy
+import json
+import secrets
+
+import governed as g
+from governed import lab, m0, m1, m3, m4, OUT, read, load_plan, check_head
+
+
+def realm(config):
+    g.realm(config)
+    config["clientScopes"].append(dict(name="partner.check", protocol="openid-connect",
+        attributes={"include.in.token.scope": "true"}))
+    for client in config["clients"]:
+        if client["clientId"] in ("desktop", m0.AGENT, "mcp-console", "exchange"):
+            client["optionalClientScopes"].append("partner.check")
+        if client["clientId"] == "exchange":
+            mapper = copy.deepcopy(client["protocolMappers"][-1])
+            assert mapper["config"]["included.client.audience"] == "inventory-mcp"
+            mapper["name"] = mapper["config"]["included.client.audience"] = "partner-mcp"
+            client["protocolMappers"].append(mapper)
+    config["clients"].append(dict(clientId="partner-mcp", protocol="openid-connect", bearerOnly=True))
+
+
+def access_rule(enabled):
+    # Do not re-apply unrelated rules or take ownership of API ingress as a whole.
+    policy = json.loads(lab.k("get","networkpolicy/api","-o","json"))
+    entries = policy["spec"]["ingress"]
+    rule = {"from":[{"podSelector":{"matchLabels":{"app":"partner"}}}],"ports":[{"port":8443,"protocol":"TCP"}]}
+    assert entries.count(rule)<=1
+    if (rule in entries) == enabled:
+        return
+    update = dict(op="add",path="/spec/ingress/-",value=rule) if enabled else dict(
+        op="remove",path="/spec/ingress/"+str(entries.index(rule)))
+    lab.k("patch","networkpolicy/api","--type=json","-p",json.dumps([
+        dict(op="test",path="/spec/ingress",value=entries),update]))
+    after = json.loads(lab.k("get","networkpolicy/api","-o","json"))["spec"]["ingress"]
+    assert after == (entries+[rule] if enabled else [e for e in entries if e!=rule])
+
+
+def deploy(revision):
+    release = load_plan(revision)
+    services = tuple(release["state"]["services"])
+    assert services == (("order","partner") if revision in (5,7) else ("order",))
+    if g.head() is None or g.head()["revision"] != revision:
+        g.activate(release)
+    check_head(release)
+    items = g.lab_objects(release, services)
+    reuse = bool(lab.k("get","secret/internal-signing","--ignore-not-found","-o","name"))
+    m4.configure(items, immutable=True, reuse_signer=reuse)
+    lab.resource("ConfigMap","catalog-approval",data={"environment":g.ENV,"delegationSha256":release["state"]["active"]})
+    lab.k("apply","--server-side","-f","-",data=json.dumps(dict(apiVersion="v1",kind="List",items=items)))
+    for name in ("generic",*services,"gateway","delegation"):
+        lab.k("rollout","status","deploy/"+name,"--timeout=90s")
+    if revision==1:
+        m0.restrict()
+    else:
+        access_rule("partner" in services)
+    print("PASS deployed revision", revision, flush=True)
+
+
+def run(stage):
+    refs = read("refs.json")
+    lab.images.update(order=refs["a"], generic=refs["generic"], partner=refs["partner"])
+    proofs = read("proofs.json")
+    for key in ("order","generic","delegation","partner"):
+        assert proofs[key]["digest"] == lab.images[key].split("@")[1]
+    if stage=="withdraw":
+        withdraw()
+    elif stage=="drain":
+        drain()
+    elif stage=="recover":
+        check_head(load_plan(6))
+        access_rule(False)
+        validate_partner(read("active.json")["traces"])
+        deploy(7)
+    elif stage in ("deploy1","deploy5","deploy7"):
+        deploy(int(stage[-1]))
+    else:
+        verify(stage)
+
+
+def replicas():
+    rows = json.loads(lab.k("get","pods","-l","app=delegation","-o","json"))["items"]
+    addresses = [p["status"]["podIP"] for p in rows if not p["metadata"].get("deletionTimestamp")]
+    assert len(addresses)==2
+    return addresses
+
+
+def withdraw():
+    revision = g.head()["revision"]
+    assert revision in (5,7)
+    state = load_plan(revision)
+    check_head(state)
+    validate_partner(read("active.json")["traces"])
+    def retire(_,traces,context):
+        assert len(traces)==1
+        validate_partner([traces[0],read("active.json")["traces"][1]])
+        deploy(revision+1)
+        return dict(pods=replicas(),active=check_head(load_plan(revision+1))["active"])
+    result = g.client(state["state"],replicas(),("retire",),retire,"partner-exit.mjs")
+    (OUT/("withdraw"+str(revision+1)+".json")).write_text(json.dumps(result["metrics"]))
+    print("PASS withdrawn",result["metrics"],flush=True)
+
+
+def drain():
+    release = load_plan(8)
+    check_head(release)
+    assert read("withdraw8.json")["old"] in (401,403) and read("withdraw8.json")["stale"]==409
+    validate_partner(read("active.json")["traces"])
+    # Only objects removed from the verified archive in this synthetic namespace.
+    def objects(plan):
+        return {(o["kind"].lower(),o["metadata"]["name"]) for o in g.render(plan)}
+    removed = (objects(load_plan(5)) | objects(load_plan(7)) | objects(load_plan(6))) - objects(release)
+    assert {("deployment","partner"),("service","partner"),("networkpolicy","partner")} <= removed
+    assert all(kind=="configmap" or name=="partner" for kind,name in removed)
+    lab.k("delete","deployment/partner","--cascade=foreground","--wait=true","--ignore-not-found")
+    assert not lab.k("get","pods","-l","app=partner","-o","name")
+    retired = [k+"/"+n for k,n in sorted(removed) if k!="deployment"]
+    retired.extend(["secret/partner-env","secret/partner-proof","secret/partner-tls"])
+    lab.k("delete",*retired,"--ignore-not-found")
+    assert not lab.k("get",*retired,"--ignore-not-found","-o","name")
+    assert [p["tool"] for p in release["plan"]["retired"]] == ["order_seen","stock_seen"]
+    lab.sql((OUT/"r8/after-drain.sql").read_text())
+    validate_partner(read("active.json")["traces"])
+    print("PASS removed partner and retained audit",len(retired)+1,flush=True)
+
+
+def verify(stage):
+    revision = {"before":1,"active":5,"rejoined":7,"after":8}[stage]
+    release = load_plan(revision)
+    current = check_head(release)
+    images = m0.runtime_images(m0.IMAGES | ({"partner"} if revision in (5,7) else set()))
+    pods = json.loads(lab.k("get","pods","-o","json"))["items"]
+    addresses = [p["status"]["podIP"] for p in pods if p["metadata"]["labels"]["app"]=="delegation"]
+    order, = (p for p in pods if p["metadata"]["labels"]["app"]=="order")
+    control = [order["metadata"]["uid"],[c["restartCount"] for c in order["status"]["containerStatuses"]],
+               g.digest(json.loads(lab.k("get","deploy/order","-o","json"))["spec"])]
+    if revision != 1:
+        before = read("before.json")
+        assert control == before["control"] and current["projection"] == before["head"]["projection"]
+        assert before["images"] == {k:v for k,v in images.items() if k!="partner"}
+    assert len(addresses)==2
+    evidence = dict(control=control,images=images,head=current)
+    def audit(_, traces, context):
+        assert len(set(traces)) == len(traces) == (3 if revision in (5,7) else 1)
+        m0.check_audit(traces[:1],1)
+        if revision in (5,7):
+            validate_partner(traces[1:])
+            evidence["traces"]=traces[1:]
+    result = g.client(release["state"],addresses,("verified",),audit,"partner-client.mjs",fault="active" if stage=="rejoined" else stage)
+    evidence.update(result["metrics"])
+    if revision != 1:
+        assert before["tools"] == [n for n in evidence["tools"] if not n.startswith("partner__")]
+    if revision == 8:
+        validate_partner(read("rejoined.json")["traces"])
+        validate_partner(read("active.json")["traces"])
+        assert lab.sql("select count(*) from mcp_private.audit_workloads where service='partner'") == "0"
+    (OUT/(stage+".json")).write_text(json.dumps(evidence,indent=2))
+    print("PASS",stage,control,evidence["blocked"],"denials",flush=True)
+
+
+def validate_partner(traces):
+    import re
+    assert len(traces)==2
+    for trace,tool,target in zip(traces,("order_seen","stock_seen"),("get_orders","get_stock_items")):
+        assert re.fullmatch("[0-9a-f]{32}",trace)
+        assert lab.sql(f"""select count(*)=3 and count(distinct call_id)=3 and
+            bool_and(phase='result' and outcome='ok' and actor_ref is not null)
+            and count(*) filter(where service='generic' and tool='internal/capabilities')=1
+            and count(*) filter(where service='generic' and tool='{target}')=1
+            and count(*) filter(where service='partner' and tool='{tool}')=1
+            from mcp_private.audit_events where trace_id='{trace}'""") == "t"
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("stage")
+    parser.add_argument("namespace")
+    args = parser.parse_args()
+    m0.attach("verify", args.namespace, "m4")
+    m1.OUT = m3.OUT = OUT
+    if args.stage == "provision":
+        lab.provision(realm, certificates=("db","api","generic","order","partner","gateway","delegation","client"))
+    elif args.stage == "db":
+        g.db()
+        lab.secret("partner-env", lab.read_secret("order-env"))
+        lab.secret("partner-proof", {k:secrets.token_hex(32) for k in ("workload","audit-order_seen","audit-stock_seen")})
+    else:
+        run(args.stage)
+
+
+if __name__ == "__main__":
+    main()

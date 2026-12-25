@@ -14,6 +14,8 @@
   "releases": [
     { "revision":1, "services":["order"] },
     { "revision":5, "services":["order","partner"] },
-    { "revision":6, "services":["order"] }
+    { "revision":6, "services":["order"] },
+    { "revision":7, "services":["order","partner"] },
+    { "revision":8, "services":["order"] }
   ]
 }

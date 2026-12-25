@@ -36,7 +36,7 @@ def realm(config):
     config["clients"].append(native)
 
 
-def configure(items, *, immutable=False):
+def configure(items, *, immutable=False, reuse_signer=False):
     assert lab.ns.startswith("mcp-verify-m4-")
     m3.configure(items)
     if immutable:
@@ -44,9 +44,13 @@ def configure(items, *, immutable=False):
                 for c in o["spec"]["template"]["spec"]["containers"] if c["name"] == "delegation"]
     else:
         app = m1.overlay(items)
-    private = rsa.generate_private_key(public_exponent=65537, key_size=3072)
-    lab.secret("internal-signing", {"GATEWAY_SIGNING_PEM": private.private_bytes(
-        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()})
+    if reuse_signer:
+        private = serialization.load_pem_private_key(
+            lab.read_secret("internal-signing")["GATEWAY_SIGNING_PEM"].encode(), password=None)
+    else:
+        private = rsa.generate_private_key(public_exponent=65537, key_size=3072)
+        lab.secret("internal-signing", {"GATEWAY_SIGNING_PEM": private.private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()})
     app["envFrom"].append(dict(secretRef=dict(name="internal-signing")))
     settings = dict(OAUTH_DISCOVERY_ENABLED="true", OAUTH_ADDITIONAL_CLIENTS="mcp-native",
                     GATEWAY_TOKEN_ISSUER=SIGNER, GATEWAY_TOKEN_AUDIENCE=INTERNAL, GATEWAY_SIGNING_KID="lab-1")

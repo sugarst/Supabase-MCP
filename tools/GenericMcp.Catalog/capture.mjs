@@ -36,7 +36,7 @@ if (source) {
     writeFileSync(join(directory,name+'.json'),bytes,{flag:'wx'});
   }
 }
-for (const solution of ['GenericMcp.slnx', ...source?[]:Object.values(local)]) {
+for (const solution of ['GenericMcp.slnx', ...(source?[]:Object.values(local))]) {
   run('dotnet', ['test', solution, '--no-restore', '-c', 'Release', '-warnaserror',
     '--filter', 'FullyQualifiedName~CatalogSnapshot']);
 }
@@ -46,4 +46,4 @@ run(process.execPath, ['--test', join(import.meta.dirname, 'catalog.test.mjs'), 
 run(process.execPath, [join(import.meta.dirname, 'business.mjs')]);
 run(process.execPath, [join(import.meta.dirname, 'business.mjs'), '--inventory-only']);
 run(process.execPath, [join(import.meta.dirname, 'rehearse.mjs')]);
-if (source) run(process.execPath,['--test',join(import.meta.dirname,'partners.test.mjs')]);
+if (source) run(process.execPath,[join(import.meta.dirname,'business.mjs'),'--partners']);

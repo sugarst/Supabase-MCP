@@ -138,6 +138,20 @@ def setup():
     assert proofs["delegation"]["digest"] == lab.images["delegation"].split("@")[1]
     for name in ("inventory", "order", "generic"):
         assert proofs[name]["digest"] == lab.images[name].split("@")[1]
+    items = lab_objects(release, SERVICES)
+    assert not lab.k("get","deployment/delegation","--ignore-not-found","-o","name")
+    m4.configure(items, immutable=True)
+    lab.resource("ConfigMap","catalog-approval",data={"environment":ENV,"delegationSha256":release["state"]["active"]})
+    lab.k("apply","--server-side","-f","-",data=json.dumps(dict(apiVersion="v1",kind="List",items=items)))
+    for name in ("generic","inventory","order","gateway","delegation"):
+        lab.k("rollout","status","deploy/"+name,"--timeout=90s")
+    m0.restrict()
+    lab.k("patch","networkpolicy/api","--type=json","-p",json.dumps([dict(op="add",path="/spec/ingress/-",
+          value={"from":[{"podSelector":{"matchLabels":{"app":"inventory"}}}],"ports":[{"port":8443}]})]))
+    print("PASS governed applications ready",flush=True)
+
+
+def lab_objects(release, services):
     objects = render(release)
     items = []
     for obj in objects:
@@ -152,8 +166,8 @@ def setup():
                                      .replace("https://id.example.invalid/realms/mcp",m0.ISSUER)
                                      .replace("https://mcp.example.invalid/mcp","https://gateway.test/mcp"))
         elif kind == "Deployment":
-            assert name in ("delegation","gateway","generic",*SERVICES)
-            if name not in SERVICES:
+            assert name in ("delegation","gateway","generic",*services)
+            if name not in services:
                 obj["spec"]["strategy"] = {"type": "Recreate"}
             obj["spec"]["replicas"] = 2 if name == "delegation" else 1
             pod = obj["spec"]["template"]["spec"]
@@ -167,13 +181,13 @@ def setup():
                 assert c["image"].endswith("@" + image.split("@")[1])
                 c.update(image=image,imagePullPolicy="IfNotPresent")
                 c["securityContext"]["runAsUser"] = 1654
-                if key in ("generic","delegation",*SERVICES):
+                if key in ("generic","delegation",*services):
                     c["env"].append(dict(name="DOTNET_PROCESSOR_COUNT",value="2"))
         elif kind == "NetworkPolicy":
             spec = obj["spec"]
             if name == "delegation":
                 spec["ingress"][0]["from"] = [{"podSelector":{"matchLabels":{"app":"client"}}}]
-            for target, port, allowed in (("api",8443,("generic","delegation",*SERVICES)),
+            for target, port, allowed in (("api",8443,("generic","delegation",*services)),
                                           ("db",5432,("generic","delegation"))):
                 if name in allowed:
                     spec["egress"].append({"to":[{"podSelector":{"matchLabels":{"app":target}}}],
@@ -181,16 +195,7 @@ def setup():
         else:
             assert kind == "Service" and obj["spec"].get("type","ClusterIP") == "ClusterIP"
         items.append(obj)
-    assert not lab.k("get","deployment/delegation","--ignore-not-found","-o","name")
-    m4.configure(items, immutable=True)
-    lab.resource("ConfigMap","catalog-approval",data={"environment":ENV,"delegationSha256":release["state"]["active"]})
-    lab.k("apply","--server-side","-f","-",data=json.dumps(dict(apiVersion="v1",kind="List",items=items)))
-    for name in ("generic","inventory","order","gateway","delegation"):
-        lab.k("rollout","status","deploy/"+name,"--timeout=90s")
-    m0.restrict()
-    lab.k("patch","networkpolicy/api","--type=json","-p",json.dumps([dict(op="add",path="/spec/ingress/-",
-          value={"from":[{"podSelector":{"matchLabels":{"app":"inventory"}}}],"ports":[{"port":8443}]})]))
-    print("PASS governed applications ready",flush=True)
+    return items
 
 
 def run(stage):
