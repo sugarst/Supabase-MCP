@@ -4,7 +4,9 @@
 
 **[连接现有 MCP 服务 · 登录、WorkBuddy 自动续期与模拟订单验收](docs/access.md)**
 
-**让数据访问成为公共基础设施，让业务 MCP 专注于业务规则，让 AI 通过一个入口持续获得新的业务能力。**
+**一个基础设施型通用 MCP + N 个业务领域 MCP，每个业务领域 MCP 可以提供多个业务工具。**
+
+通用 MCP 统一提供受控的数据访问能力。各领域团队独立维护业务规则，通过网关逐步开放工具，AI 客户端始终连接同一个 `/mcp` 入口。N 表示业务领域 MCP 的数量，工具数量由各领域按需决定。
 
 - **Supabase** 负责数据和权限底座。
 - **Generic MCP** 负责可复用的通用数据能力。
@@ -12,7 +14,7 @@
 - **Agent Router** 负责统一入口、工具聚合和渐进式接入。
 - **OpenTelemetry** 作为可选的观测能力，按需启用。
 
-以订单核对为例，客户端只需连接 `/mcp`。订单 MCP 调用 Generic MCP 查询订单，再核对金额和状态。Generic MCP 基于 .NET 10，默认只读，通过表白名单和用户身份限制访问。
+例如，订单 MCP 调用 Generic MCP 查询订单，再核对金额和状态。日后若要检查发货条件，可以在同一个订单 MCP 中新增工具，为它单独登记权限和数据依赖。当前基础路由只开放订单核对这一项业务工具。Generic MCP 基于 .NET 10，默认只读，通过表白名单和用户身份限制访问。
 
 [阅读项目文章《给 AI 加一个业务工具，为什么不用再接一次数据库？》](https://supabase-mcp-story.neoncompass6.chatgpt.site/) · [查看交互式架构图](https://supabase-mcp-unified.neoncompass6.chatgpt.site/)
 
