@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {parseAllDocuments, parseDocument} from 'yaml';
-import {readOnlyTools} from '../workbuddy/relay.mjs';
+import {clientPolicy} from '../workbuddy/relay.mjs';
 
 const root = resolve(import.meta.dirname, '../..');
 const read = path => readFileSync(resolve(root, path), 'utf8');
@@ -28,7 +28,7 @@ function manifest(file, kind) {
   return resources[0];
 }
 
-export function loadSources() {
+export function loadSources(building = false) {
   const phase = 'deploy/k3s/phase2/';
   const deployment = manifest('generic.yaml', 'Deployment');
   const containers = deployment.spec.template.spec.containers.filter(c => c.name === 'generic');
@@ -38,12 +38,16 @@ export function loadSources() {
     .filter(c => c.name === 'delegation-settings');
   if (settings.length !== 1) throw new Error('Missing or duplicate delegation-settings');
   const starter = read('tools/workbuddy/Start-WorkBuddy.ps1');
-  const scopes = [...starter.matchAll(/^\s*\$scope\s*=\s*'([^']+)'\s*(?:#.*)?$/gmi)];
-  if (scopes.length !== 1 || !/^\s*\$query\['scope'\]\s*=\s*\$scope\s*$/mi.test(starter))
-    throw new Error('WorkBuddy: expected one literal scope assignment and query binding');
+  if (!starter.includes("$scope = $policy.scopes -join ' '") || !/^\s*\$query\['scope'\]\s*=\s*\$scope\s*$/mi.test(starter))
+    throw new Error('WorkBuddy: missing policy scope binding');
+  const registry = strictJson(read('catalog/phase2-readonly.json'), 'registry');
+  const client = building ? {
+    tools:registry.tools.map(t=>t.publicName),
+    scopes:['openid', ...Object.values(registry.services).map(s=>s.gatewayScope).filter(s=>s!==registry.entryScope)]
+  } : clientPolicy();
   const snapshot = name => JSON.parse(readFileSync(resolve(output, name + '.json'), 'utf8'));
   return {
-    registry: strictJson(read('catalog/phase2-readonly.json'), 'registry'),
+    registry,
     frozenDigest: read('catalog/phase2-readonly.sha256').trim(),
     schema: strictJson(read('catalog/registry.schema.json'), 'schema'),
     sdk: {generic: snapshot('generic'), order: snapshot('order')},
@@ -54,6 +58,6 @@ export function loadSources() {
     defaults: strictJson(read('src/GenericMcp.Host/appsettings.json'), 'appsettings.json').Features,
     audit: read(phase + 'generic.conf').replace(/#.*$/gm, ''),
     auditSeed: read('docs/migrations/018_workload_audit.sql').replace(/--.*$/gm, ''),
-    relay: readOnlyTools(), requestedScopes: scopes[0][1].split(/\s+/)
+    relay: client.tools, requestedScopes: client.scopes
   };
 }

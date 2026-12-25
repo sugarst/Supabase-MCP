@@ -1,0 +1,27 @@
+{
+  "releaseId": "phase2-readonly-v1",
+  "scopes": [
+    "openid",
+    "order.check"
+  ],
+  "tools": [
+    "generic__count_orders",
+    "generic__describe_table",
+    "generic__export_orders_csv",
+    "generic__get_orders",
+    "generic__list_orders",
+    "generic__list_tables",
+    "generic__list_views",
+    "order__check_order"
+  ],
+  "retryOnSession404": [
+    "generic__count_orders",
+    "generic__describe_table",
+    "generic__export_orders_csv",
+    "generic__get_orders",
+    "generic__list_orders",
+    "generic__list_tables",
+    "generic__list_views",
+    "order__check_order"
+  ]
+}

@@ -6,12 +6,71 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {loadSources, strictJson} from './sources.mjs';
 import {digest, verify} from './verify.mjs';
+import {compile, differences} from './release.mjs';
+import {parseAllDocuments} from 'yaml';
 
 const baseline = loadSources();
 const tool = (sdk, name) => sdk.tools.find(t => t.name === name);
 const generic = s => s.route.backendRefs.find(b => b.name === 'generic');
 const auth = s => s.route.securityPolicy.authorization;
 const order = s => auth(s).rules.find(r => r.target.tools.some(t => t.backend === 'order'));
+
+test('release is reproducible, approved and limited to read contracts', () => {
+  const files = compile(baseline);
+  const changed = structuredClone(baseline);
+  changed.registry.tools.reverse();
+  changed.frozenDigest = digest(changed.registry);
+  const again = compile(changed);
+  for (const key of Object.keys(files).filter(k => k !== 'manifest.json')) assert.equal(files[key],again[key]);
+  assert.deepEqual(differences(files),[]);
+  const policy = JSON.parse(files['delegation.json']);
+  assert.deepEqual(policy.direct.map(t=>t.tool),baseline.reads.map(n=>'generic__'+n).sort());
+  assert.ok(policy.direct.every(t=>t.scopes.includes('generic.read')));
+  assert.deepEqual(policy.rules,[{...baseline.rules[0],to:'id',workloadKeyRef:'WORKLOAD_KEY'}]);
+  const client = JSON.parse(files['workbuddy.json']);
+  assert.deepEqual(client.retryOnSession404,client.tools);
+  assert.ok(!/WORKLOAD|EXCHANGE_SECRET|Bearer|Authorization/.test(files['workbuddy.json']));
+  assert.deepEqual(JSON.parse(files['identity-plan.json']).optionalScopes,['order.check']);
+  assert.deepEqual(JSON.parse(files['generic.json']).tables.orders.columns,
+    ['id','user_id','tenant_id','status','amount','created_at']);
+});
+
+test('compiled router, workload proxies and network policies agree', () => {
+  const files = compile(baseline);
+  const docs = name => parseAllDocuments(files[name]).map(d=>d.toJS());
+  const route = docs('route.yaml').find(r=>r.kind==='MCPRoute').spec;
+  assert.deepEqual(verify({...baseline,route}),[]);
+  const backends = docs('route.yaml').filter(r=>r.kind==='Backend');
+  assert.equal(backends.length,route.backendRefs.length);
+  for (const backend of backends) {
+    const ip = backend.spec.endpoints[0].ip;
+    assert.equal(ip.address,'127.0.0.1');
+    assert.ok(files['gateway.conf'].includes('listen 127.0.0.1:'+ip.port+';'));
+  }
+  assert.ok(files['gateway.conf'].includes('CN=delegation'));
+  const policies = docs('policies.yaml');
+  const incoming = policies.find(p=>p.metadata.name==='generic').spec.ingress;
+  assert.deepEqual(incoming.filter(r=>r.ports[0].port===8445).map(r=>r.from[0].podSelector.matchLabels.app),['delegation']);
+  const orderEgress = policies.find(p=>p.metadata.name==='order').spec.egress;
+  assert.ok(orderEgress.some(r=>r.to[0].podSelector.matchLabels.app==='order' && r.ports[0].port===8444));
+  assert.doesNotMatch(files['kustomization.yaml'],/CATALOG_APPROVED_SHA256/);
+  assert.match(files['kustomization.yaml'],/value: shadow/);
+});
+
+test('unexpected, stale or missing generated files block publication', t => {
+  const dir = mkdtempSync(join(tmpdir(),'catalog-output-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const files = compile(baseline);
+  writeFileSync(join(dir,'gateway.conf'),'changed');
+  writeFileSync(join(dir,'extra.json'),'{}');
+  const errors = differences(files,dir).join('\n');
+  assert.match(errors,/gateway\.conf: missing or changed/);
+  assert.match(errors,/delegation\.json: missing or changed/);
+  assert.match(errors,/extra\.json: unexpected/);
+  const invalid = structuredClone(baseline);
+  invalid.registry.tools.find(t=>t.delegation).delegation.target = 'list_orders';
+  assert.throws(()=>compile(invalid),/delegation\.target/);
+});
 
 test('frozen release agrees with the SDK, deployment and desktop client', () => {
   assert.deepEqual(verify(baseline), []);

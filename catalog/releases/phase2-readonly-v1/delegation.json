@@ -1,0 +1,75 @@
+{
+  "releaseId": "phase2-readonly-v1",
+  "entryScope": "generic.read",
+  "direct": [
+    {
+      "tool": "generic__count_orders",
+      "resource": "public.orders",
+      "operation": "row.count",
+      "scopes": [
+        "generic.read"
+      ]
+    },
+    {
+      "tool": "generic__describe_table",
+      "resource": "public",
+      "operation": "metadata",
+      "scopes": [
+        "generic.read"
+      ]
+    },
+    {
+      "tool": "generic__export_orders_csv",
+      "resource": "public.orders",
+      "operation": "row.export",
+      "scopes": [
+        "generic.read"
+      ]
+    },
+    {
+      "tool": "generic__get_orders",
+      "resource": "public.orders",
+      "operation": "row.get",
+      "scopes": [
+        "generic.read"
+      ],
+      "key": "id"
+    },
+    {
+      "tool": "generic__list_orders",
+      "resource": "public.orders",
+      "operation": "row.list",
+      "scopes": [
+        "generic.read"
+      ]
+    },
+    {
+      "tool": "generic__list_tables",
+      "resource": "public",
+      "operation": "metadata",
+      "scopes": [
+        "generic.read"
+      ]
+    },
+    {
+      "tool": "generic__list_views",
+      "resource": "public",
+      "operation": "metadata",
+      "scopes": [
+        "generic.read"
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "service": "order",
+      "audience": "order-mcp",
+      "tool": "order__check_order",
+      "scope": "order.check",
+      "from": "orderId",
+      "target": "get_orders",
+      "to": "id",
+      "workloadKeyRef": "WORKLOAD_KEY"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "releaseId": "phase2-readonly-v1",
+  "client": "desktop",
+  "defaultScopes": [
+    "generic.read"
+  ],
+  "optionalScopes": [
+    "order.check"
+  ],
+  "resource": [
+    "https://mcp.example.invalid/mcp"
+  ],
+  "exchangeOnly": [
+    {
+      "audience": "order-mcp",
+      "scope": "order.check",
+      "requiredClaims": {
+        "pilot": "enabled"
+      }
+    }
+  ]
+}

@@ -1,0 +1,100 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../deploy/k3s/phase2
+configMapGenerator:
+  - name: catalog-generic
+    files:
+      - generic.json
+  - name: catalog-delegation
+    files:
+      - delegation.json
+  - name: routes
+    behavior: merge
+    files:
+      - route.yaml
+  - name: gateway-edge
+    behavior: merge
+    files:
+      - locations.conf=gateway.conf
+patches:
+  - path: policies.yaml
+  - patch: |
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: generic
+      spec:
+        ports:
+          - name: https-catalog
+            port: 8445
+            targetPort: 8445
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: delegation
+      spec:
+        template:
+          spec:
+            containers:
+              - name: delegation
+                env:
+                  - name: CATALOG_MODE
+                    value: shadow
+                  - name: CATALOG_FILE
+                    value: /catalog/delegation.json
+                  - name: CATALOG_SHA256
+                    value: 29fae751354d04c4866b2dfa5d563c6be1857a335d32c5208fe98a7c9fc59ee0
+                  - name: CAPABILITIES
+                    value: https://generic:8445/internal/capabilities
+                volumeMounts:
+                  - name: catalog-delegation
+                    mountPath: /catalog
+                    readOnly: true
+            volumes:
+              - name: catalog-delegation
+                configMap:
+                  name: catalog-delegation
+  - patch: |
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: generic
+      spec:
+        template:
+          spec:
+            containers:
+              - name: generic
+                env:
+                  - name: Catalog__File
+                    value: /catalog/generic.json
+                  - name: Catalog__Sha256
+                    value: 5aace473e54e49a8e05d3e6ab7da98afeb1447efb541085571a183b566797339
+                  - name: Catalog__CapabilitiesPort
+                    value: "8445"
+                  - name: Catalog__DelegatedOnly
+                    value: "false"
+                  - name: Catalog__ComparisonOnly
+                    value: "true"
+                  - name: Kestrel__Endpoints__Mcp__Url
+                    value: http://127.0.0.1:8180
+                  - name: Kestrel__Endpoints__Audit__Url
+                    value: https://127.0.0.1:8082
+                  - name: Kestrel__Endpoints__Capabilities__Url
+                    value: https://0.0.0.0:8445
+                  - name: Kestrel__Endpoints__Capabilities__ClientCertificateMode
+                    value: RequireCertificate
+                  - name: Catalog__DelegationCertificateSha256
+                    valueFrom:
+                      configMapKeyRef:
+                        name: catalog-verification
+                        key: delegationCertificateSha256
+                volumeMounts:
+                  - name: catalog-generic
+                    mountPath: /catalog
+                    readOnly: true
+            volumes:
+              - name: catalog-generic
+                configMap:
+                  name: catalog-generic

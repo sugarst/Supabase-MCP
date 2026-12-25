@@ -6,7 +6,7 @@ using static GenericMcp.Delegation.Tests.HttpFixture;
 
 namespace GenericMcp.Delegation.Tests;
 
-public sealed class HttpContractTests
+public sealed partial class HttpContractTests
 {
     private static object Call(string name, object arguments) =>
         new { jsonrpc = "2.0", id = 2, method = "tools/call", @params = new { name, arguments } };

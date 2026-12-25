@@ -32,6 +32,12 @@ internal sealed class CatalogAuthorization(ToolCatalog catalog, ISchemaIntrospec
         restriction = request;
     }
 
+    // The release can require the already authenticated Supabase role, independently of Keycloak scopes.
+    private static bool Meets(IEnumerable<string> requirements, AuthenticatedPrincipal principal) =>
+        requirements.All(scope => scope == "role:authenticated"
+            ? principal.Claims.FindAll("role").ToArray() is [{ Value: "authenticated" }]
+            : principal.HasScope(scope));
+
     private bool Includes(string name) =>
         restriction == null || restriction.Resources.Contains("public." + name, StringComparer.Ordinal);
 
@@ -39,13 +45,13 @@ internal sealed class CatalogAuthorization(ToolCatalog catalog, ISchemaIntrospec
     {
         if (table == null || !Includes(table.Name)) return null;
         if (profile != null && (!profile.Tables.TryGetValue(table.Name, out var rule) ||
-            !rule.MetadataScopes.All(principal.HasScope))) return null;
+            !Meets(rule.MetadataScopes, principal))) return null;
         return catalog.Project(table);
     }
 
     public bool VisibleView(string name, AuthenticatedPrincipal principal) =>
         Includes(name) && (profile == null ||
-            (profile.Views.TryGetValue(name, out var scopes) && scopes.All(principal.HasScope)));
+            (profile.Views.TryGetValue(name, out var scopes) && Meets(scopes, principal)));
 
     private Task<ToolRoles> RolesAsync(AuthenticatedPrincipal principal, CancellationToken ct)
     {
@@ -66,7 +72,7 @@ internal sealed class CatalogAuthorization(ToolCatalog catalog, ISchemaIntrospec
             if (table == null || table.Name != tool.Table || !Includes(tool.Table)) return false;
             if (profile != null && (!profile.Tables.TryGetValue(tool.Table, out var resource) ||
                 !resource.Operations.TryGetValue(tool.Operation, out var scopes) ||
-                !scopes.All(principal.HasScope))) return false;
+                !Meets(scopes, principal))) return false;
         }
         if (tool.Operation is "metadata.tables" or "metadata.views" or "metadata.describe") return true;
         if (tool.Operation is "row.get" or "row.list" or "row.count" or "row.export")

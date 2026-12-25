@@ -21,18 +21,35 @@ internal static class CapabilityEndpoint
     {
         var port = app.Configuration.GetValue<int?>("Catalog:CapabilitiesPort");
         var pin = app.Configuration["Catalog:DelegationCertificateSha256"];
-        if (port == null && pin == null) return;
+        var delegated = app.Configuration.GetValue<bool>("Catalog:DelegatedOnly");
+        app.Use(async (ctx, next) =>
+        {
+            if ((ctx.Request.Headers.ContainsKey("X-Mcp-Context") && (!delegated || ctx.Connection.LocalPort != port)) ||
+                (delegated && ctx.Connection.LocalPort != port && ctx.Request.Path.Value != "/healthz" &&
+                 !(ctx.Connection.LocalPort == 8082 && ctx.Request.Path.StartsWithSegments("/internal"))))
+            {
+                ctx.Response.StatusCode = 403;
+                return;
+            }
+            await next(ctx);
+        });
+        var comparison = app.Services.GetKeyedService<ToolCatalog>("comparison");
+        if (port == null && pin == null && !delegated && comparison == null) return;
+        if (delegated && comparison != null)
+            throw new InvalidOperationException("Comparison catalog cannot serve delegated requests.");
+        if (delegated && !string.IsNullOrEmpty(app.Configuration["Mcp:PathBase"]))
+            throw new InvalidOperationException("Delegated MCP requires the fixed /mcp path.");
         if (port is null or < 1 or > 65535 or 8082 || pin is not { Length: 64 } || !pin.All(char.IsAsciiHexDigit)
-            || app.Services.GetRequiredService<ToolCatalog>().Profile == null)
+            || (comparison ?? app.Services.GetRequiredService<ToolCatalog>()).Profile == null)
             throw new InvalidOperationException("Capabilities require a dedicated port, delegation certificate and read catalog.");
 
-        app.MapWhen(ctx => ctx.Connection.LocalPort == port, branch =>
+        app.UseWhen(ctx => ctx.Connection.LocalPort == port, branch =>
         {
             branch.Use(async (ctx, next) =>
             {
                 ctx.Response.Headers.CacheControl = "no-store";
                 if (!ctx.Request.IsHttps || !HttpMethods.IsPost(ctx.Request.Method) ||
-                    ctx.Request.Path.Value != "/internal/capabilities")
+                    (ctx.Request.Path.Value != "/internal/capabilities" && (!delegated || ctx.Request.Path.Value != "/mcp")))
                 {
                     ctx.Response.StatusCode = 404;
                     return;
@@ -49,11 +66,42 @@ internal static class CapabilityEndpoint
                 await next(ctx);
             });
             McpEndpoints.RequireUser(branch);
-            branch.Run(QueryAsync);
+            branch.Use(async (ctx, next) =>
+            {
+                if (ctx.Request.Path.Value == "/internal/capabilities")
+                {
+                    await QueryAsync(ctx, comparison);
+                    return;
+                }
+                var principal = await ctx.RequestServices.GetRequiredService<ICurrentPrincipalAccessor>()
+                    .GetRequiredAsync(ctx.RequestAborted);
+                try
+                {
+                    if (!ctx.Request.Headers.ContainsKey("X-Mcp-Read-Only") ||
+                        ctx.Request.ContentLength is not (> 0 and <= 65536))
+                        throw new UnauthorizedAccessException();
+                    var bytes = Convert.FromBase64String(ctx.Request.Headers["X-Mcp-Context"].ToString());
+                    var context = JsonSerializer.Deserialize<BoundContext>(bytes, Input) ?? throw new JsonException();
+                    ctx.Request.EnableBuffering();
+                    var digest = await SHA256.HashDataAsync(ctx.Request.Body, ctx.RequestAborted);
+                    ctx.Request.Body.Position = 0;
+                    if (context.BodySha256 != Convert.ToHexStringLower(digest)) throw new UnauthorizedAccessException();
+                    ctx.RequestServices.GetRequiredService<CatalogAuthorization>().Restrict(context.Restriction, principal);
+                }
+                catch (Exception e) when (e is FormatException or JsonException or UnauthorizedAccessException)
+                {
+                    ctx.Response.StatusCode = 403;
+                    await ctx.RequestServices.GetRequiredService<ToolGuard>().ReportAccessFailureAsync(false, principal);
+                    return;
+                }
+                await next(ctx);
+            });
         });
     }
 
-    private static async Task QueryAsync(HttpContext ctx)
+    private sealed record BoundContext(CapabilityRequest Restriction, string BodySha256);
+
+    private static async Task QueryAsync(HttpContext ctx, ToolCatalog? comparison)
     {
         var ct = ctx.RequestAborted;
         if (ctx.Request.ContentLength is not (> 0 and <= 32768) || !ctx.Request.HasJsonContentType())
@@ -71,8 +119,9 @@ internal static class CapabilityEndpoint
         }
 
         var principal = await ctx.RequestServices.GetRequiredService<ICurrentPrincipalAccessor>().GetRequiredAsync(ct);
-        var access = ctx.RequestServices.GetRequiredService<CatalogAuthorization>();
-        var guard = ctx.RequestServices.GetRequiredService<ToolGuard>();
+        var access = comparison == null ? ctx.RequestServices.GetRequiredService<CatalogAuthorization>() :
+            new CatalogAuthorization(comparison, ctx.RequestServices.GetRequiredService<ISchemaIntrospector>(), ctx.RequestServices);
+        var guard = ctx.RequestServices.GetRequiredKeyedService<ToolGuard>("capabilities");
         Capabilities result;
         try
         {

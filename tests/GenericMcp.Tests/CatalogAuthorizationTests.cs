@@ -311,7 +311,37 @@ public sealed partial class ReadOnlyHttpIntegrationTests
     }
 
     [Fact]
-    public async Task CapabilitiesRequirePinnedPeerAuthenticatedSubjectAndExactRelease()
+    public async Task ShadowCatalogCanNarrowCandidatesWithoutAffectingTheLiveReader()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var profile = ReadCatalog.Parse(await File.ReadAllTextAsync(
+            Path.Combine(AppContext.BaseDirectory, "generic-candidate.json"), ct));
+        var user = await new TestAuth().ValidateAsync("user", ct);
+        var schema = new ToggleSchema();
+        var services = new ServiceCollection();
+        services.AddSingleton<ISchemaIntrospector>(schema);
+        var features = new FeatureOptions();
+        var original = new ToolCatalog(features, profile, [typeof(GenericMcp.Tools.Generated.OrdersTools)]);
+        Assert.Equal(7, original.Tools.Count);
+        profile.Tables["orders"].Operations.Remove("row.export");
+        services.AddToolCatalog(features, comparison: profile);
+        await using var provider = services.BuildServiceProvider();
+        using var scope = provider.CreateScope();
+        var access = scope.ServiceProvider.GetRequiredService<CatalogAuthorization>();
+        var live = await access.VisibleAsync(user, ct);
+        Assert.Equal(7, live.Count);
+        var preview = new CatalogAuthorization(provider.GetRequiredKeyedService<ToolCatalog>("comparison"),
+            schema, scope.ServiceProvider);
+        var candidate = await preview.VisibleAsync(user, ct);
+        Assert.Equal(6, candidate.Count);
+        Assert.Equal(["export_orders_csv"], live.Except(candidate).ToArray());
+        Assert.Contains("export_orders_csv", await access.VisibleAsync(user, ct));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CapabilitiesRequirePinnedPeerAuthenticatedSubjectAndExactRelease(bool delegated)
     {
         var ct = TestContext.Current.CancellationToken;
         var auth = new StockAuth();
@@ -327,6 +357,7 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         portProbe.Start();
         int port = ((IPEndPoint)portProbe.LocalEndpoint).Port;
         builder.Configuration["Catalog:CapabilitiesPort"] = port.ToString();
+        builder.Configuration["Catalog:DelegatedOnly"] = delegated.ToString();
         builder.Configuration["Catalog:DelegationCertificateSha256"] = peer.GetCertHashString(HashAlgorithmName.SHA256);
         builder.WebHost.ConfigureKestrel(options =>
         {
@@ -363,8 +394,8 @@ public sealed partial class ReadOnlyHttpIntegrationTests
             return await response.Content.ReadAsStringAsync(ct);
         }
 
-        await Send(main, input, HttpStatusCode.NotFound);
-        await Send(http, input, HttpStatusCode.NotFound, "/mcp");
+        await Send(main, input, delegated ? HttpStatusCode.Forbidden : HttpStatusCode.NotFound);
+        await Send(http, input, delegated ? HttpStatusCode.Unauthorized : HttpStatusCode.NotFound, "/mcp");
         await Send(http, input, HttpStatusCode.Unauthorized);
         wrong.DefaultRequestHeaders.Authorization = new("Bearer", "user");
         await Send(wrong, input, HttpStatusCode.Forbidden);
@@ -389,6 +420,27 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         Assert.Equal("""{"releaseId":"stock-example-v1","tools":["generic__list_stock_items"],"resources":["public.stock_items"]}""", result);
         var empty = await Send(http, input with { Resources = [] }, HttpStatusCode.OK);
         Assert.Equal("""{"releaseId":"stock-example-v1","tools":[],"resources":[]}""", empty);
+        if (delegated)
+        {
+            var list = new { jsonrpc = "2.0", id = 22, method = "tools/list" };
+            await Send(main, list, HttpStatusCode.Forbidden, "/mcp");
+            await Send(http, list, HttpStatusCode.Forbidden, "/mcp");
+            var restriction = input with { Tools = ["generic__list_stock_items"] };
+            var bodySha256 = Convert.ToHexStringLower(SHA256.HashData(
+                JsonSerializer.SerializeToUtf8Bytes(list, JsonSerializerOptions.Web)));
+            var header = Convert.ToBase64String(JsonSerializer.SerializeToUtf8Bytes(new { restriction, bodySha256 },
+                JsonSerializerOptions.Web));
+            http.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/event-stream");
+            http.DefaultRequestHeaders.Add("X-Mcp-Context", header);
+            await Send(http, list, HttpStatusCode.Forbidden, "/mcp");
+            http.DefaultRequestHeaders.Add("X-Mcp-Read-Only", "true");
+            await Send(http, new { jsonrpc = "2.0", id = 23, method = "tools/list" }, HttpStatusCode.Forbidden, "/mcp");
+            var reply = await Send(http, list, HttpStatusCode.OK, "/mcp");
+            Assert.Contains("list_stock_items", reply);
+            Assert.DoesNotContain("count_stock_items", reply);
+            Assert.DoesNotContain("list_tables", reply);
+            http.DefaultRequestHeaders.Remove("X-Mcp-Context");
+        }
         auth.Scopes.Clear();
         Assert.Equal(empty, await Send(http, input, HttpStatusCode.OK));
         schema.Fail = true;

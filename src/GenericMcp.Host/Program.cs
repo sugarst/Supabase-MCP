@@ -120,9 +120,17 @@ if (features.Extended)
         builder.Services.AddSingleton<WriteToolExecutor>();
     }
 }
-var catalog = builder.Configuration["Catalog:File"] is { } file
-    ? ReadCatalog.Parse(File.ReadAllText(file)) : null;
-builder.Services.AddToolCatalog(features, catalog);
+if (builder.Configuration.GetValue<bool>("Catalog:DelegatedOnly") && builder.Configuration["Catalog:Sha256"] == null)
+    throw new InvalidOperationException("Delegated MCP requires a pinned read catalog.");
+var catalogText = builder.Configuration["Catalog:File"] is { } file ? File.ReadAllText(file) : null;
+if (builder.Configuration["Catalog:Sha256"] is { } digest && (catalogText == null ||
+    Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(catalogText))) != digest))
+    throw new InvalidOperationException("Generic catalog digest mismatch.");
+var catalog = catalogText == null ? null : ReadCatalog.Parse(catalogText);
+if (builder.Configuration.GetValue<bool>("Catalog:ComparisonOnly"))
+    builder.Services.AddToolCatalog(features, comparison: catalog ?? throw new InvalidOperationException("Missing comparison catalog."));
+else
+    builder.Services.AddToolCatalog(features, catalog);
 
 var app = builder.Build();
 app.UseCapabilities();

@@ -1,15 +1,25 @@
 // Node 24. One desktop login per process. No files, cookie jar or persistent credentials.
 import http from 'node:http';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 
-const reads = new Set(['generic__list_tables', 'generic__list_views', 'generic__describe_table',
-  'generic__get_orders', 'generic__list_orders', 'generic__count_orders',
-  'generic__export_orders_csv', 'order__check_order']);
-// Offline contract checks inspect the same set used for forwarding, never a mutable reference.
-export function readOnlyTools() { return [...reads]; }
+import { readFileSync } from 'node:fs';
+
+export function clientPolicy() {
+  const file = new URL('../../catalog/releases/phase2-readonly-v1/workbuddy.json', import.meta.url);
+  const raw = readFileSync(file);
+  const manifest = JSON.parse(readFileSync(new URL('manifest.json',file),'utf8'));
+  if (manifest.sha256['workbuddy.json'] !== createHash('sha256').update(raw).digest('hex'))
+    throw new Error('WorkBuddy policy digest mismatch');
+  const policy = JSON.parse(raw);
+  if (policy.releaseId !== 'phase2-readonly-v1' || !policy.tools.length ||
+      !policy.retryOnSession404.every(name => policy.tools.includes(name)) ||
+      new Set(policy.tools).size !== policy.tools.length) throw new Error('Invalid local WorkBuddy policy');
+  return policy;
+}
+export function readOnlyTools() { return clientPolicy().tools; }
 const random = () => randomBytes(32).toString('base64url');
 const accept = 'application/json, text/event-stream';
 const reject = status => { throw Object.assign(new Error('Request rejected'), { status }); };
@@ -22,6 +32,8 @@ function matches(actual, expected) {
 
 export function createBridge({ origin, tokens, request = fetch, now = Date.now }) {
   if (new URL(origin).origin !== origin || !origin.startsWith('https://')) reject(400);
+  const policy = clientPolicy();
+  const reads = new Set(policy.tools), retry = new Set(policy.retryOnSession404);
   const localKey = random(), sessions = new Map();
   const started = now();
   let last = started, rotation, closed = false, generation = 0;
@@ -128,7 +140,8 @@ export function createBridge({ origin, tokens, request = fetch, now = Date.now }
       starting ? undefined : item.version, req.method);
     let response = await call();
     // Retry only known read operations, once, on an expired upstream MCP session.
-    if (!starting && req.method === 'POST' && response.status === 404) {
+    if (!starting && req.method === 'POST' && response.status === 404 &&
+        (rpc.method !== 'tools/call' || retry.has(rpc.params.name))) {
       await discard(response);
       if (item.remote === oldId) await reconnect(item, ticket);
       response = await call();

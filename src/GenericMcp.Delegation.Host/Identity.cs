@@ -60,13 +60,13 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
         return user;
     }
 
-    internal async Task<(string Account, string Actor)> Account(string access, CancellationToken ct)
+    internal async Task<(string Account, string Actor, string Subject)> Account(string access, CancellationToken ct)
     {
         var c = await Request(cfg.Auth + "/user", null, ct, true, access);
         Require(c.Text("role") == "authenticated");
         var account = Vault.Key(cfg.Auth, c.Need("id"));
         var tenant = c.Field("app_metadata").Field("tenant_id");
-        return (account, Vault.Key(account, tenant.ValueKind == JsonValueKind.Undefined ? "null" : tenant.GetRawText()));
+        return (account, Vault.Key(account, tenant.ValueKind == JsonValueKind.Undefined ? "null" : tenant.GetRawText()), c.Need("id"));
     }
 
     internal async Task<Credentials> Authenticate(object fields, bool refresh, CancellationToken ct)

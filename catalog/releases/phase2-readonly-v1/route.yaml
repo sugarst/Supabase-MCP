@@ -1,0 +1,160 @@
+apiVersion: aigateway.envoyproxy.io/v1beta1
+kind: MCPRoute
+metadata:
+  name: phase2
+  namespace: default
+spec:
+  parentRefs:
+    - name: aigw-run
+      group: gateway.networking.k8s.io
+      kind: Gateway
+  path: /mcp
+  backendRefs:
+    - name: generic
+      group: gateway.envoyproxy.io
+      kind: Backend
+      path: /generic
+      forwardHeaders:
+        - name: X-Generic-Grant
+      toolSelector:
+        include:
+          - count_orders
+          - describe_table
+          - export_orders_csv
+          - get_orders
+          - list_orders
+          - list_tables
+          - list_views
+    - name: order
+      group: gateway.envoyproxy.io
+      kind: Backend
+      path: /mcp
+      forwardHeaders:
+        - name: X-Order-Token
+          backendHeader: Authorization
+      toolSelector:
+        include:
+          - check_order
+  securityPolicy:
+    oauth:
+      issuer: https://id.example.invalid/realms/mcp
+      audiences:
+        - https://mcp.example.invalid/mcp
+      jwks:
+        localJWKS:
+          type: ValueRef
+          valueRef:
+            group: ""
+            kind: ConfigMap
+            name: test-jwks
+      protectedResourceMetadata:
+        resource: https://mcp.example.invalid/mcp
+        scopesSupported:
+          - generic.read
+          - order.check
+    authorization:
+      defaultAction: Deny
+      rules:
+        - action: Allow
+          source:
+            jwt:
+              scopes:
+                - generic.read
+          target:
+            tools:
+              - backend: generic
+                tool: count_orders
+              - backend: generic
+                tool: describe_table
+              - backend: generic
+                tool: export_orders_csv
+              - backend: generic
+                tool: get_orders
+              - backend: generic
+                tool: list_orders
+              - backend: generic
+                tool: list_tables
+              - backend: generic
+                tool: list_views
+        - action: Allow
+          source:
+            jwt:
+              scopes:
+                - order.check
+          target:
+            tools:
+              - backend: order
+                tool: check_order
+          cel: request.auth.jwt.claims["pilot"] == "enabled"
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata:
+  name: generic
+  namespace: default
+spec:
+  endpoints:
+    - ip:
+        address: 127.0.0.1
+        port: 1980
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: Backend
+metadata:
+  name: order
+  namespace: default
+spec:
+  endpoints:
+    - ip:
+        address: 127.0.0.1
+        port: 1981
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: test-jwks
+  namespace: default
+data:
+  jwks: '__PUBLIC_JWKS__'
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: aigw-run
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: aigw-run
+  namespace: default
+spec:
+  gatewayClassName: aigw-run
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 1975
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: envoy-ai-gateway
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: envoy-ai-gateway
+  namespace: default
+spec:
+  logging:
+    level:
+      default: error
+  bootstrap:
+    type: Merge
+    value: |-
+      admin:
+        address:
+          socket_address:
+            address: 127.0.0.1
+            port_value: 9901

@@ -36,6 +36,7 @@ builder.Services.AddSingleton(new Vault(cfg.Required("SEAL_KEY"), config["PREVIO
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.ConnectionString));
 builder.Services.AddSingleton<State, PostgresState>();
 builder.Services.AddSingleton<Identity>();
+builder.Services.AddSingleton<ReleaseAuthorization>();
 builder.Services.AddSingleton<Delegation>();
 foreach (var name in new[] { "identity", "upstream" })
     builder.Services.AddHttpClient(name, c => c.Timeout = TimeSpan.FromSeconds(name == "identity" ? 4 : 12))

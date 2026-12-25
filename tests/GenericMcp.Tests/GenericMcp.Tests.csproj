@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <None Include="../../catalog/releases/phase2-readonly-v1/generic.json" Link="generic-candidate.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="StockFixture/*.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../catalog/stock-items.example.json" Link="stock-items.example.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

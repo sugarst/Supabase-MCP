@@ -1,0 +1,101 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using static GenericMcp.Delegation.Rejected;
+
+namespace GenericMcp.Delegation;
+
+// Only finite tools/list responses are inspected. Never buffer or replay tools/call streams.
+internal static class CatalogResponse
+{
+    private const int Limit = 1024 * 1024;
+    private static readonly UTF8Encoding Utf8 = new(false, true);
+
+    internal static async Task<byte[]> Filter(HttpContent content, JsonElement request, Decision decision, CancellationToken ct)
+    {
+        var id = request.Field("id");
+        Require(id.ValueKind is JsonValueKind.String or JsonValueKind.Number, 400);
+        bool complete = false;
+        string Message(string json)
+        {
+            var rpc = JsonSerializer.Deserialize<JsonElement>(json, ReleasePolicy.Json);
+            Require(!complete && rpc.Text("jsonrpc") == "2.0", 502);
+            if (rpc.Text("method")?.StartsWith("notifications/", StringComparison.Ordinal) == true)
+            {
+                Require(!rpc.TryGetProperty("id", out _) && !rpc.TryGetProperty("result", out _) &&
+                    !rpc.TryGetProperty("error", out _), 502);
+                return json;
+            }
+            var result = rpc.Field("result");
+            Require(JsonElement.DeepEquals(id, rpc.Field("id")) &&
+                rpc.EnumerateObject().All(p => p.Name is "jsonrpc" or "id" or "result") &&
+                result.Field("tools").ValueKind == JsonValueKind.Array &&
+                result.EnumerateObject().All(p => p.Name is "tools" or "nextCursor" or "_meta") &&
+                result.Field("nextCursor").ValueKind is JsonValueKind.String or JsonValueKind.Undefined or JsonValueKind.Null, 502);
+            var root = JsonNode.Parse(json)!;
+            var tools = root["result"]!["tools"]!.AsArray();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = tools.Count - 1; i >= 0; i--)
+            {
+                var item = tools[i]?.AsObject();
+                var name = item?["name"]?.GetValue<string>();
+                Require(!string.IsNullOrEmpty(name) && seen.Add(name) &&
+                    !item!.Any(p => p.Key != "name" && p.Key.Equals("name", StringComparison.OrdinalIgnoreCase)), 502);
+                if (!decision.Tools.Contains(name!)) tools.RemoveAt(i);
+            }
+            complete = true;
+            return root.ToJsonString();
+        }
+
+        var type = content.Headers.ContentType?.MediaType;
+        Require(type is "application/json" or "text/event-stream" && content.Headers.ContentLength is not > Limit, 502);
+        if (type == "application/json")
+        {
+            await content.LoadIntoBufferAsync(Limit, ct);
+            var body = Message(Utf8.GetString(await content.ReadAsByteArrayAsync(ct)));
+            Require(complete, 502);
+            return Utf8.GetBytes(body);
+        }
+
+        // A server may keep the SSE connection open after the matching response.
+        // Hold the page until it has been validated, then finish at that event boundary.
+        using var reader = new StreamReader(await content.ReadAsStreamAsync(ct), Utf8, false);
+        var output = new StringBuilder();
+        var data = new List<string>();
+        var line = new StringBuilder();
+        var block = new char[4096];
+        int total = 0;
+        bool afterCr = false;
+        while (!complete)
+        {
+            var count = await reader.ReadAsync(block, ct);
+            Require(count > 0 && (total += count) <= Limit, 502);
+            for (int i = 0; i < count && !complete; i++)
+            {
+                var ch = block[i];
+                if (afterCr && ch == '\n') { afterCr = false; continue; }
+                afterCr = ch == '\r';
+                if (ch is not ('\n' or '\r')) { line.Append(ch); continue; }
+                var value = line.ToString();
+                line.Clear();
+                if (value.Length == 0)
+                {
+                    if (data.Count > 0)
+                    {
+                        output.Append("data: ").Append(Message(string.Join('\n', data))).Append('\n');
+                        data.Clear();
+                    }
+                    output.Append('\n');
+                }
+                else if (value.StartsWith("data:", StringComparison.Ordinal)) data.Add(value[5..].TrimStart(' '));
+                else
+                {
+                    Require(value.StartsWith(':') || value.StartsWith("event:", StringComparison.Ordinal) ||
+                        value.StartsWith("id:", StringComparison.Ordinal) || value.StartsWith("retry:", StringComparison.Ordinal), 502);
+                    output.Append(value).Append('\n');
+                }
+            }
+        }
+        return Utf8.GetBytes(output.ToString());
+    }
+}

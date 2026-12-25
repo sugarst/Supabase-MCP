@@ -2,7 +2,9 @@
 
 > **第 1 步已实施离线契约冻结与差异检查。** 参见 [验收指南](Generic-MCP-只读工具契约与差异检查.md) 和 [v1 登记清单](../catalog/phase2-readonly.json)。代码基线为 [PR #7](https://github.com/sugarst/Supabase-MCP/pull/7) 合并后的 [`main · b740e5b`](https://github.com/sugarst/Supabase-MCP/commit/b740e5be8741182807e1ee5c8f98fc08d927ce8e)。现网行为见 [Generic MCP 专项介绍](Generic-MCP-专项介绍.md)。
 
-> **第 2 步已实现 [Generic 统一授权与列投影](Generic-MCP-统一授权与列投影.md)。** 库存表使用编译测试样例，内部能力查询默认关闭。尚未切换线上配置。网关、委托联动及后续数据库对象仍按下文规划推进。
+> **第 2 步已实现 [Generic 统一授权与列投影](Generic-MCP-统一授权与列投影.md)。** 库存表使用编译测试样例，内部能力查询默认关闭。尚未切换线上配置。
+
+> **第 3 步已实现[委托服务与网关联动](Generic-MCP-委托服务与网关联动.md)的本地候选版本。** 以 8 个既有工具生成发布包，提供影子比对和独立审批后的强制执行配置。已完成离线渲染，尚未进行真实集群流量比对或切换。
 
 ## 1. 建议与完成标准
 
@@ -29,7 +31,7 @@
 | 委托 | [Delegation](../src/GenericMcp.Delegation.Host/Delegation.cs) 固定 7 个读取名、3 个订单写入名和回执名。[Settings](../src/GenericMcp.Delegation.Host/Settings.cs) 单独处理 Order 密钥，按 `get_` 前缀及回执例外判定目标 | 将直接调用和业务委托都绑定到确切工具与策略版本。按服务解析密钥引用 |
 | 网关与部署 | [route.yaml](../deploy/k3s/phase2/route.yaml) 重复列出后端选择和授权规则。[gateway.conf](../deploy/k3s/phase2/gateway.conf)、[generic.conf](../deploy/k3s/phase2/generic.conf)、[网络策略](../deploy/k3s/phase2/policies.yaml) 和 [Kustomize](../deploy/k3s/phase2/kustomization.yaml) 显式配置 Order | 保留默认拒绝，用同一发布清单渲染路由、精确身份匹配、网络边界和工作负载资源 |
 | 业务审计 | [018](migrations/018_workload_audit.sql) 与 [021](migrations/021_workload_tools.sql) 已支持 `(service, tool)` 登记，[PostgresAuditSink](../src/GenericMcp.Host/PostgresAuditSink.cs) 已可写入多个服务。[入口](../src/GenericMcp.Host/WorkloadAuditIngress.cs) 仍兼容 `Audit:OrderIngressKey`，代理仍固定订单路径 | 复用现有表、触发器及事件格式，统一生成逐工具入口和登记差异，迁完再移除兼容分支 |
-| WorkBuddy | [启动脚本](../tools/workbuddy/Start-WorkBuddy.ps1) 请求固定业务 scope，[转发程序](../tools/workbuddy/relay.mjs) 硬编码 8 个读取名 | 客户端按获批配置选择 scope、可转发工具及可重试子集 |
+| WorkBuddy | [启动脚本](../tools/workbuddy/Start-WorkBuddy.ps1) 原先请求固定业务 scope，[转发程序](../tools/workbuddy/relay.mjs) 原先硬编码 8 个读取名 | 第 3 步已改为读取[客户端清单](../catalog/releases/phase2-readonly-v1/workbuddy.json)，校验摘要后使用获批 scope、可转发工具及可重试子集 |
 | 写入和回执 | [FeatureOptions](../src/GenericMcp.Core/FeatureOptions.cs)、[Host 启动](../src/GenericMcp.Host/Program.cs)、[写入执行器](../src/GenericMcp.Tools/WriteToolExecutor.cs) 与 [回执工具](../src/GenericMcp.Tools/OrderReceiptTools.cs) 包含订单开关、表名、版本和 RPC | 公共层保留确认、授权和审计。订单版本、原子写入和回执移入订单专属模块 |
 | 初始化与验证 | [bootstrap.sql](../deploy/k3s/bootstrap.sql)、[unified.sql](../deploy/k3s/unified.sql) 及部分历史迁移依赖订单。[实验脚本](../tests/k3s/lab.py) 已用 `review` 服务验证多工具，但仍手工拼装代理和规则 | 拆分平台基线与业务样例，复用实验断言，改为从生产同一套模板生成隔离配置 |
 
@@ -319,7 +321,7 @@ dotnet run --project tools/GenericMcp.Generator -- --catalog catalog/stock-items
 | --- | --- | --- |
 | 1 | **冻结现有契约，生成只读登记快照**。新增 Schema、订单样例、工具描述导出和差异报告 | 不改变运行行为。对照实际 SDK、委托、网关和 WorkBuddy。能有意删掉一条路由或篡改一个字段使 CI 失败 |
 | 2 | **[统一 Generic 授权](Generic-MCP-统一授权与列投影.md)**。改造生成器、列投影、目录、调用过滤、表权限和内部能力查询 | 增加库存表无需新增手写运行时代码。非扩展模式、缓存工具及隐藏列测试通过 |
-| 3 | **委托与网关联动**。发布编译器生成直接和嵌套规则、代理、身份配置与客户端清单 | 先并行计算旧、新决策并记录差异，仍由旧规则执行。差异归零或逐项批准后切换，禁止将两套允许集合取并集 |
+| 3 | **[委托与网关联动](Generic-MCP-委托服务与网关联动.md)**。发布编译器生成直接和嵌套规则、代理、身份配置与客户端清单 | 先并行计算旧、新决策并记录差异，仍由旧规则执行。差异归零或逐项批准后切换，禁止将两套允许集合取并集 |
 | 4 | **业务接入与审计**。迁移 Order，复用 `review` 多工具用例，加入 Inventory，验证服务独立退出 | 接入前后公共镜像摘要不变。跨服务凭据、双端审计、撤销和回退验证通过 |
 | 5 | **拆分数据库和订单专用写入**。建立无订单基线，完成独立扩展包与旧配置迁移 | 无订单构建及全新部署通过，旧库可升级。公共代码中的订单专用路径清零，原可选写入单独验收 |
 | 6 | **交付与治理**。检查清单漂移，完善接入 SOP、发布记录、撤权和整体回退演练 | 新接入仅改业务资产和获批配置。清理兼容入口，归档下表证据 |

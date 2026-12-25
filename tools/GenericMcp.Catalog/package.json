@@ -7,6 +7,7 @@
   },
   "scripts": {
     "verify": "node capture.mjs",
+    "compile": "node check.mjs --write-candidate",
     "check": "node check.mjs",
     "test": "node --test catalog.test.mjs"
   },

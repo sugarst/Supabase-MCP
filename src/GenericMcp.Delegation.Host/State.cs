@@ -24,7 +24,8 @@ internal sealed record Login(string Principal, string LoginKey, string Subject, 
 internal sealed record Credentials(string Access, string? Refresh, long Exp);
 internal sealed record Session(Guid Id, string Actor, string Sealed, long Generation, long Until, bool Busy);
 internal sealed record Grant(Guid Session, long Generation, string Bearer, string Principal, string LoginKey, string Subject,
-    string? Tool, string? Policy, string? Argument, string? Fingerprint);
+    string? Tool, string? Policy, string? Argument, string? Fingerprint,
+    string? Release = null, string[]? Allowed = null, string[]? Resources = null, string? Kind = null);
 internal sealed record Receipt(Guid Id, string Sealed);
 
 // The key ring is mounted independently of the database. New envelopes always use the active key.

@@ -41,7 +41,14 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     internal Func<CancellationToken, Task>? OnForward;
     internal HttpClient Client { get; private set; } = null!;
 
-    private HttpFixture(bool renew)
+    internal static string ReleaseFile => Path.Combine(AppContext.BaseDirectory, "release-policy.json");
+    internal Func<CapabilityQuery, CapabilityResponse> Capability = q => new(q.ReleaseId, q.Tools, q.Resources);
+    internal List<CapabilityQuery> Queries { get; } = [];
+    internal Func<HttpContent>? GatewayContent;
+    internal CapabilityQuery? LastContext { get; private set; }
+    internal bool Exchanged { get; private set; }
+
+    private HttpFixture(bool renew, string? mode)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
@@ -54,18 +61,27 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
             ["ANON_KEY"] = Key(), ["EXCHANGE_SECRET"] = Key(), ["SEAL_KEY"] = Key(), ["ENABLE_MRTR"] = "true",
             ["RULES"] = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "phase2-rules.json"))
         }).Build();
+        if (mode != null)
+        {
+            config["CATALOG_MODE"] = mode;
+            config["CATALOG_FILE"] = ReleaseFile;
+            config["CATALOG_SHA256"] = Vault.Hash(File.ReadAllText(ReleaseFile));
+            config["CAPABILITIES"] = "https://generic.invalid/internal/capabilities";
+            config["ENABLE_MRTR"] = "false";
+            if (mode == "enforce") config["CATALOG_APPROVED_SHA256"] = config["CATALOG_SHA256"];
+        }
         var cfg = new Settings(config);
         cfg.Validate();
         builder.Services.AddSingleton(cfg).AddSingleton(TimeProvider.System)
             .AddSingleton(new Vault(cfg.Required("SEAL_KEY"))).AddSingleton<State>(store)
-            .AddSingleton<IHttpClientFactory>(this).AddSingleton<Identity>().AddSingleton<Delegation>();
+            .AddSingleton<IHttpClientFactory>(this).AddSingleton<Identity>().AddSingleton<ReleaseAuthorization>().AddSingleton<Delegation>();
         app = builder.Build();
         app.Run(DelegationEndpoint.Create(app));
     }
 
-    internal static async Task<HttpFixture> Start(bool renew = false)
+    internal static async Task<HttpFixture> Start(bool renew = false, string? mode = null)
     {
-        var f = new HttpFixture(renew);
+        var f = new HttpFixture(renew, mode);
         await f.app.StartAsync(Ct);
         f.Client = new HttpClient(new HttpClientHandler { UseProxy = false })
             { BaseAddress = new Uri(f.app.Urls.Single()), Timeout = TimeSpan.FromSeconds(10) };
@@ -103,7 +119,18 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                 return Json(new { access_token = "data-only", expires_at = now + 300, refresh_token = Key() });
             case "https://auth.invalid/user" when req.Headers.Authorization?.Parameter == "data-only":
                 return Json(new { role = "authenticated", id = "account", app_metadata = new { tenant_id = Tenant } });
+            case "https://generic.invalid/internal/capabilities":
+                Assert.Equal("data-only", req.Headers.Authorization?.Parameter);
+                Assert.True(req.Content!.Headers.ContentLength > 0);
+                var query = await req.Content.ReadFromJsonAsync<CapabilityQuery>(ReleasePolicy.Json, ct);
+                Assert.NotNull(query);
+                Queries.Add(query);
+                Assert.Equal("account", query.Subject);
+                Assert.True(query.ReadOnly);
+                return Json(Capability(query));
             case Gateway when req.Headers.Authorization?.Parameter is "alice" or "refreshed":
+                Exchanged = req.Headers.Contains("X-Order-Token");
+                Assert.False(req.Headers.Contains("X-Mcp-Context"));
                 Interlocked.Increment(ref Forwarded);
                 if (OnForward != null) await OnForward(ct);
                 if (req.Headers.TryGetValues("X-Generic-Grant", out var values))
@@ -116,7 +143,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                 }
                 var response = new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new StringContent("data: {\"result\":{}}\n\n", Encoding.UTF8, "text/event-stream")
+                    Content = GatewayContent?.Invoke() ?? new StringContent("data: {\"result\":{}}\n\n", Encoding.UTF8, "text/event-stream")
                 };
                 response.Headers.Add("mcp-session-id", "session");
                 response.Headers.Add("X-Internal", "private");
@@ -139,6 +166,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
         }
         var data = await app.Services.GetRequiredService<Delegation>().Redeem(req, JsonSerializer.SerializeToElement(call), peer, Ct);
         LastReadOnly = data.ReadOnly;
+        LastContext = data.Context;
         return data.Access;
     }
 
