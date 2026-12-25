@@ -7,7 +7,7 @@ using NpgsqlTypes;
 namespace GenericMcp.Host;
 
 // Use a dedicated append-only role. Neither SQL arguments nor raw subjects go to storage.
-internal sealed class PostgresAuditSink : IDurableAuditSink, IAsyncDisposable
+internal sealed class PostgresAuditSink : IDurableAuditSink, IWorkloadAuditSink, IAsyncDisposable
 {
     private readonly NpgsqlDataSource _db;
     private readonly byte[] _key;
@@ -27,7 +27,7 @@ internal sealed class PostgresAuditSink : IDurableAuditSink, IAsyncDisposable
     public Task WriteAsync(AuditRecord record, CancellationToken ct = default) =>
         AppendAsync("generic", record, ct);
 
-    internal Task RecordWorkloadAsync(string service, string tool, ReadAuditResult value, CancellationToken ct) =>
+    public Task RecordWorkloadAsync(string service, string tool, ReadAuditResult value, CancellationToken ct) =>
         AppendAsync(service, new AuditRecord(tool, value.ActorRef, null, null, value.Outcome == "ok",
             value.DurationMs, value.Outcome, DateTimeOffset.UtcNow)
         {

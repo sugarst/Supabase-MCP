@@ -28,7 +28,7 @@
 | GenericMcp.Host | 入口认证、目录过滤、调用授权、Supabase 官方客户端、持久审计实现 | [服务注册](../src/GenericMcp.Host/Program.cs) · [MCP 过滤器](../src/GenericMcp.Host/McpEndpoints.cs) |
 | GenericMcp.Generator | 从允许暴露的基础表生成 PostgREST 模型和工具 | [生成器](../tools/GenericMcp.Generator/Program.cs) |
 | GenericMcp.Delegation.Host | .NET 10 负责绑定、内省、换票与单次委托，PostgreSQL 共享状态 | [服务](../src/GenericMcp.Delegation.Host) · [.NET 10 委托测试](../tests/GenericMcp.Delegation.Tests) |
-| OrderMcp.Host | 校验专用受众与委托，只调用受限的 `get_orders` 并进行领域核对 | [独立解决方案](../samples/OrderMcp/OrderMcp.slnx) · [下游客户端](../samples/OrderMcp/OrderMcp.Host/GenericOrdersClient.cs) |
+| OrderMcp.Host | 校验专用受众与委托，只调用受限的 `get_orders` 并进行领域核对 | [独立解决方案](../samples/OrderMcp/OrderMcp.slnx) · [下游客户端](../samples/BusinessMcp/SingleReadClient.cs) |
 
 通用服务不承担库存、支付、退款或审批规则。订单服务不直接连接业务数据库，不依赖通用 Host 或 Tools 的工程内部类型。网关负责聚合和限定工具范围，数据访问权限由通用 Host、PostgREST 和 PostgreSQL 共同执行。
 
@@ -79,7 +79,7 @@ flowchart TB
 
 ## 4. 工程与生成器
 
-[主解决方案](../GenericMcp.slnx) 有五个项目。Host → Tools → Core，Generator → Core，Tests 引用 Host 和 Generator。订单解决方案另含两个项目，通过本地候选源消费 `GenericMcp.Core 0.3.1`。依赖版本以[中央配置](../Directory.Packages.props)、[订单版本配置](../samples/OrderMcp/Directory.Packages.props)和各项目锁文件为准。只运行主解决方案不会测试订单项目。
+[主解决方案](../GenericMcp.slnx) 有五个项目。Host → Tools → Core，Generator → Core，Tests 引用 Host 和 Generator。订单解决方案另含两个项目，通过本地候选源消费 `GenericMcp.Core 0.4.0`。依赖版本以[中央配置](../Directory.Packages.props)、[订单版本配置](../samples/OrderMcp/Directory.Packages.props)和各项目锁文件为准。只运行主解决方案不会测试订单项目。
 
 - 生成器只处理 public 中登记、可内省且开启 RLS 的基础表。数据库注释既可用于发现，也会进入生成代码。视图只能通过 `list_views` 枚举。
 - 使用 `MCP_SCHEMA_CONNECTION_STRING` 注入内省连接。`--table orders` 为增量更新，省略筛选时会清理不再生成的旧文件。生成读写代码请用独立的审核库，避免为了生成而开放目标库写入。
@@ -92,7 +92,7 @@ flowchart TB
 
 第二阶段入口使用 Keycloak 令牌。委托服务在线内省并关联独立的 Supabase 账号，数据面仍使用该账号的用户令牌。`order.check` 换票得到面向 `order-mcp` 的短期令牌。订单服务用工作负载身份证明、主体和限时引用兑换一次受限调用。.NET 候选版默认登录最多 300 秒，单次委托最多 60 秒，持久绑定与有效会话可跨副本恢复。从已退役的内存版本迁移时须重新登录并绑定。
 
-写操作使用 [MRTR 确认流程](MRTR-写操作确认流程.md)。两次 tools/call 之间由用户明确确认，绑定主体、租户、工具和参数。启用持久审计时，写意图必须先持久化，之后才能在数据库消费共享 nonce 并执行 DML。若结果未知，先对账再决定下一步。写意图、确认流水和业务写入属于不同事务。
+写操作使用 [MRTR 确认流程](MRTR-写操作确认流程.md)。两次 tools/call 之间由用户明确确认，绑定主体、租户、工具和参数。启用持久审计时，写意图必须先持久化，之后才能在数据库消费共享 nonce 并执行 DML。若结果未知，先对账再决定下一步。订单扩展在同一事务中消费确认、写入业务数据与回执，写意图和结果审计独立提交。
 
 ## 6. 订单定开 MCP 契约
 

@@ -15,7 +15,7 @@
 - `supabase/generic-mcp-ca` ConfigMap 的 `root-ca.crt` 是内网 CA 公钥证书。镜像使用现有 `supabase/registry-pull` 拉取。
 - `supabase/generic-mcp-runtime` Secret 仅需要 `Supabase__AnonKey` 和 `Database__ReadOnlyConnectionString`。连接使用 `supabase-db.supabase.svc.cluster.local:5432`、`mcp_readonly` 和 `SSL Mode=VerifyFull`，根证书路径为 `/etc/generic-mcp/ca/root-ca.crt`。
 - `generic-mcp-data` 是专用运行时 Secret。Host 只取 `confirmation`，Pod 内的 PostgREST 只取 `postgrest` 连接串和 `sb-rest` 中已有的 HS256 验签密钥。Host 不持有签名密钥或服务角色密钥。
-- [工作负载清单](workload.yaml) 打开 Extended、RunSql、Crud.Write，配置私有桶和只读函数，关闭 AdminTools。是否能调用还取决于角色、白名单和数据库策略。同一个 Pod 只有一个 MCP 进程。PostgREST 的数据端口为 `127.0.0.1:3000`，探针端口 3001 不由 Service 发布。Service 只发布 8080。HTTPRoute 仅匹配 MCP 域名，未知路径交给 Host 返回 404，避免旧客户端请求落到共享网关的通配站点。
+- [工作负载清单](workload.yaml) 打开 Extended、RunSql，关闭 Crud.Write，配置私有桶和只读函数，关闭 AdminTools。是否能调用还取决于角色、白名单和数据库策略。同一个 Pod 只有一个 MCP 进程。PostgREST 的数据端口为 `127.0.0.1:3000`，探针端口 3001 不由 Service 发布。Service 只发布 8080。HTTPRoute 仅匹配 MCP 域名，未知路径交给 Host 返回 404，避免旧客户端请求落到共享网关的通配站点。
 
 ## 数据库
 
@@ -29,7 +29,7 @@ python deploy/k3s/provision.py --kubeconfig $kubeconfig secret
 python deploy/k3s/provision.py --kubeconfig $kubeconfig database
 ```
 
-[provision.py](provision.py) 通过标准输入创建 Secret 并执行 [unified.sql](unified.sql)。它将 006、007、[009](../../docs/migrations/009_tool_rbac.sql) 展开到同一个事务内，先校验原只读库，再创建独立登录 `mcp_gateway`、安装查询与确认函数、角色表和限制性 RLS，最后启用 `public.orders` 的写白名单。**只能运行一次**，已有 Secret 时跳过 `secret`。数据库操作失败会回滚，校验前置条件后可复用原 Secret 重试。不要直接运行模板或在 009 后重跑 006、007。历史扩展库不参与迁移。
+[provision.py](provision.py) 通过标准输入创建 Secret 并执行 [unified.sql](unified.sql)。它将 006、007、[009](../../docs/migrations/009_tool_rbac.sql) 展开到同一个事务内，先校验原只读库，再创建独立登录 `mcp_gateway`、安装查询与确认函数、角色表和限制性 RLS，保留 `public.orders` 的只读白名单。**只能运行一次**，已有 Secret 时跳过 `secret`。数据库操作失败会回滚，校验前置条件后可复用原 Secret 重试。不要直接运行模板或在 009 后重跑 006、007。历史扩展库不参与迁移。
 
 新环境需另行创建私有桶 `mcp-extended`、检查只读函数 `hello`。首次为该桶安装 [Storage 策略](storage.sql) 时执行 `python deploy/k3s/provision.py --kubeconfig $kubeconfig storage`。本集群复用已有桶及策略，不能重复执行。008 是隔离示例。
 
@@ -72,7 +72,7 @@ kubectl --kubeconfig $kubeconfig apply -k deploy/k3s
 kubectl --kubeconfig $kubeconfig -n supabase rollout status deployment/generic-mcp
 ```
 
-验收时检查 `/healthz` 的 `supabaseTokenValidation` 为 `AuthServer`（仅表示进程与开关状态），再确认匿名 `/mcp` 返回 401、旧 `/extended/mcp` 与 `/extended/healthz` 均为 404。核对两个真实用户的目录、查询和 CSV。用 MRTR 客户端验证确认、取消、重放与撤权。检查 `pg_stat_ssl` 中 `mcp_readonly` 与 `mcp_gateway` 两类连接。详见[验收记录](../../docs/第一阶段-配置与验收.md)。
+验收时检查 `/healthz` 的 `supabaseTokenValidation` 为 `AuthServer`（仅表示进程与开关状态），再确认匿名 `/mcp` 返回 401、旧 `/extended/mcp` 与 `/extended/healthz` 均为 404。核对两个真实用户的目录、查询和 CSV。仅在完成[独立写入审批与适配器配置](../../docs/Generic-MCP-数据库基线与写入扩展.md)后，才用 MRTR 客户端验证确认、取消、重放与撤权。检查 `pg_stat_ssl` 中 `mcp_readonly` 与 `mcp_gateway` 两类连接。详见[验收记录](../../docs/第一阶段-配置与验收.md)。
 
 ## 停写与回退
 

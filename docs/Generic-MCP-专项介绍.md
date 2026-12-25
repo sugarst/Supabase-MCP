@@ -105,7 +105,7 @@ flowchart TB
 | --- | --- | --- |
 | 网关 | 默认拒绝，允许 `generic.read` 和 `order.check` 对应的工具 | 没有写入路由，手工构造写工具名同样无法放行 |
 | 身份委托 | `ENABLE_MRTR=false` | 不为写操作签发有效委托 |
-| Generic Host | `Features__Extended=false`、`Features__Crud__Write=false` | 不注册写工具，扩展角色路径也未启用 |
+| Generic Host | 默认配置关闭扩展模式。[第二阶段模板](../deploy/k3s/phase2/generic.yaml) 设置 `Features__Extended=true`、`Features__Crud__Write=false` | 两种配置均不注册写工具。是否启用扩展模式与是否允许写入分别判断 |
 | 数据库 | 表白名单与 RLS | 控制可暴露对象及实际可读行 |
 
 `readOnlyHint` 帮助客户端展示工具行为。安全边界由服务端和数据库执行。这里的“只读”指业务数据操作，登录、会话续期、配额和审计仍会更新内部状态。
@@ -164,8 +164,8 @@ Generic Host 支持按配置注册受控 SQL、通用导出、存储桶和文件
 | 工程 | 主要职责 | 阅读入口 |
 | --- | --- | --- |
 | `GenericMcp.Core` | 可独立打包的 .NET 公共库，提供身份抽象、元数据、工具执行守卫、审计、限流和确认机制 | [Core 说明](../src/GenericMcp.Core/README.md)、[SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) |
-| `GenericMcp.Tools` | 实现发现工具、生成的表工具、导出及写入执行器 | [DiscoveryTools](../src/GenericMcp.Tools/DiscoveryTools.cs)、[OrdersTools](../src/GenericMcp.Tools/Generated/OrdersTools.cs) |
-| `GenericMcp.Host` | ASP.NET Core 服务宿主，注册和过滤工具，接入数据源、实时授权和审计 | [McpEndpoints](../src/GenericMcp.Host/McpEndpoints.cs)、[ToolRoles](../src/GenericMcp.Host/ToolRoles.cs) |
+| `GenericMcp.Tools` | 实现发现工具、表契约、导出及写入执行器，订单生成物由示例扩展编译 | [DiscoveryTools](../src/GenericMcp.Tools/DiscoveryTools.cs)、[OrdersTools](../samples/OrderExtension/Host/Generated/OrdersTools.cs) |
+| `GenericMcp.Host` | ASP.NET Core 服务宿主，注册和过滤工具，接入数据源、实时授权和审计 | [McpEndpoints](../src/GenericMcp.Host/McpEndpoints.cs)、[ToolCatalog](../src/GenericMcp.Host/ToolCatalog.cs)、[CatalogAuthorization](../src/GenericMcp.Host/CatalogAuthorization.cs) |
 | `GenericMcp.Generator` | 开发期读取获批结构，生成强类型模型和表工具，产物随服务编译发布 | [生成器](../tools/GenericMcp.Generator)、[生成产物说明](../src/GenericMcp.Tools/Generated/README.md) |
 | `GenericMcp.Delegation.Host` | 独立的 .NET 10 服务，处理登录绑定、委托签发、兑换与凭据刷新 | [Delegation](../src/GenericMcp.Delegation.Host/Delegation.cs)、[委托策略](../src/GenericMcp.Delegation.Host/Settings.cs) |
 
@@ -188,4 +188,16 @@ Generic Host 支持按配置注册受控 SQL、通用导出、存储桶和文件
 
 目前工具名分别出现在委托服务、网关和本机连接程序中。新增表时只更新其中一处，就可能出现“工具已生成，但网关不可见”或“目录可见，但调用被拒绝”。
 
-建议以同一份经过审批的工具清单生成各层允许列表，在 CI 中比较工具名、参数约束、读写属性、授权范围与审计登记。未知工具继续默认拒绝。这样可以减少新增业务时需要同步修改的公共代码，同时保留各层独立的权限检查。
+第一步已建立 [8 项工具的统一登记清单](../catalog/phase2-readonly.json)，通过 [离线差异检查](Generic-MCP-只读工具契约与差异检查.md) 比较 SDK 描述、调用样例、委托、网关和客户端配置。冻结清单用于验收。
+
+第二步已在 Generic Host 统一目录、调用、表权限和内部能力查询。生成工具显式选择批准列，新表可通过[只读资源清单与列投影](Generic-MCP-统一授权与列投影.md)按操作限定读取范围。内部能力查询默认关闭。
+
+第三步已实现[委托、网关和客户端联动](Generic-MCP-委托服务与网关联动.md)。可从冻结登记生成候选配置，先比对新旧结果，独立审批后再使用候选规则。现网尚未切换。
+
+第四步已实现[独立业务服务接入与退出的候选方案](Generic-MCP-独立业务接入与退出.md)。库存表按需编译，库存核对服务独立发布。移除核对服务后，库存读取可继续使用。相关验证在本地完成，现网目录仍以当前令牌实际可见的工具为准。
+
+第五步可单独构建[无订单平台并按需安装写入扩展](Generic-MCP-数据库基线与写入扩展.md)。默认兼容构建继续保留原有示例。通用执行器只接受编译时登记的适配器。严格只读清单不会出现写入和回执工具。
+
+第六步的[交付与治理](Generic-MCP-交付与治理.md)把审批计划、工具与列权限变更、活动版本和紧急撤权关联起来。批准前只生成候选。激活后每次发布、禁用或恢复都会使对应环境的旧委托失效。本地和离线验收已完成，集群切换仍待验证。
+
+具体设计见 [Generic MCP 业务解耦与统一工具登记授权技术方案](Generic-MCP-业务解耦与统一工具登记授权技术方案.md)。方案以库存表和库存核对服务为例，说明接入流程、订单特例迁移、权限撤销和验收标准。

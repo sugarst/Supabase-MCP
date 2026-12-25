@@ -1,0 +1,30 @@
+{
+  "data": {
+    "profile": "stock-items.example.json",
+    "resources": [
+      { "table": "stock_items", "snapshot": "stock", "read": "inventory.read", "export": "inventory.export" }
+    ]
+  },
+  "contracts": [
+    {
+      "service": "order",
+      "scope": "order.check",
+      "tools": [
+        { "name": "check_order", "from": "orderId", "target": "get_orders" }
+      ]
+    },
+    {
+      "service": "inventory",
+      "scope": "inventory.check",
+      "tools": [
+        { "name": "check_stock", "from": "itemId", "target": "get_stock_items" }
+      ]
+    }
+  ],
+  "releases": [
+    { "revision": 1, "services": ["order"] },
+    { "revision": 2, "services": ["order", "inventory"] },
+    { "revision": 3, "services": ["order"] },
+    { "revision": 4, "services": ["order", "inventory"] }
+  ]
+}

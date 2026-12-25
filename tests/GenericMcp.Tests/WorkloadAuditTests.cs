@@ -1,0 +1,133 @@
+using System.Net;
+using System.Text;
+using System.Security.Cryptography;
+using System.Text.Json;
+using BusinessMcp;
+using GenericMcp.Core.Auditing;
+using Microsoft.Extensions.Logging.Abstractions;
+using GenericMcp.Core.RateLimiting;
+using GenericMcp.Host;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
+
+namespace GenericMcp.Tests;
+
+public sealed class WorkloadAuditTests
+{
+    private sealed class Receiver : IWorkloadAuditSink
+    {
+        internal readonly List<(string Service, string Tool, ReadAuditResult Result)> Events = [];
+        public Task RecordWorkloadAsync(string service, string tool, ReadAuditResult value, CancellationToken ct)
+        {
+            Events.Add((service, tool, value));
+            return Task.CompletedTask;
+        }
+
+        public Task WriteAsync(AuditRecord record, CancellationToken ct = default) => throw new NotSupportedException();
+    }
+
+    private sealed class Sender(string endpoint) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new() { BaseAddress = new Uri(endpoint) };
+    }
+
+    [Fact]
+    public async Task RealSenderAndReceiverPreserveIdsAndRejectRetiredWorkload()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var receiver = new Receiver();
+        var key = Key();
+        var entry = new AuditRecord("check_stock", "private-subject", "private-tenant", null, true,
+            17, null, DateTimeOffset.UtcNow) { TraceId = Key()[..32], SpanId = Key()[..16] };
+        WorkloadAuditSink SenderFor(WebApplication app) => new(new Sender(app.Urls.Single()),
+            new LoggingAuditSink(NullLogger<LoggingAuditSink>.Instance),
+            new Workload("inventory", "inventory.check", "check_stock", "get_stock_items"), key);
+        await using var active = Build();
+        active.Configuration["Audit:Workloads:inventory:Tools:check_stock:Key"] = key;
+        active.UseWorkloadAudit(receiver);
+        await active.StartAsync(ct);
+        await SenderFor(active).WriteAsync(entry, ct);
+        var (service, tool, result) = Assert.Single(receiver.Events);
+        Assert.Equal(("inventory", entry.ToolName, entry.CallId, entry.TraceId, entry.SpanId, "ok"),
+            (service, tool, result.CallId, result.TraceId, result.SpanId, result.Outcome));
+        Assert.Matches("^[0-9a-f]{64}$", result.ActorRef);
+
+        await using var retired = Build();
+        retired.Configuration["Audit:Workloads:order:Tools:check_order:Key"] = Key();
+        retired.UseWorkloadAudit(receiver);
+        await retired.StartAsync(ct);
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => SenderFor(retired).WriteAsync(entry, ct));
+        Assert.Equal(HttpStatusCode.NotFound, error.StatusCode);
+        Assert.Equal(result, Assert.Single(receiver.Events).Result);
+    }
+
+    private static string Key() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+    private static WebApplication Build()
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddSingleton(Options.Create(new RateLimitOptions()));
+        builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
+        var app = builder.Build();
+        app.Use((context, next) =>
+        {
+            // The loopback listener uses a random port. Simulate the internal listener after TLS termination.
+            context.Connection.LocalPort = 8082;
+            return next(context);
+        });
+        return app;
+    }
+
+    [Theory]
+    [InlineData("Audit:OrderIngressKey", "Audit:Workloads:order:Tools:check_order:Key", false)]
+    [InlineData("Audit:Workloads:review:Tools:visible:Key", "Audit:Workloads:review:Tools:schema:Key", true)]
+    [InlineData("Audit:Workloads:review:Tools:visible:Key", "Audit:Workloads:inventory:Tools:check_stock:Key", true)]
+    public async Task RejectsAmbiguousProofs(string first, string second, bool reuse)
+    {
+        await using var app = Build();
+        app.Configuration[first] = Key();
+        app.Configuration[second] = reuse ? app.Configuration[first] : Key();
+        Assert.Throws<InvalidOperationException>(() => app.UseWorkloadAudit(new Receiver()));
+    }
+
+    [Fact]
+    public async Task ReceiverBindsEachEventToTheRegisteredServiceAndTool()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = Build();
+        var receiver = new Receiver();
+        var inventory = Key();
+        var visible = Key();
+        var schema = Key();
+        app.Configuration["Audit:Workloads:inventory:Tools:check_stock:Key"] = inventory;
+        app.Configuration["Audit:Workloads:review:Tools:visible:Key"] = visible;
+        app.Configuration["Audit:Workloads:review:Tools:schema:Key"] = schema;
+        app.UseWorkloadAudit(receiver);
+        await app.StartAsync(ct);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        var audit = new ReadAuditResult(Guid.NewGuid(), Key()[..32], Key()[..16], Key(), 5, "ok");
+        async Task Send(string path, string key, HttpStatusCode status, object? body = null)
+        {
+            client.DefaultRequestHeaders.Authorization = new("Bearer", key);
+            using var payload = new StringContent(JsonSerializer.Serialize(body ?? audit), Encoding.UTF8, "application/json");
+            using var response = await client.PostAsync("/internal/" + path, payload, ct);
+            Assert.Equal(status, response.StatusCode);
+        }
+        await Send("review-audit/schema", visible, HttpStatusCode.Unauthorized);
+        await Send("review-audit/schema", inventory, HttpStatusCode.Unauthorized);
+        await Send("review-audit", schema, HttpStatusCode.NotFound);
+        await Send("order-audit/check_order", inventory, HttpStatusCode.NotFound);
+        var forged = JsonSerializer.SerializeToNode(audit)!.AsObject();
+        forged["tool"] = "check_stock";
+        await Send("review-audit/schema", schema, HttpStatusCode.BadRequest, forged);
+        Assert.Empty(receiver.Events);
+        await Send("review-audit/schema", schema, HttpStatusCode.NoContent);
+        var second = audit with { CallId = Guid.NewGuid() };
+        await Send("inventory-audit/check_stock", inventory, HttpStatusCode.NoContent, second);
+        Assert.Collection(receiver.Events,
+            first => Assert.Equal(("review", "schema", audit), first),
+            last => Assert.Equal(("inventory", "check_stock", second), last));
+    }
+}

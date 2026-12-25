@@ -1,0 +1,102 @@
+[
+  {
+    "sdk": {
+      "name": "list_stock_items",
+      "description": "列出 stock_items 表记录（受 RLS 约束）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "default": 20
+          },
+          "offset": {
+            "type": "integer",
+            "default": 0
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "default": null
+          },
+          "sku": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
+          "available": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "default": null
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    "operation": "row.list"
+  },
+  {
+    "sdk": {
+      "name": "count_stock_items",
+      "description": "统计 stock_items 表当前用户可见的记录数（受 RLS 约束）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    "operation": "row.count"
+  },
+  {
+    "sdk": {
+      "name": "get_stock_items",
+      "description": "按主键 id 获取 stock_items 表单条记录（受 RLS 约束）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    "operation": "row.get"
+  },
+  {
+    "sdk": {
+      "name": "export_stock_items_csv",
+      "description": "把 stock_items 表导出为 CSV 文本（受 RLS 约束）。",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "default": 1000
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    "operation": "row.export"
+  }
+]

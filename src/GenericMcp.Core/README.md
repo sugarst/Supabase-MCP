@@ -1,6 +1,6 @@
 # GenericMcp.Core
 
-当前包版本为 **0.3.1** (Apache-2.0)。供通用 Host 和独立定开服务复用身份验证、工具守卫、限流、审计契约、确认令牌和数据访问抽象。订单服务通过 NuGet 消费本包，只调用受限的通用工具，不直接访问业务库。
+当前包版本为 **0.4.0** (Apache-2.0)。供通用 Host 和独立定开服务复用身份验证、工具守卫、限流、审计契约、确认令牌和数据访问抽象。订单服务通过 NuGet 消费本包，只调用受限的通用工具，不直接访问业务库。
 
 ## 提供的公共 API
 
@@ -68,7 +68,9 @@ public async Task<string> MyTool(string arg, CancellationToken ct = default) =>
 
 ## 前置数据库对象
 
-仅在宿主使用相关数据库能力时按需安装仓库 `docs/migrations/` 中的脚本。仅消费本包不会自动迁移数据库。
+仅在宿主使用相关数据库能力时按需安装仓库 `docs/migrations/` 中的脚本。仅消费本包不会自动迁移数据库。新装请从 `docs/migrations/platform/install.sql` 开始，业务表和写入另行安装。下表记录旧库的迁移顺序。已完成 020、021 的旧库按升级指南应用 022。
+
+0.4.0 将公共配置中的业务专用写开关替换为 `FeatureOptions.WriteAdapter` 和 `WritePolicyVersion`。使用旧属性的源码需调整后重新编译。旧环境配置的兼容转换由示例扩展提供。
 
 | 脚本 | 作用 |
 | --- | --- |

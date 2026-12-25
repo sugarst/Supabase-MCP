@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createBridge } from '../../tools/workbuddy/relay.mjs';
+import { readFileSync } from 'node:fs';
 
 const protocolVersion = '2025-06-18';
 const tokens = n => ({ access_token: 'access-' + n, refresh_token: 'refresh-' + n, expires_in: 600 });
@@ -56,6 +57,19 @@ async function fixture(t) {
   assert.equal((await s.rpc('notifications/initialized')).status,202);
   return s;
 }
+
+test('every frozen read is forwarded and can recover from a single missing session', async t => {
+  const {tools} = JSON.parse(readFileSync(new URL('../../catalog/phase2-readonly.json', import.meta.url)));
+  const s = await fixture(t);
+  for (const {service, sdk, sample} of tools) {
+    const name = service + '__' + sdk.name;
+    s.errors.push(404, 200);
+    assert.equal((await s.rpc('tools/call', {name, arguments: sample.arguments})).status, 200, name);
+  }
+  assert.equal(s.calls, tools.length * 2);
+  assert.equal((await s.rpc('tools/call', {name: 'generic__get_unregistered'})).status, 403);
+  assert.equal(s.calls, tools.length * 2);
+});
 
 test('rotate once, reconnect using negotiated protocol and retain the local session', async t => {
   const s = await fixture(t);

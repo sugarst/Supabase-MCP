@@ -26,7 +26,8 @@ public sealed class WriteToolExecutor(
     ToolGuard guard,
     ISchemaIntrospector introspector,
     IOptions<FeatureOptions> features,
-    IPostgrestGateway? gateway = null)
+    IPostgrestGateway gateway,
+    IWriteAdapter? adapter = null)
 {
     /// <summary>elicitation 请求在 inputRequests / inputResponses 中的键。</summary>
     internal const string ElicitationKey = "confirm";
@@ -39,7 +40,6 @@ public sealed class WriteToolExecutor(
         string tableName,
         string toolName,
         IReadOnlyDictionary<string, object?> arguments,
-        Func<CancellationToken, Task<string>> action,
         CancellationToken ct = default) =>
         ExecuteCoreAsync(
             server.IsMrtrSupported,
@@ -49,7 +49,6 @@ public sealed class WriteToolExecutor(
             tableName,
             toolName,
             arguments,
-            action,
             ct);
 
     internal async Task<string> ExecuteCoreAsync(
@@ -60,7 +59,6 @@ public sealed class WriteToolExecutor(
         string tableName,
         string toolName,
         IReadOnlyDictionary<string, object?> arguments,
-        Func<CancellationToken, Task<string>> action,
         CancellationToken ct = default)
     {
         if (!features.Value.Crud.Write)
@@ -74,6 +72,11 @@ public sealed class WriteToolExecutor(
             throw new InvalidOperationException("当前客户端/协议版本不支持 MRTR，已拒绝执行。");
         }
 
+        if (!features.Value.Extended || adapter == null || adapter.Id != features.Value.WriteAdapter ||
+            adapter.Table != tableName || !adapter.Operations.ContainsKey(toolName) || features.Value.WritePolicyVersion <= 0)
+            throw new InvalidOperationException("未批准该写入适配器、表或工具。");
+
+        var write = new WriteRequest(toolName, arguments, principal);
         async Task<bool> CheckTableAsync(CancellationToken token)
         {
             var table = await introspector.DescribeTableAsync(tableName, token);
@@ -85,39 +88,35 @@ public sealed class WriteToolExecutor(
             return true;
         }
 
-        if (requestState is null && features.Value.Extended)
+        if (requestState is null)
             await guard.RunAsync(toolName + ".confirm", principal, tableName, true, CheckTableAsync, ct);
         else
             await CheckTableAsync(ct);
 
         var parameters = JsonSerializer.Serialize(new
         {
+            adapter = adapter.Id, tableName, policy = features.Value.WritePolicyVersion,
             issuer = principal.Claims.FindFirst("iss")?.Value,
             subject = principal.Claims.FindFirst("sub")?.Value,
             arguments
         });
-        var atomic = features.Value.Extended && features.Value.AtomicOrderWrites && tableName == "orders";
-        var versioned = atomic && toolName is "update_orders" or "delete_orders";
+        var versioned = adapter.RequiresRevision(toolName);
         var revision = "";
         if (versioned)
         {
             if (requestState == null)
             {
-                var rpc = gateway ?? throw new InvalidOperationException("未注册订单版本查询。");
-                var raw = await rpc.RpcAsync("mcp_order_revision",
-                    new Dictionary<string, object> { ["p_id"] = arguments["id"]! }, principal.RawToken, ct);
-                using var row = JsonDocument.Parse(raw);
-                revision = row.RootElement.GetProperty("revision").GetString() ?? "";
+                revision = await adapter.ReadRevisionAsync(gateway, write, ct);
             }
             else
             {
                 var separator = requestState.IndexOf(':');
-                if (separator is < 1 or > 10) throw new InvalidOperationException("缺少订单版本。");
+                if (separator is < 1 or > 128) throw new InvalidOperationException("缺少记录版本。");
                 revision = requestState[..separator];
                 requestState = requestState[(separator + 1)..];
             }
-            if (!uint.TryParse(revision, NumberStyles.None, CultureInfo.InvariantCulture, out _))
-                throw new InvalidOperationException("订单版本无效。");
+            if (revision.Length is < 1 or > 128 || revision.Contains(':') || !adapter.ValidRevision(revision))
+                throw new InvalidOperationException("记录版本无效。");
             parameters = JsonSerializer.Serialize(new { parameters, revision });
         }
         var auditFields = string.Join(",", arguments.Where(pair => pair.Value is not null).Select(pair => pair.Key));
@@ -126,14 +125,11 @@ public sealed class WriteToolExecutor(
         {
             var summary = string.Join(", ", arguments.Select(kv => $"{kv.Key}={FormatValue(kv.Value)}"));
             var token = confirmation.CreateToken(principal.UserId, toolName, parameters, principal.TenantId);
-            if (atomic)
-            {
-                // Only the server's just-issued challenge is used to display this opaque receipt reference.
-                using var issued = JsonDocument.Parse(System.Buffers.Text.Base64Url.DecodeFromChars(token.AsSpan(0, token.IndexOf('.'))));
-                var nonce = issued.RootElement.GetProperty("Nonce").GetString()!;
-                var reference = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(nonce)));
-                summary += $"，操作号 {reference}";
-            }
+            // Only the server's just-issued challenge is used to display this opaque receipt reference.
+            using var issued = JsonDocument.Parse(System.Buffers.Text.Base64Url.DecodeFromChars(token.AsSpan(0, token.IndexOf('.'))));
+            var nonce = issued.RootElement.GetProperty("Nonce").GetString()!;
+            var reference = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(nonce)));
+            summary += $"，操作号 {reference}";
             var request = InputRequest.ForElicitation(new ElicitRequestParams
             {
                 Message = $"确认执行写操作 {toolName}（表 {tableName}）？参数：{summary}。确认后将立即生效，可能无法撤销。",
@@ -186,29 +182,15 @@ public sealed class WriteToolExecutor(
             rateLimited: true,
             action: async innerCt =>
             {
-                // The extended Host consumes the nonce atomically across replicas before doing any DML.
-                if (features.Value.Extended)
-                {
-                    var rpc = gateway ?? throw new InvalidOperationException("未注册共享确认流水存储。");
-                    if (atomic && accepted)
-                    {
-                        // One transaction, including the receipt. Never retry with the legacy DML on RPC errors.
-                        return await rpc.RpcAsync("mcp_apply_order", new Dictionary<string, object>
-                        {
-                            ["p_nonce"] = verdict.ConfirmationId!,
-                            ["p_tool"] = toolName,
-                            ["p_args"] = JsonSerializer.Serialize(arguments),
-                            ["p_revision"] = revision
-                        }, principal.RawToken, innerCt);
-                    }
-                    var consumed = await rpc.RpcAsync("mcp_consume_confirmation",
-                        new Dictionary<string, object> { ["p_nonce"] = verdict.ConfirmationId! },
-                        principal.RawToken, innerCt);
-                    if (!JsonSerializer.Deserialize<bool>(consumed))
-                        throw new InvalidOperationException("确认令牌已被使用。");
-                }
-                if (!accepted) throw new InvalidOperationException("用户未确认操作，已取消。");
-                return await action(innerCt);
+                // No retry or DML fallback. Successful adapters consume and commit in one transaction.
+                if (accepted)
+                    return await adapter.ApplyAsync(gateway, write, verdict.ConfirmationId!, revision, innerCt);
+                var consumed = await gateway.RpcAsync("mcp_consume_confirmation",
+                    new Dictionary<string, object> { ["p_nonce"] = verdict.ConfirmationId! },
+                    principal.RawToken, innerCt);
+                if (!JsonSerializer.Deserialize<bool>(consumed))
+                    throw new InvalidOperationException("确认令牌已被使用。");
+                throw new InvalidOperationException("用户未确认操作，已取消。");
             },
             ct: ct,
             confirmationId: accepted ? verdict.ConfirmationId : null);

@@ -11,6 +11,8 @@ public sealed record TablePermissions(bool TableAllowWrite, bool CanRead, bool C
 
 public interface ITablePermissions
 {
+    TableInfo? VisibleTable(TableInfo? table, AuthenticatedPrincipal principal);
+    bool VisibleView(string name, AuthenticatedPrincipal principal);
     Task<TablePermissions> ResolveAsync(TableInfo table, AuthenticatedPrincipal principal, CancellationToken ct);
 }
 
@@ -40,7 +42,7 @@ public sealed class DiscoveryTools(
             {
                 var tables = await introspector.ListTablesAsync(innerCt);
 
-                var result = tables.Select(t => new
+                var result = tables.Select(t => permissions.VisibleTable(t, principal)).OfType<TableInfo>().Select(t => new
                 {
                     t.Schema,
                     t.Name,
@@ -68,7 +70,7 @@ public sealed class DiscoveryTools(
             rateLimited: true,
             action: async innerCt =>
             {
-                var table = await introspector.DescribeTableAsync(tableName, innerCt);
+                var table = permissions.VisibleTable(await introspector.DescribeTableAsync(tableName, innerCt), principal);
                 if (table is null) return "null";
                 return JsonSerializer.Serialize(new
                 {
@@ -93,7 +95,7 @@ public sealed class DiscoveryTools(
             action: async innerCt =>
             {
                 var views = await introspector.ListViewsAsync(innerCt);
-                return JsonSerializer.Serialize(views);
+                return JsonSerializer.Serialize(views.Where(name => permissions.VisibleView(name, principal)));
             },
             ct);
     }

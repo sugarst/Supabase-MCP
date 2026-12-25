@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using static GenericMcp.Delegation.Rejected;
@@ -61,13 +62,21 @@ internal static class DelegationEndpoint
                 foreach (var key in new[] { "accept", "mcp-method", "mcp-name", "mcp-protocol-version" })
                     if (req.Headers.TryGetValue(key, out var values)) message.Headers.TryAddWithoutValidation(key, values.ToArray());
 
+                Decision? decision = null;
+                string? directorySubject = null;
                 if (redeem)
                 {
                     var peer = context.Connection.ClientCertificate?.GetNameInfo(X509NameType.DnsName, false);
-                    var (token, readOnly) = await service.Redeem(req, body, peer ?? "", ct);
+                    var (token, readOnly, restriction) = await service.Redeem(req, body, peer ?? "", ct);
                     message.Headers.Authorization = new("Bearer", token);
                     // This header can only narrow the Supabase principal. Never copy it from ingress.
                     if (readOnly) message.Headers.Add("X-Mcp-Read-Only", "true");
+                    if (restriction != null)
+                    {
+                        var bound = new { restriction, bodySha256 = Convert.ToHexStringLower(SHA256.HashData(bytes)) };
+                        message.Headers.Add("X-Mcp-Context", Convert.ToBase64String(
+                            JsonSerializer.SerializeToUtf8Bytes(bound, ReleasePolicy.Json)));
+                    }
                 }
                 else
                 {
@@ -93,11 +102,13 @@ internal static class DelegationEndpoint
                         res.StatusCode = 204;
                         return;
                     }
-                    var (session, _) = await service.Current(user, null, ct);
+                    var (session, data, accountId) = await service.Current(user, null, ct);
+                    directorySubject = accountId;
                     message.Headers.Authorization = new("Bearer", token);
                     foreach (var key in new[] { "mcp-session-id", "last-event-id" })
                         if (req.Headers.TryGetValue(key, out var values)) message.Headers.TryAddWithoutValidation(key, values.ToArray());
-                    if (req.Method == "POST") await service.Issue(req, message, body, user, token, session, ct);
+                    if (req.Method == "POST")
+                        decision = await service.Issue(req, message, body, user, token, session, data, accountId, ct);
                 }
                 using var timing = new Instrumentation.Timing(redeem ? "generic" : "gateway");
                 using var client = http.CreateClient("upstream");
@@ -106,6 +117,20 @@ internal static class DelegationEndpoint
                 res.ContentType = response.Content.Headers.ContentType?.ToString();
                 foreach (var key in new[] { "mcp-session-id", "mcp-protocol-version", "www-authenticate", "retry-after", "cache-control" })
                     if (response.Headers.TryGetValues(key, out var v)) res.Headers[key] = v.ToArray();
+                if (!redeem && cfg.Enforce && body.Text("method") == "tools/list")
+                {
+                    if (!response.IsSuccessStatusCode) return;
+                    var filtered = await CatalogResponse.Filter(response.Content, body, decision!, ct);
+                    if (cfg.Governed)
+                    {
+                        var authz = app.Services.GetRequiredService<ReleaseAuthorization>();
+                        var latest = await authz.CurrentStatus(directorySubject!, ct);
+                        Require(latest!.Epoch == decision!.Epoch);
+                    }
+                    res.Headers.CacheControl = "no-store";
+                    await res.Body.WriteAsync(filtered, ct);
+                    return;
+                }
                 timeout.CancelAfter(Timeout.InfiniteTimeSpan);
                 await response.Content.CopyToAsync(res.Body, ct);
             }

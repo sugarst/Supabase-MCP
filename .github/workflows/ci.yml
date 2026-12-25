@@ -23,6 +23,8 @@ jobs:
   verify:
     name: verify
     runs-on: ubuntu-24.04
+    env:
+      MCP_CATALOG_OUTPUT: ${{ github.workspace }}/artifacts/catalog
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -40,14 +42,28 @@ jobs:
           dotnet restore GenericMcp.slnx --locked-mode
           dotnet test GenericMcp.slnx -c Release --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
           dotnet pack src/GenericMcp.Core -c Release --no-build --no-restore -o artifacts/phase2/feed
-      - name: Restore order sample from local package
+      - name: Restore independent workloads from local package
         shell: pwsh
-        run: ./tests/phase2/Restore-Order.ps1
-      - name: Test independent order solution and check license inventory
+        run: |
+          ./tests/phase2/Restore-Order.ps1
+          ./tests/phase2/Restore-Order.ps1 -Solution InventoryMcp
+      - name: Test independent workloads and check license inventory
         run: |
           dotnet test samples/OrderMcp/OrderMcp.slnx -c Release --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
+          dotnet test samples/InventoryMcp/InventoryMcp.slnx -c Release --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
+          dotnet publish src/GenericMcp.Host -c Release --no-restore -p:IncludeStockExample=true -o artifacts/stock-generic
+          dotnet restore tests/DatabaseChecks/DatabaseChecks.csproj --locked-mode -p:McpProfile=Platform -p:IncludeStockExample=true
           python3 tools/licenses.py > "$RUNNER_TEMP/licenses.csv"
           diff -u third-party.csv "$RUNNER_TEMP/licenses.csv"
+      - name: Compare the frozen MCP catalog with SDK and deployment contracts
+        run: |
+          npm --prefix tools/GenericMcp.Catalog ci --ignore-scripts --no-fund --no-audit
+          node tools/GenericMcp.Catalog/check.mjs
+          node tools/GenericMcp.Catalog/check-overlays.mjs
+          npm --prefix tools/GenericMcp.Catalog test
+          node tools/GenericMcp.Catalog/business.mjs
+          node tools/GenericMcp.Catalog/business.mjs --inventory-only
+          node tools/GenericMcp.Catalog/rehearse.mjs
       - name: Publish delegation and test release safeguards
         run: |
           node --test tests/k3s/gate.test.mjs tests/k3s/order-contract.test.mjs tests/k3s/workbuddy.test.mjs
@@ -55,6 +71,16 @@ jobs:
           for fixture in tests/k3s/*.mjs; do node --check "$fixture"; done
           dotnet publish src/GenericMcp.Delegation.Host -c Release --no-build --no-restore -o artifacts/delegation
           python3 -m unittest discover -s tests/governance -v
+      - name: Publish without the sample extension and verify clean install, writes and upgrade
+        run: |
+          if ! command -v pg_config >/dev/null || ! test -x "$(pg_config --bindir)/initdb"; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-16
+          fi
+          export MCP_PG_BIN="$(pg_config --bindir)"
+          dotnet publish src/GenericMcp.Host -c Release --no-restore -p:McpProfile=Platform -p:McpGeneratedDir="$GITHUB_WORKSPACE/samples/InventoryMcp/Generated" -o artifacts/platform/generic
+          dotnet publish src/GenericMcp.Delegation.Host -c Release --no-restore -p:McpProfile=Platform -o artifacts/platform/delegation
+          dotnet run --project tests/DatabaseChecks -c Release --no-restore -p:McpProfile=Platform -p:IncludeStockExample=true
       - name: Build and check documentation at both base paths
         run: |
           npm --prefix site ci --no-audit --no-fund

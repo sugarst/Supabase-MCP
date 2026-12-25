@@ -1,0 +1,33 @@
+{
+  "releaseId": "phase2-readonly-v1",
+  "tables": {
+    "orders": {
+      "columns": [
+        "id",
+        "user_id",
+        "tenant_id",
+        "status",
+        "amount",
+        "created_at"
+      ],
+      "metadataScopes": [
+        "role:authenticated"
+      ],
+      "operations": {
+        "row.count": [
+          "role:authenticated"
+        ],
+        "row.export": [
+          "role:authenticated"
+        ],
+        "row.get": [
+          "role:authenticated"
+        ],
+        "row.list": [
+          "role:authenticated"
+        ]
+      }
+    }
+  },
+  "views": {}
+}

@@ -1,4 +1,4 @@
-"""List locked dependencies without contacting registries. Run after both restores."""
+"""List locked dependencies without contacting registries. Run after all solution restores."""
 from pathlib import Path
 import csv
 import json
@@ -29,10 +29,11 @@ for path in sorted(p for d in projects for p in (root / d).rglob("packages.lock.
                 if declaration.get('type') == 'file':
                     license_id = 'file:' + license_id
             rows.add(('nuget', name, version, license_id))
-lock = json.loads((root / 'site/package-lock.json').read_text())
-for key, entry in lock['packages'].items():
-    if key:
-        rows.add(('npm', key.split('node_modules/')[-1], entry['version'], entry.get('license','UNKNOWN')))
+for manifest in ('site/package-lock.json', 'tools/GenericMcp.Catalog/package-lock.json'):
+    lock = json.loads((root / manifest).read_text(encoding='utf-8'))
+    for key, entry in lock['packages'].items():
+        if key:
+            rows.add(('npm', key.split('node_modules/')[-1], entry['version'], entry.get('license','UNKNOWN')))
 sys.stdout.reconfigure(encoding="utf-8", newline="")
 writer = csv.writer(sys.stdout, lineterminator='\n')
 writer.writerow(('ecosystem', 'name', 'version', 'declared_license'))

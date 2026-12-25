@@ -6,7 +6,7 @@ using static GenericMcp.Delegation.Tests.HttpFixture;
 
 namespace GenericMcp.Delegation.Tests;
 
-public sealed class HttpContractTests
+public sealed partial class HttpContractTests
 {
     private static object Call(string name, object arguments) =>
         new { jsonrpc = "2.0", id = 2, method = "tools/call", @params = new { name, arguments } };
@@ -103,6 +103,30 @@ public sealed class HttpContractTests
 
     private static async Task Denied(Func<Task<string>> redeem) =>
         Assert.Equal(403, (await Assert.ThrowsAsync<Rejected>(redeem)).Status);
+
+    [Fact]
+    public async Task CatalogSnapshotRequiresEntryScopeAndChecksEveryReadAtBothBoundaries()
+    {
+        await using var f = await Start();
+        f.Scope = "order.check";
+        await Post(f, "/link", LinkBody, 403);
+        f.Scope = "generic.read";
+        await Post(f, "/link", LinkBody, 204);
+        foreach (var name in Delegation.Reads)
+        {
+            await Post(f, "/mcp", Call("generic__" + name, new { }), 200);
+            Assert.Equal("data-only", await f.Redeem(Call(name, new { }), peer: "gateway"));
+            Assert.True(f.LastReadOnly);
+        }
+        var check = Call("order__check_order", new { orderId = Guid.NewGuid(), expectedStatus = "paid" });
+        await Post(f, "/mcp", check, 403);
+        f.Scope += " order.check";
+        f.Pilot = false;
+        await Post(f, "/mcp", check, 403);
+        f.Pilot = true;
+        await Post(f, "/mcp", check, 200);
+        await Post(f, "/mcp", Call("generic__get_unregistered", new { }), 403);
+    }
 
     [Fact]
     public async Task TicketBindsWorkloadSubjectToolAndResourceAndCanBeConsumedOnlyOnce()

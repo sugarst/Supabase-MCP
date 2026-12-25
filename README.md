@@ -32,6 +32,12 @@ dotnet test GenericMcp.slnx -c Release --no-restore
 | 想做什么 | 阅读入口 |
 | --- | --- |
 | 运行默认只读 Host | [数据库基础配置](#数据库基础配置) · [配置与启动](#配置与启动) |
+| 准备候选、比较权限、撤权与回退 | [第六阶段交付与治理](docs/Generic-MCP-交付与治理.md) · [治理迁移 023](docs/migrations/023_catalog_governance.sql) |
+| 新装无订单平台或升级旧库 | [第五阶段指南](docs/Generic-MCP-数据库基线与写入扩展.md) · [平台基线](docs/migrations/platform/install.sql) · [旧库升级](docs/migrations/022_platform_upgrade.sql) |
+| 独立业务 MCP 接入与退出 | [第四阶段指南](docs/Generic-MCP-独立业务接入与退出.md) · [业务服务登记](catalog/business/services.json) · [库存样例](samples/InventoryMcp/InventoryMcp.slnx) |
+| 核对委托、网关和客户端联动 | [影子比对与切换指南](docs/Generic-MCP-委托服务与网关联动.md) · [候选发布清单](catalog/releases/phase2-readonly-v1/manifest.json) |
+| 配置 Generic 统一授权与可见列 | [运行规则及库存接入示例](docs/Generic-MCP-统一授权与列投影.md) · [只读资源清单](catalog/stock-items.example.json) |
+| 核对统一入口的 8 个只读工具 | [登记清单](catalog/phase2-readonly.json) · [契约冻结与差异检查](docs/Generic-MCP-只读工具契约与差异检查.md) |
 | 启用第一阶段扩展或接入业务表 | [角色与开关](docs/第一阶段-配置与验收.md#配置统一服务) · [新增表](docs/SOP-新增暴露表.md) · [写入确认](docs/MRTR-写操作确认流程.md) |
 | 理解两阶段边界与待办 | [总体方案](docs/通用MCP与定开MCP系统化落地方案.md) · [架构与分步计划](docs/第二阶段-架构设计与分步实施方案.md) |
 | 复现双用户网关测试 | [两套解决方案构建与独立联调](docs/第二阶段-隔离原型与验收.md#4-在本机复现) · [k3s、MRTR 与压力测试](docs/第二阶段-P1工程治理与隔离验收.md#全量回归与复现) |
@@ -99,7 +105,7 @@ Gateway API Standard 已收敛为 **v1.6.3**。本轮在临时 k3s 验证 Secret
 2026-12-23 本地验证通过。主解决方案 222 项、订单解决方案 23 项测试均通过。两个临时 Supabase 用户通过 Agent Router 验证了 7 项通用读取工具及 1 项订单核对工具。未授予试点权限时仅能使用 7 项。现有 k3s 服务、HS256 和原始工具名保持不变。
 
 - [架构与分步计划](docs/第二阶段-架构设计与分步实施方案.md) · [复现步骤、验收证据与剩余风险](docs/第二阶段-隔离原型与验收.md)
-- [订单服务](samples/OrderMcp) 使用本地打包的 Core 0.3.1 和独立锁文件。主解决方案不包含订单项目，两套测试都要运行。
+- [订单服务](samples/OrderMcp) 使用本地打包的 Core 0.4.0 和独立锁文件。主解决方案不包含订单项目，两套测试都要运行。
 - [审计迁移 010](docs/migrations/010_audit_events.sql) 在 009 后独立执行，仅用于本次隔离验收。默认仍使用脱敏日志。网关只开放读取，写操作及故障注入在临时 Generic 直连通道测试。
 
 ## 数据库基础配置
@@ -113,7 +119,7 @@ Gateway API Standard 已收敛为 **v1.6.3**。本轮在临时 k3s 验证 Secret
 
 ## 构建与依赖管理
 
-主解决方案的七个项目从 [Directory.Build.props](Directory.Build.props) 继承 .NET 10、可空检查、隐式 using 和依赖锁文件配置。Host 通过 Tools 引用 Core，Generator 直接引用 Core。通用 Tests 引用 Host 与 Generator，Delegation.Host 有独立测试项目。独立的 [OrderMcp.slnx](samples/OrderMcp/OrderMcp.slnx) 另有 Host 与 Tests 两个项目。订单 Host 通过本地 NuGet 源消费 Core 0.3.1。`dotnet test GenericMcp.slnx` 不含订单测试或 Node 回归。
+主解决方案的七个项目从 [Directory.Build.props](Directory.Build.props) 继承 .NET 10、可空检查、隐式 using 和依赖锁文件配置。Host 通过 Tools 引用 Core，Generator 直接引用 Core。通用 Tests 引用 Host 与 Generator，Delegation.Host 有独立测试项目。独立的 [OrderMcp.slnx](samples/OrderMcp/OrderMcp.slnx) 另有 Host 与 Tests 两个项目。订单 Host 通过本地 NuGet 源消费 Core 0.4.0。`dotnet test GenericMcp.slnx` 不含订单测试或 Node 回归。
 
 - [Directory.Packages.props](Directory.Packages.props) 统一维护直接包版本。各项目仅声明所需包名。Core 保留独立的打包版本，不全局提升传递依赖。
 - [NuGet.Config](NuGet.Config) 在主解决方案仅启用 nuget.org。订单原型另用[专属配置](samples/OrderMcp/NuGet.Config)将 GenericMcp.Core 映射到本地候选包源。凭据留在开发机或 CI。
@@ -164,10 +170,10 @@ dotnet run --project src/GenericMcp.Host --no-restore --no-launch-profile --urls
 只在已核对的开发或验证库上执行全量生成。若 `public.mcp_exposed_tables` 中的 `orders` 记录设置了 `allow_write=false`，重新生成会移除现有订单写方法。建议先用 `--output artifacts/generator-review` 查看预期产物，接入新表参考[新增表 SOP](docs/SOP-新增暴露表.md)。
 
 ```bash
-dotnet run --project tools/GenericMcp.Generator -- --output src/GenericMcp.Tools/Generated
+dotnet run --project tools/GenericMcp.Generator -- --table orders --output samples/OrderExtension/Host/Generated
 ```
 
-生成器读取 `MCP_SCHEMA_CONNECTION_STRING` 或 `--connection`。全量生成会清除输出目录内带本生成器标识的旧工具和模型文件。`--table a,b` 只更新指定表。重新构建并部署后，新工具才加入目录。 [生成器产物说明](src/GenericMcp.Tools/Generated/README.md)
+订单样例的编译目录已移至独立扩展。其他表使用单独的输出目录，避免将同一张表重复编译进多个程序集。生成器读取 `MCP_SCHEMA_CONNECTION_STRING` 或 `--connection`。全量生成会清除输出目录内带本生成器标识的旧工具和模型文件。`--table a,b` 只更新指定表。重新构建并部署后，新工具才加入目录。 [生成器产物说明](src/GenericMcp.Tools/Generated/README.md)
 
 仅在一次性 PostgreSQL 测试库执行 `000` 至 `005` 后，运行下面的 SQL 回归。它覆盖旧 RPC 撤权、匿名读权限、两个用户的订单隔离和租户 claim 缺失的情况。
 

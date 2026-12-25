@@ -12,6 +12,8 @@
 
 ## WorkBuddy 自动续期
 
+请使用同一可信版本的本机脚本与[客户端清单](../catalog/releases/phase2-readonly-v1/workbuddy.json)。保留仓库目录结构和同目录下的 `manifest.json`。脚本会校验两者的摘要，文件缺失或不匹配时请重新取得完整发布包。
+
 使用只支持固定 Bearer 的客户端时，可在同一台 Windows 电脑上运行本机连接工具。需要 PowerShell 7.4+、Node.js 24+ 和受信任的网关证书。先确认登录源站与当前部署一致。在仓库根目录执行以下命令，将示例源站替换为本页顶部 MCP 地址去掉 `/mcp` 后的部分。
 
 ```powershell

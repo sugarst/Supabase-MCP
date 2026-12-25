@@ -41,7 +41,7 @@ Supabase 继续负责 Auth、数据和行权限。委托只使用 Auth API 和�
 
 ## 迁移与发布准备
 
-已有基础权限和 009、010、011 的环境，由受信迁移账户按顺序执行 [012](migrations/012_identity_bindings.sql)、[013](migrations/013_delegation_sessions.sql)、[014](migrations/014_delegation_grants.sql)、[015](migrations/015_delegation_lifecycle.sql)、[017](migrations/017_binding_recovery.sql)、[018](migrations/018_workload_audit.sql)、[020](migrations/020_identity_upgrade.sql)、[021](migrations/021_workload_tools.sql)，各一次。021 将业务登记主键改为服务与工具的组合，沿用 018 的逐对登记检查，并移除 010 在活动表与归档表上的订单专用约束。已有 015 的环境从 017 开始。只读不需要 016 和 019。需要写入的项目另行核对[可选迁移与回执](MRTR-写操作确认流程.md)，按 016、019 的顺序执行尚未应用的版本。真实 Supabase 禁止执行实验种子、创建合成角色或覆盖已有用户。
+已有基础权限和 009、010、011 的环境，由受信迁移账户按顺序执行 [012](migrations/012_identity_bindings.sql)、[013](migrations/013_delegation_sessions.sql)、[014](migrations/014_delegation_grants.sql)、[015](migrations/015_delegation_lifecycle.sql)、[017](migrations/017_binding_recovery.sql)、[018](migrations/018_workload_audit.sql)、[020](migrations/020_identity_upgrade.sql)、[021](migrations/021_workload_tools.sql)、[022](migrations/022_platform_upgrade.sql)、[023](migrations/023_catalog_governance.sql)，各一次。023 安装发布与撤权治理，在首次受控切换前保留未激活状态。激活会拒绝旧版无代次委托，请先按[交付指南](Generic-MCP-交付与治理.md)完成预检。022 关闭新增登记的默认暴露并收紧审计对账，旧登记保持原值。全新空库改用[平台基线](Generic-MCP-数据库基线与写入扩展.md)。021 将业务登记主键改为服务与工具的组合，沿用 018 的逐对登记检查，并移除 010 在活动表与归档表上的订单专用约束。已有 015 的环境从 017 开始。只读不需要 016 和 019。需要写入的项目另行核对[可选迁移与回执](MRTR-写操作确认流程.md)，按 016、019 的顺序执行尚未应用的版本。真实 Supabase 禁止执行实验种子、创建合成角色或覆盖已有用户。
 
 升级到使用 `authorized_session` 的版本前，先停止受影响的委托写入，备份身份库，确认没有运行中的刷新，再执行 020。仅 017/018 无法处理新会话查询，新版就绪探针会拒绝流量。020 保留有效会话，清除旧版无开始时间的刷新会话及其凭据、委托，记录 `refresh_abandoned`。在无有效会话的隔离库中，以运行时身份执行 `select mcp_identity.apply('keys','{"ids":[]}');` 应为真，`select to_regclass('mcp_identity.read_revocations');` 应非空。带存量会话时用已预载密钥的副本检查 `/healthz` 返回 204，并用真实登录复查目录、撤销及恢复。
 
@@ -187,6 +187,6 @@ foreach ($stage in @("smoke", "30m")) {
 
 ### 放行与回退
 
-正式写入需要独立审批、数据库白名单和 RBAC、持久审计、确认密钥、`Features__AtomicOrderWrites`、`Features__Crud__Write`、`ENABLE_MRTR` 与网关授权同时配置，模板默认只读。结果不明时先查回执与审计，不自动重发。
+正式写入需要独立审批、数据库白名单和 RBAC、持久审计、确认密钥、`Features__WriteAdapter=orders-v1`、递增的 `Features__WritePolicyVersion`、`Features__Crud__Write`、`ENABLE_MRTR` 与网关授权同时配置，模板默认只读。结果不明时先查回执与审计，不自动重发。
 
 在只读门槛通过并获得独立切流批准前，保留旧入口和现有 HS256 配置。候选发布按版本同时记录镜像、路由、密钥版本和委托规则。出现越权、撤销失效、审计缺口或持续超时，先关闭候选入口，恢复匹配版本的旧配置并要求重新登录。保留新增表与审计证据，不删除共享数据库。

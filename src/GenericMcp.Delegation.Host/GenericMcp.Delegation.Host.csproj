@@ -3,6 +3,7 @@
     <PackageReference Include="Npgsql" />
     <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
     <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
+    <InternalsVisibleTo Include="DatabaseChecks" />
     <InternalsVisibleTo Include="GenericMcp.Delegation.Tests" />
   </ItemGroup>
 </Project>

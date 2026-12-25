@@ -48,7 +48,7 @@ spec:
             - name: Features__RunSql
               value: "true"
             - name: Features__Crud__Write
-              value: "true"
+              value: "false"
             - name: Features__AdminTools
               value: "false"
             - name: Features__StorageBuckets__0

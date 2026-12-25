@@ -9,7 +9,9 @@ namespace GenericMcp.Delegation;
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record Rule(string Service, string Audience, string Tool, string Scope, string From, string Target,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Table = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Table = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? To = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WorkloadKeyRef = null)
 {
     internal string Version => Vault.Hash(JsonSerializer.Serialize(this));
     internal bool Allows(Login user) => user.Pilot && user.Has(Scope);
@@ -20,9 +22,12 @@ internal sealed record Rule(string Service, string Audience, string Tool, string
         // Write tools, operation receipts and arbitrary MCP method mappings are never targets.
         var allowed = Target == "describe_table"
             ? Regex.IsMatch(Table ?? "", @"^[a-z][a-z0-9_]{0,62}\z")
-            : Table == null && Target != "get_order_operation" &&
+            : Table == null && !Compatibility.Receipts.Contains(Target!) &&
                 Regex.IsMatch(Target ?? "", @"^get_[a-z][a-z0-9_]{0,62}\z");
-        if (!allowed || !Regex.IsMatch(Service ?? "", @"^[a-z][a-z0-9]{0,23}\z") ||
+        if (!allowed || (To != null && !Regex.IsMatch(To, @"^[a-zA-Z][a-zA-Z0-9_]{0,63}\z")) ||
+            !Regex.IsMatch(Service ?? "", @"^[a-z][a-z0-9]{0,23}\z") ||
+            (WorkloadKeyRef != null && WorkloadKeyRef != Service!.ToUpperInvariant() + "_WORKLOAD_KEY" &&
+                WorkloadKeyRef != Compatibility.DefaultKey(Service!)) ||
             Service is "generic" or "gateway" or "delegation" ||
             !Regex.IsMatch(Tool ?? "", "^" + Service + @"__[a-z][a-z0-9_]{0,63}\z") ||
             !Regex.IsMatch(From ?? "", @"^[a-zA-Z][a-zA-Z0-9_]{0,63}\z") ||
@@ -45,7 +50,7 @@ internal sealed record Rule(string Service, string Audience, string Tool, string
             Require(Table != null && expectedId == Table && args.Text("tableName") == Table);
         else
             Require(Guid.TryParseExact(expectedId, "D", out var id) && id != Guid.Empty &&
-                    args.Text("id") == id.ToString());
+                    args.Text(To ?? "id") == id.ToString());
     }
 }
 
@@ -61,10 +66,17 @@ internal sealed class Settings(IConfiguration config)
     internal bool Writes => config.GetValue<bool>("ENABLE_MRTR");
     internal bool Renew => config.GetValue<bool>("RENEW_SESSIONS");
     internal int Limit => config.GetValue("PERMITS_PER_MINUTE", 60);
-    internal Rule[] Rules { get; } = JsonSerializer.Deserialize<Rule[]>(config["RULES"] ?? "[]", JsonSerializerOptions.Web)!;
+    internal ReleasePolicy? Candidate { get; } = ReleasePolicy.Load(config);
+    internal bool Enforce { get; } = config["CATALOG_MODE"] == "enforce";
+    internal bool Governed => Enforce && Candidate?.Revision > 0;
+    internal string? EnvironmentName => Governed ? Required("CATALOG_ENVIRONMENT") : null;
+    internal string? Projection => Governed ? Required("CATALOG_GENERIC_SHA256") : null;
+    internal string? ActiveDigest { get; } = config["CATALOG_MODE"] == "enforce" ? config["CATALOG_SHA256"] : null;
+    internal string? Capabilities { get; } = config["CAPABILITIES"];
+    private readonly Rule[] legacy = JsonSerializer.Deserialize<Rule[]>(config["RULES"] ?? "[]", JsonSerializerOptions.Web)!;
+    internal Rule[] Rules => Enforce ? Candidate!.Rules : legacy;
 
-    internal string Workload(Rule rule) => Required(rule.Service == "order" ? "WORKLOAD_KEY" :
-        rule.Service.ToUpperInvariant() + "_WORKLOAD_KEY");
+    internal string Workload(Rule rule) => Required(rule.WorkloadKeyRef ?? Compatibility.DefaultKey(rule.Service));
 
     internal void Validate()
     {
@@ -77,6 +89,15 @@ internal sealed class Settings(IConfiguration config)
         if (keys.Count != 3) throw new InvalidOperationException("Reuse of secrets");
         var tools = new HashSet<string>(StringComparer.Ordinal);
         var services = new HashSet<string>(StringComparer.Ordinal);
+        Compatibility.Check(config, Enforce);
+        if (Governed && (!Regex.IsMatch(EnvironmentName!, @"^[a-z][a-z0-9-]{0,47}\z") ||
+            !Regex.IsMatch(Projection!, @"^[a-f0-9]{64}\z")) ||
+            !Governed && (config["CATALOG_ENVIRONMENT"] != null || config["CATALOG_GENERIC_SHA256"] != null))
+            throw new InvalidOperationException("Invalid catalog environment or projection.");
+        if (Compatibility.Reads.Count == 0 && legacy.Length != 0)
+            throw new InvalidOperationException("Legacy rules are disabled in this build.");
+        if (legacy.Any(r => r.To != null || r.WorkloadKeyRef != null))
+            throw new InvalidOperationException("Compiled fields require a release policy.");
         foreach (var rule in Rules)
         {
             rule.Validate();

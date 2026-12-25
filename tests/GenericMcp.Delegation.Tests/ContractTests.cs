@@ -7,6 +7,20 @@ namespace GenericMcp.Delegation.Tests;
 
 public sealed class ContractTests
 {
+    [Fact]
+    public async Task CatalogSnapshotOfDirectReads()
+    {
+        var reads = Delegation.Reads.Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(reads.Length, reads.Distinct(StringComparer.Ordinal).Count());
+        Assert.All(reads, name => Assert.False(Delegation.Write(name)));
+        if (Environment.GetEnvironmentVariable("MCP_CATALOG_OUTPUT") is { Length: > 0 } output)
+        {
+            Directory.CreateDirectory(output);
+            await File.WriteAllTextAsync(Path.Combine(output, "delegation.json"),
+                JsonSerializer.Serialize(reads), TestContext.Current.CancellationToken);
+        }
+    }
+
     private static string Key() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
     private static Rule Order => new("order", "order-mcp", "order__check_order", "order.check", "orderId", "get_orders");
 

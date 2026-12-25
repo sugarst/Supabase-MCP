@@ -1,0 +1,155 @@
+{
+  "releaseId": "stock-example-v1",
+  "entryScope": "generic.read",
+  "direct": [
+    {
+      "tool": "generic__count_orders",
+      "resource": "public.orders",
+      "operation": "row.count",
+      "scopes": [
+        "generic.read"
+      ]
+    },
+    {
+      "tool": "generic__describe_table",
+      "resource": "public",
+      "operation": "metadata",
+      "scopes": [
+        "generic.read"
+      ]
+    },
+    {
+      "tool": "generic__export_orders_csv",
+      "resource": "public.orders",
+      "operation": "row.export",
+      "scopes": [
+        "generic.read"
+      ]
+    },
+    {
+      "tool": "generic__get_orders",
+      "resource": "public.orders",
+      "operation": "row.get",
+      "scopes": [
+        "generic.read"
+      ],
+      "key": "id"
+    },
+    {
+      "tool": "generic__list_orders",
+      "resource": "public.orders",
+      "operation": "row.list",
+      "scopes": [
+        "generic.read"
+      ]
+    },
+    {
+      "tool": "generic__list_tables",
+      "resource": "public",
+      "operation": "metadata",
+      "scopes": [
+        "generic.read"
+      ]
+    },
+    {
+      "tool": "generic__list_views",
+      "resource": "public",
+      "operation": "metadata",
+      "scopes": [
+        "generic.read"
+      ]
+    },
+    {
+      "tool": "generic__list_stock_items",
+      "operation": "row.list",
+      "resource": "public.stock_items",
+      "scopes": [
+        "generic.read",
+        "inventory.read"
+      ]
+    },
+    {
+      "tool": "generic__count_stock_items",
+      "operation": "row.count",
+      "resource": "public.stock_items",
+      "scopes": [
+        "generic.read",
+        "inventory.read"
+      ]
+    },
+    {
+      "tool": "generic__get_stock_items",
+      "operation": "row.get",
+      "resource": "public.stock_items",
+      "scopes": [
+        "generic.read",
+        "inventory.read"
+      ],
+      "key": "id"
+    },
+    {
+      "tool": "generic__export_stock_items_csv",
+      "operation": "row.export",
+      "resource": "public.stock_items",
+      "scopes": [
+        "generic.read",
+        "inventory.read",
+        "inventory.export"
+      ]
+    }
+  ],
+  "metadata": {
+    "stock_items": [
+      "generic.read",
+      "inventory.read"
+    ],
+    "lab_inventory": [
+      "generic.read",
+      "review.read"
+    ]
+  },
+  "revision": 2,
+  "rules": [
+    {
+      "service": "inventory",
+      "audience": "inventory-mcp",
+      "tool": "inventory__check_stock",
+      "scope": "inventory.check",
+      "from": "itemId",
+      "target": "get_stock_items",
+      "to": "id",
+      "workloadKeyRef": "INVENTORY_WORKLOAD_KEY"
+    },
+    {
+      "service": "order",
+      "audience": "order-mcp",
+      "tool": "order__check_order",
+      "scope": "order.check",
+      "from": "orderId",
+      "target": "get_orders",
+      "to": "id",
+      "workloadKeyRef": "ORDER_WORKLOAD_KEY"
+    },
+    {
+      "service": "review",
+      "audience": "review-mcp",
+      "tool": "review__visible",
+      "scope": "review.read",
+      "from": "item",
+      "target": "get_orders",
+      "to": "id",
+      "workloadKeyRef": "REVIEW_WORKLOAD_KEY"
+    },
+    {
+      "service": "review",
+      "audience": "review-mcp",
+      "tool": "review__schema",
+      "scope": "review.read",
+      "from": "resource",
+      "target": "describe_table",
+      "to": "tableName",
+      "table": "lab_inventory",
+      "workloadKeyRef": "REVIEW_WORKLOAD_KEY"
+    }
+  ]
+}

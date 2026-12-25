@@ -17,7 +17,6 @@ grant authenticated to mcp_gateway;
 \ir ../../docs/migrations/optional/006_select_rows.sql
 \ir ../../docs/migrations/optional/007_order_writes.sql
 \ir ../../docs/migrations/009_tool_rbac.sql
-update public.mcp_exposed_tables set allow_write=true
-    where schema_name='public' and table_name='orders' and exposed;
+-- Keep the initial read-only allowlist. Activate an approved write extension separately.
 notify pgrst, 'reload schema';
 commit;

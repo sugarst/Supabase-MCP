@@ -24,7 +24,6 @@ if (builder.Configuration.GetValue<bool>("Telemetry:Enabled"))
 builder.Services.Configure<AuthOptions>(builder.Configuration.GetSection(AuthOptions.SectionName));
 builder.Services.Configure<SupabaseOptions>(builder.Configuration.GetSection(SupabaseOptions.SectionName));
 builder.Services.Configure<DatabaseOptions>(builder.Configuration.GetSection(DatabaseOptions.SectionName));
-builder.Services.Configure<FeatureOptions>(builder.Configuration.GetSection(FeatureOptions.SectionName));
 builder.Services.Configure<RateLimitOptions>(builder.Configuration.GetSection(RateLimitOptions.SectionName));
 
 var auth = builder.Configuration.GetSection(AuthOptions.SectionName).Get<AuthOptions>() ?? new();
@@ -32,6 +31,8 @@ var supabase = builder.Configuration.GetSection(SupabaseOptions.SectionName).Get
 var database = builder.Configuration.GetSection(DatabaseOptions.SectionName).Get<DatabaseOptions>() ?? new();
 var features = builder.Configuration.GetSection(FeatureOptions.SectionName).Get<FeatureOptions>() ?? new();
 var rateLimit = builder.Configuration.GetSection(RateLimitOptions.SectionName).Get<RateLimitOptions>() ?? new();
+BuildProfile.Configure(builder.Configuration, features);
+builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(features));
 auth.Validate();
 supabase.Validate();
 database.Validate();
@@ -95,7 +96,7 @@ if (auditConnection is not null || auditKey is not null || builder.Configuration
 }
 else
     builder.Services.AddSingleton<IAuditSink>(sp => sp.GetRequiredService<LoggingAuditSink>());
-if (features.AtomicOrderWrites && string.IsNullOrWhiteSpace(auditConnection))
+if (BuildProfile.Select(features) != null && string.IsNullOrWhiteSpace(auditConnection))
     throw new InvalidOperationException("原子写入需要持久化审计。");
 builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
 builder.Services.AddSingleton<ToolGuard>();
@@ -120,15 +121,28 @@ if (features.Extended)
         builder.Services.AddSingleton<WriteToolExecutor>();
     }
 }
-builder.Services.AddToolCatalog(features);
+if (builder.Configuration.GetValue<bool>("Catalog:DelegatedOnly") && builder.Configuration["Catalog:Sha256"] == null)
+    throw new InvalidOperationException("Delegated MCP requires a pinned read catalog.");
+var catalogText = builder.Configuration["Catalog:File"] is { } file ? File.ReadAllText(file) : null;
+if (builder.Configuration["Catalog:Sha256"] is { } digest && (catalogText == null ||
+    Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(catalogText))) != digest))
+    throw new InvalidOperationException("Generic catalog digest mismatch.");
+var catalog = catalogText == null ? null : ReadCatalog.Parse(catalogText);
+if (builder.Configuration.GetValue<bool>("Catalog:ComparisonOnly"))
+    builder.Services.AddToolCatalog(features, comparison: catalog ?? throw new InvalidOperationException("Missing comparison catalog."));
+else
+    builder.Services.AddToolCatalog(features, catalog);
 
+CatalogGate.Register(builder.Services, builder.Configuration, database.ReadOnlyConnectionString);
 var app = builder.Build();
+app.UseCapabilities();
 var audit = app.Services.GetRequiredService<IAuditSink>();
 app.UseWorkloadAudit(audit);
 var pathBase = builder.Configuration["Mcp:PathBase"]?.TrimEnd('/') ?? "";
 if (pathBase.Length > 0 && (!pathBase.StartsWith('/') || pathBase.Length == 1 ||
     !pathBase.Skip(1).All(c => char.IsAsciiLetterOrDigit(c) || c == '-')))
     throw new InvalidOperationException("Mcp:PathBase 必须是单段路径，例如 /extended。");
+var registered = app.Services.GetRequiredService<ToolCatalog>().Entries.Select(t => t.Operation).ToHashSet();
 app.MapGet(pathBase + "/healthz", () => Results.Ok(new
 {
     status = "ok",
@@ -136,14 +150,14 @@ app.MapGet(pathBase + "/healthz", () => Results.Ok(new
     supabaseTokenValidation = auth.Mode == AuthMode.Supabase ? auth.Supabase.TokenValidation.ToString() : null,
     features = new
     {
-        crudRead = features.Crud.Read,
-        crudWrite = features.Extended && features.Crud.Write,
-        runSql = features.Extended && features.RunSql,
-        exportCsv = features.Crud.Read && features.ExportCsv,
-        exportTableCsv = features.Extended && features.RunSql && features.ExportCsv,
-        storage = features.Extended && features.StorageBuckets.Length > 0,
-        functions = features.Extended && features.ReadOnlyFunctions.Length > 0,
-        adminTools = features.Extended && features.AdminTools
+        crudRead = registered.Overlaps(["row.get", "row.list", "row.count", "row.export"]),
+        crudWrite = registered.Overlaps(["row.insert", "row.update", "row.delete"]),
+        runSql = registered.Contains("sql.read"),
+        exportCsv = registered.Contains("row.export"),
+        exportTableCsv = registered.Contains("sql.export"),
+        storage = registered.Contains("storage.buckets"),
+        functions = registered.Contains("function.read"),
+        adminTools = registered.Contains("directory.read")
     }
 }));
 app.MapAuthenticatedMcp(pathBase + "/mcp");

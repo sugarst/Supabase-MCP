@@ -1,0 +1,16 @@
+{
+  "releaseId": "stock-example-v1",
+  "tables": {
+    "stock_items": {
+      "columns": ["id", "sku", "available"],
+      "metadataScopes": ["generic.read", "inventory.read"],
+      "operations": {
+        "row.get": ["generic.read", "inventory.read"],
+        "row.list": ["generic.read", "inventory.read"],
+        "row.count": ["generic.read", "inventory.read"],
+        "row.export": ["generic.read", "inventory.read", "inventory.export"]
+      }
+    }
+  },
+  "views": {}
+}

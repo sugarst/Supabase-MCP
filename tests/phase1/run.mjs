@@ -119,6 +119,10 @@ try {
         "create schema storage; grant usage on schema storage to authenticated,anon,service_role;"+
         "update public.mcp_exposed_tables set allow_write=true where table_name='orders';");
     migrate('009_tool_rbac');
+    migrate('010_audit_events');
+    migrate('optional/016_atomic_order_writes');
+    migrate('optional/019_order_receipt');
+    sql("create role mcp_audit_login login inherit password '"+password+"'; grant mcp_audit_writer to mcp_audit_login;");
     sql(file('tests/phase1/rbac.sql'));
     console.log('PASS PostgreSQL 17 migrations, RLS, tool RBAC, gateway isolation, nonce replay');
     start('auth','supabase/gotrue:v2.200.0',{GOTRUE_API_HOST:'0.0.0.0',GOTRUE_API_PORT:'9999',
@@ -129,7 +133,7 @@ try {
     start('edge','supabase/edge-runtime:v1.82.0',{},mounts('tests/phase1/edge','/home/deno/functions/main'),
         ['start','--main-service','/home/deno/functions/main']);
     const generated = docker(['run','--rm','--network',id,'-e','MCP_SCHEMA_CONNECTION_STRING',
-        ...mounts(generator,'/generator'),...mounts('src/GenericMcp.Tools/Generated','/expected'),
+        ...mounts(generator,'/generator'),...mounts('samples/OrderExtension/Host/Generated','/expected'),
         'mcr.microsoft.com/dotnet/aspnet:10.0.16','sh','-ec',
         'dotnet /generator/GenericMcp.Generator.dll --output /tmp/out; '+
         'for f in OrdersTools.cs Models/OrdersRow.cs; do cmp /tmp/out/$f /expected/$f; done'],
@@ -188,6 +192,9 @@ try {
             Auth__Keycloak__Audience:'authenticated',Supabase__Url:'https://api',Supabase__AnonKey:anon,
             Database__ReadOnlyConnectionString:metadata,
             Features__Extended:'true',Features__RunSql:'true',Features__Crud__Write:'true',
+            Features__WriteAdapter:'orders-v1',Features__WritePolicyVersion:'1',
+            Audit__ConnectionString:metadata.replace('Username=mcp_readonly;', 'Username=mcp_audit_login;'),
+            Audit__CorrelationKey:randomBytes(32).toString('hex'),Audit__Required:'true',
             Features__AdminTools:'true',Features__DirectorySubjects__0:subjects[i][0],
             Features__StorageBuckets__0:'mcp-demo',Features__ReadOnlyFunctions__0:'whoami',
             Confirmation__Secret:randomBytes(32).toString('hex'),

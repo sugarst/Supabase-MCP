@@ -8,7 +8,10 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="xunit.v3.mtp-off" />
+    <None Update="business-policy.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="entry-contract.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../deploy/k3s/phase2/rules.json" Link="phase2-rules.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../catalog/releases/phase2-readonly-v1/delegation.json" Link="release-policy.json" CopyToOutputDirectory="PreserveNewest" />
     <Using Include="Xunit" />
     <ProjectReference Include="../../src/GenericMcp.Delegation.Host/GenericMcp.Delegation.Host.csproj" />
   </ItemGroup>

@@ -1,0 +1,14 @@
+{
+  "releaseId": "phase2-readonly-v1",
+  "registrySha256": "86727b0e92dce393b6908fe1fff6ffa16a8e3d9f2a3cfa85089523560c9e6113",
+  "sha256": {
+    "delegation.json": "29fae751354d04c4866b2dfa5d563c6be1857a335d32c5208fe98a7c9fc59ee0",
+    "generic.json": "5aace473e54e49a8e05d3e6ab7da98afeb1447efb541085571a183b566797339",
+    "workbuddy.json": "68184bfb0a95978dedfb10a08a1bf8c6061a3d1510969364345c3cbac51904ed",
+    "identity-plan.json": "ec6c4c8b0d8c71827a827154a12be0e90f37348cad09b11ce32fa88c0876cbfa",
+    "route.yaml": "315adc5a51a3133936a84406e2175d28a4f9b5e26855515060bc3652e4fb0923",
+    "gateway.conf": "97a93d2f41e2a6ee01bb9dfd39a5f756a75abc2c11fe67203c33d4bb94a29fa3",
+    "policies.yaml": "f408e55f8aed92fb2fef9a963cd8e4ba35d6f5358f99f27c81c699181c070218",
+    "kustomization.yaml": "c1428f35109592f1a89f4b45d48d0110f03e9882487be7ef2d86a09b8e7d3439"
+  }
+}

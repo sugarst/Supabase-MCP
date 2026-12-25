@@ -26,7 +26,15 @@ if ($discovery.issuer -cne $issuer -or $discovery.authorization_endpoint -cne "$
 $state = ConvertTo-McpBase64Url ([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $verifier = ConvertTo-McpBase64Url ([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))
 $challenge = ConvertTo-McpBase64Url ([Security.Cryptography.SHA256]::HashData([Text.Encoding]::ASCII.GetBytes($verifier)))
-$scope = 'openid order.check' # generic.read 是 desktop 默认 scope
+$policyFile = Join-Path $PSScriptRoot '../../catalog/releases/phase2-readonly-v1/workbuddy.json'
+$manifestFile = Join-Path (Split-Path -Parent $policyFile) 'manifest.json'
+$manifest = Get-Content -LiteralPath $manifestFile -Raw | ConvertFrom-Json
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $policyFile).Hash -ne $manifest.sha256.'workbuddy.json') {
+    throw '客户端清单与发布包摘要不匹配。'
+}
+$policy = Get-Content -LiteralPath $policyFile -Raw | ConvertFrom-Json
+if ($policy.releaseId -cne 'phase2-readonly-v1' -or 'openid' -cnotin $policy.scopes) { throw '客户端发布清单无效。' }
+$scope = $policy.scopes -join ' '
 $query = [Web.HttpUtility]::ParseQueryString('')
 $query['client_id']='desktop'
 $query['redirect_uri']=$redirect

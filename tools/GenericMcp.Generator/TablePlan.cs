@@ -16,7 +16,7 @@ internal sealed record ColumnPlan(
 /// <summary>单个表的生成计划（列名去重、主键识别、命名冲突消解）。</summary>
 internal sealed class TablePlan
 {
-    /// <summary>用于类型/方法名的 PascalCase 表名，如 <c>Orders</c>。</summary>
+    /// <summary>用于类型/方法名的 PascalCase 表名，如 <c>Products</c>。</summary>
     public required string PascalName { get; init; }
 
     public required string TableName { get; init; }
@@ -31,9 +31,17 @@ internal sealed class TablePlan
     /// <summary>单一主键列；无主键或联合主键时为 null（不生成按主键查询工具）。</summary>
     public ColumnPlan? SinglePrimaryKey { get; init; }
 
-    public static TablePlan From(TableInfo table)
+    public string? CatalogRelease { get; init; }
+
+    public static TablePlan From(TableInfo table, ReadCatalog? catalog = null)
     {
         ArgumentNullException.ThrowIfNull(table);
+        if (catalog != null)
+            table = catalog.Tables[table.Name].Project(table);
+        if (!ReadCatalog.Identifier(table.Name) || table.Columns.Count == 0 ||
+            table.Columns.Any(c => !ReadCatalog.Identifier(c.Name)) ||
+            table.Columns.Select(c => c.Name).Distinct(StringComparer.Ordinal).Count() != table.Columns.Count)
+            throw new InvalidOperationException("表和列必须使用唯一、可直接投影的 SQL 标识符。");
 
         var usedProperties = new HashSet<string>(StringComparer.Ordinal);
         var usedParams = new HashSet<string>(StringComparer.Ordinal)
@@ -65,6 +73,7 @@ internal sealed class TablePlan
         {
             PascalName = Naming.ToPascal(table.Name),
             TableName = table.Name,
+            CatalogRelease = catalog?.ReleaseId,
             Comment = table.Comment,
             AllowWrite = table.AllowWrite,
             Columns = columns,

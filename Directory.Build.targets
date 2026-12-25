@@ -1,0 +1,20 @@
+<Project>
+  <!-- Existing builds keep the sample. Platform publishes exclude its types and legacy configuration. -->
+  <PropertyGroup>
+    <McpProfile Condition="'$(McpProfile)' == ''">Compatibility</McpProfile>
+  </PropertyGroup>
+  <Target Name="ValidateMcpProfile" BeforeTargets="CoreCompile">
+    <Error Condition="'$(McpProfile)' != 'Compatibility' And '$(McpProfile)' != 'Platform'"
+           Text="Unsupported McpProfile. Choose Compatibility or Platform." />
+    <Error Condition="'$(MSBuildProjectName)' == 'GenericMcp.Host' And '$(McpGeneratedDir)' != '' And ('$(IncludeStockExample)' == 'true' Or '@(McpGeneratedFiles)' == '')"
+           Text="McpGeneratedDir must contain generated .cs files and cannot be combined with IncludeStockExample." />
+  </Target>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'GenericMcp.Host' And '$(McpGeneratedDir)' != ''">
+    <McpGeneratedFiles Include="$(McpGeneratedDir)/*.cs" />
+    <Compile Include="@(McpGeneratedFiles)" Link="Generated/Approved/%(Filename)%(Extension)" />
+  </ItemGroup>
+  <Import Project="samples/OrderExtension/OrderExtension.targets" Condition="'$(McpProfile)' == 'Compatibility'" />
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'GenericMcp.Host' And '$(IncludeStockExample)' == 'true' And '$(McpGeneratedDir)' == ''">
+    <Compile Include="$(MSBuildThisFileDirectory)samples/InventoryMcp/Generated/*.cs" Link="Generated/Stock/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>
