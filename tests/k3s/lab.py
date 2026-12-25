@@ -438,9 +438,15 @@ def exercise():
     traces=re.findall(r"^TRACE ([0-9a-f]{32})$",output,re.M)
     assert len(set(traces))==len(traces)==8
     ids=",".join("'"+x+"'" for x in traces)
+    # Select the expected chain from the deployment, never infer it from the rows under test.
+    flag=os.getenv("LAB_EXPECT_CAPABILITY_AUDIT","0")
+    assert flag in ("0","1")
+    capability=int(flag)
+    expected=2+capability
     assert sql(f"""select count(*) from (select trace_id from mcp_private.audit_events
         where trace_id in ({ids})
-        group by trace_id having count(*)=2 and count(distinct call_id)=2
+        group by trace_id having count(*)={expected} and count(distinct call_id)={expected}
+        and count(*) filter(where service='generic' and tool='internal/capabilities')={capability}
         and bool_and(phase='result' and outcome='ok' and actor_ref is not null)
         and count(*) filter(where service='order' and tool='check_order')=1
         and count(*) filter(where service='generic' and tool='get_orders')=1) x""")=="8"

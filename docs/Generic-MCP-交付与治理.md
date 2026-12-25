@@ -101,6 +101,8 @@ node tools/GenericMcp.Catalog/delivery.mjs activation artifacts/approval/request
 2. 发布成功后核对 `catalog_heads`、`catalog_releases` 和各副本加载的实际摘要。数据库原子切换不包含网关、证书和身份系统。候选未就绪时保持入口关闭。状态缺失、摘要错配或代次过期时拒绝请求，不沿用旧许可。
 3. 仅向获批测试用户开放。核对新旧会话、真实工具目录、直接调用和嵌套调用。每次成功调用按同一 `traceId` 及两端不同 `callId` 对账，入口拒绝不能有下游成功记录。写操作另核对 `operationId`。缺失、迟到、重复和待定结果要保留并处置。日志不写令牌、凭据、完整参数或业务行。
 
+在隔离环境运行 `tests/k3s/lab.py contracts` 时，按部署模式预先指定审计链。启用委托能力查询的治理部署将环境变量 `LAB_EXPECT_CAPABILITY_AUDIT` 设为 `1`。每次订单核对应有 `generic/internal/capabilities`、`generic/get_orders`、`order/check_order` 各一条成功结果，三条记录的 `traceId` 相同、`callId` 各异。旧部署未启用能力查询时保持默认值 `0`，严格检查后两条。测试仅核对本轮返回的八个追踪号，缺失、额外事件或重复调用号均判失败。
+
 ```sql
 select h.environment, h.epoch, r.release_id, r.revision, r.previous_id,
        r.manifest_sha256, r.plan_sha256, r.policy_sha256, r.generic_sha256,
