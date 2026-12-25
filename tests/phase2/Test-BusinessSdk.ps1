@@ -16,7 +16,7 @@ try {
     $env:MCP_CATALOG_OUTPUT = "$box/observed"
     dotnet new install "$feed/GenericMcp.Business.Templates.1.0.0-preview.1.nupkg"
     dotnet new genericmcp-business -n Warehouse --service warehouse -o consumer
-    dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.1 --tool-path "$box/bin" --source $feed
+    dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.2 --tool-path "$box/bin" --source $feed
     Set-Location consumer
     $profile = Get-Content capabilities.lock.json -Raw | ConvertFrom-Json
     if ($profile.service -ne 'warehouse' -or $profile.tools[0].maxCalls -ne 1 -or

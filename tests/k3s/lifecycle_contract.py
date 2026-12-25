@@ -79,14 +79,26 @@ def vectors(case, sdk):
                 sample["lookup"] == {"name": target, "arguments": {"id": sample["arguments"][source]}},
                 "SDK nested lookup drift")
     if case["rule"] is not None:
-        require(len(tools) == 1, "multi-tool R is not supported by mcpbiz")
-        fields(case["rule"], "expected")
+        fields(case["rule"], "expected" if len(tools) == 1 else "tool expected")
+        if len(tools) == 2:
+            require(len({t["from"].lower() for t in tools}) == 2 and all(not t["arguments"] for t in tools),
+                    "dual R needs one distinct UUID binding per tool")
+        selected = rule_target(case)
         value = case["rule"]["expected"]
         require(match("[a-z][a-z0-9_]{0,63}", value) and value not in
-                (tools[0]["expected"], tools[0]["missing"]), "R probe must distinguish A and B")
+                (selected["expected"], selected["missing"]), "R probe must distinguish A and B")
 
 
-def proof(p, snapshot):
+def rule_target(case):
+    if len(case["tools"]) == 1:
+        return case["tools"][0]
+    for tool in case["tools"]:
+        if case["service"] + "__" + tool["name"] == case["rule"]["tool"]:
+            return tool
+    raise ValueError("rule must select one registered tool")
+
+
+def proof(p, snapshot, case):
     fields(p, "commit image lock snapshot files")
     require(match("[0-9a-f]{40}", p["commit"]) and match(HEX, p["lock"]) and
             p["snapshot"] == snapshot, "invalid proof binding")
@@ -96,6 +108,16 @@ def proof(p, snapshot):
     require(isinstance(files, dict) and all(match(r"[A-Za-z0-9][A-Za-z0-9_.-]*", key)
             and match("sha256:" + HEX, value) for key, value in files.items()), "invalid file inventory")
     domains = [f for f in files if f.endswith(".Domain.dll")]
+    if len(case["tools"]) == 2 and (case["rule"] is not None or len(domains) != 1):
+        hosts = [f for f in files if f.endswith(".Host.dll")]
+        require(len(hosts) == 1, "ambiguous host")
+        stem = hosts[0].removesuffix(".Host.dll")
+        require(match("[A-Za-z][A-Za-z0-9_]*", stem) and
+                set(domains) == {stem + "_" + t["name"] + ".Domain.dll" for t in case["tools"]},
+                "one domain assembly per tool required")
+        if case["rule"] is None:
+            return None
+        return stem + "_" + rule_target(case)["name"] + ".Domain.dll"
     require(len(domains) == 1 and domains[0].replace(".Domain.dll", ".Host.dll") in files,
             "missing host or ambiguous domain")
     return domains[0]
@@ -104,13 +126,14 @@ def proof(p, snapshot):
 def rule(case, a, b, task, raw, result, domain):
     fields(task, "specVersion taskId changeClass base service tool snapshot allowedFiles capabilities")
     fields(result, "status code changes reason taskId taskHash commit snapshot")
-    tool, = case["tools"]
+    tool = rule_target(case)
+    multi = len(case["tools"]) == 2
     require(a["commit"] != b["commit"] and a["image"].split("@")[1] != b["image"].split("@")[1]
             and a["lock"] == b["lock"], "R must change commit and digest, keeping lock")
     require(a["files"].keys() == b["files"].keys() and
             [k for k in a["files"] if a["files"][k] != b["files"][k]] == [domain],
             "only the domain assembly may change")
-    require(task["specVersion"] == "1.0" and task["changeClass"] == "R" and task["base"] == a["commit"]
+    require(task["specVersion"] == ("1.1" if multi else "1.0") and task["changeClass"] == "R" and task["base"] == a["commit"]
             and task["service"] == case["service"] and task["tool"] == case["service"] + "__" + tool["name"]
             and task["capabilities"] == [{"target": tool["target"], "from": tool["from"], "to": "id", "maxCalls": 1}]
             and type(task["capabilities"][0]["maxCalls"]) is int, "wrong task or lookup")
@@ -119,10 +142,12 @@ def rule(case, a, b, task, raw, result, domain):
             and result["taskId"] == task["taskId"] and result["taskHash"] == sha(raw), "unbound CLI report")
     changes = result["changes"]
     stem = re.escape(domain.removesuffix(".Domain.dll"))
-    require(isinstance(changes, list) and isinstance(task["allowedFiles"], list) and
+    source = stem + (r"\.Domain" if multi else r"\.(Domain|Tests)") + r"/[A-Za-z][A-Za-z0-9_]*\.cs"
+    require(match("[A-Za-z0-9_-]{1,64}", task["taskId"]) and isinstance(changes, list) and isinstance(task["allowedFiles"], list) and
             len(set(changes)) == len(changes) and set(changes) <= set(task["allowedFiles"])
             and any(match(stem + r"\.Domain/\w+\.cs", f) for f in changes)
-            and all(match(stem + r"\.(Domain|Tests)/\w+\.cs", f) for f in task["allowedFiles"]),
+            and len(set(task["allowedFiles"])) == len(task["allowedFiles"])
+            and all(match(source, f) for f in task["allowedFiles"]),
             "unapproved source change")
 
 
@@ -139,11 +164,11 @@ def inspect(folder, approved=None):
     vectors(case, sdk)
     snapshot = sha(raw["sdk.json"])
     a = load("a.json")
-    domain = proof(a, snapshot)
+    domain = proof(a, snapshot, case)
     builds = [a]
     if case["rule"] is not None:
         b, task, result = load("b.json"), load("task.json"), load("verify.json")
-        proof(b, snapshot)
+        proof(b, snapshot, case)
         rule(case, a, b, task, raw["task.json"], result, domain)
         builds.append(b)
     require(set(raw) == {p.name for p in folder.iterdir()}, "unexpected input files")

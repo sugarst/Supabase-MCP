@@ -1,0 +1,63 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+// The approved base owns both locks, the host wiring and all tests. An R may edit none of them.
+internal sealed record Suite(string Service, string Scope, Binding[] Tools)
+{
+    public static Suite Load(string box, JsonSerializerOptions options, Work task)
+    {
+        var spec = JsonSerializer.Deserialize<MultiSpec>(File.ReadAllBytes(Path.Combine(box,"spec.lock.json")),options);
+        var suite = JsonSerializer.Deserialize<Suite>(File.ReadAllBytes(Path.Combine(box,"capabilities.lock.json")),options);
+        if (spec is not { SpecVersion:"1.1", Hosting:"1.0.0-preview.2", Sdk:"1.0.0-preview.1", Verifier:"1.0.0-preview.2" } ||
+            suite == null || suite.Service != task.Service || suite.Scope != task.Service+".check" ||
+            suite.Tools is not [not null, not null] ||
+            suite.Tools.Select(t => t.Name).Distinct().Count() != 2 ||
+            suite.Tools.Select(t => t.From).Distinct(StringComparer.OrdinalIgnoreCase).Count() != 2 ||
+            suite.Tools.Any(t => !Regex.IsMatch(t.Name, @"\A[a-z][a-z0-9_]{0,63}\z") || t.Name.Contains("__") ||
+                !Regex.IsMatch(t.From, @"\A[A-Za-z][A-Za-z0-9_]{0,63}\z") ||
+                !Regex.IsMatch(t.Target, @"\Aget_[a-z][a-z0-9_]*\z") || !t.ReadOnly || t.MaxCalls != 1 || t.To != "id"))
+            throw new InvalidDataException("AI006: invalid dual-tool locks");
+        return suite;
+    }
+
+    public Binding Selected(Work task)
+    {
+        var tool = Tools.SingleOrDefault(t => Service+"__"+t.Name == task.Tool);
+        if (tool == null || new Capability(tool.Target,tool.From,tool.To,tool.MaxCalls) != task.Capabilities.Single())
+            throw new InvalidDataException("AI006: task does not match the selected tool's binding");
+        return tool;
+    }
+
+    public void Verify(JsonElement sdk)
+    {
+        var workload = sdk.GetProperty("workload");
+        var samples = sdk.GetProperty("samples");
+        var tools = sdk.GetProperty("tools").EnumerateArray().ToArray();
+        if (workload.GetProperty("service").GetString() != Service || workload.GetProperty("scope").GetString() != Scope ||
+            samples.EnumerateObject().Count() != Tools.Length || tools.Length != Tools.Length)
+            throw new InvalidDataException("AI004: SDK workload or tool count differs");
+        foreach (var t in Tools)
+        {
+            var matches = tools.Where(x => x.GetProperty("name").GetString() == t.Name).ToArray();
+            if (matches.Length != 1 || !samples.TryGetProperty(t.Name,out var sample))
+                throw new InvalidDataException("AI004: SDK tool set differs");
+            var schema = matches[0].GetProperty("inputSchema");
+            var lookup = sample.GetProperty("lookup");
+            var args = lookup.GetProperty("arguments");
+            var properties = schema.GetProperty("properties");
+            var input = sample.GetProperty("arguments");
+            if (!matches[0].GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean() ||
+                schema.GetProperty("type").GetString() != "object" || properties.EnumerateObject().Count() != 1 ||
+                !properties.TryGetProperty(t.From,out var prop) || prop.GetProperty("type").GetString() != "string" ||
+                prop.GetProperty("format").GetString() != "uuid" ||
+                !schema.GetProperty("required").EnumerateArray().Select(p => p.GetString()).SequenceEqual([t.From]) ||
+                lookup.GetProperty("name").GetString() != t.Target || args.EnumerateObject().Count() != 1 ||
+                input.EnumerateObject().Count() != 1 || !input.TryGetProperty(t.From,out var value) ||
+                !value.TryGetGuid(out var id) || id == Guid.Empty || !args.TryGetProperty(t.To,out var to) || id != to.GetGuid())
+                throw new InvalidDataException("AI004: SDK binding differs for "+t.Name);
+        }
+    }
+}
+
+internal sealed record Binding(string Name, string From, string Target, string To, int MaxCalls, bool ReadOnly);
+internal sealed record MultiSpec(string SpecVersion, string Sdk, string Hosting, string Verifier, string Contract);

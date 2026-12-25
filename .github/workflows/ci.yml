@@ -72,6 +72,7 @@ jobs:
           $box = Join-Path $env:RUNNER_TEMP ("partner-"+[guid]::NewGuid())
           ./tests/f4/Test-Partner.ps1 -Feed artifacts/phase2/feed -Box $box
           Copy-Item "$box/evidence/partner.json" "$output/partner.json"
+          ./tests/f4/Test-MultiRule.ps1 -Feed artifacts/phase2/feed -Source "$box/consumer" -Box "$box-dual"
       - name: Replay the synthetic rule compliance matrix without AI credentials
         shell: pwsh
         run: |

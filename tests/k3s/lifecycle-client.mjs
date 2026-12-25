@@ -23,10 +23,11 @@ async function execute() {
         requireOk(response.status===403,'denied-'+response.status);
         blocked++;
     }
-    async function control(phase) {
+    async function control(phase,peers=[]) {
         const start=Date.now();
         requireOk((await tool(owner,'generic__get_stock_items',{id:input.stock})).available===2,'generic');
         events.push({kind:'control',trace:await order(owner)});
+        for (const [pat,i] of peers) await check(pat,i,c.tools[i].expected);
         samples.push({phase,start,elapsed:Date.now()-start});
     }
     async function check(who,i,expected,missing=false) {
@@ -77,24 +78,45 @@ async function execute() {
         return {stage,tools,blocked,events,samples,results};
     }
     if (stage==='roll') {
-        const pat=await mint(0);
+        const target=c.rule.tool??names[0];
+        const pats=[],permissions=[];
+        for (const i of names.keys()) pats.push(await mint(i));
+        const peers=pats.map((pat,i)=>[pat,i]).filter(([,i])=>names[i]!==target);
         for (const phase of ['promote','rollback','verified']) {
-            requireOk(same(await list(owner),tools) && same(await list(pat),names),'list-drift');
+            requireOk(same(await list(owner),tools),'list-drift');
             requireOk((await preview(owner)).releaseDigest===p.releaseDigest,'policy-drift');
             await control(phase);
-            await check(pat,0,phase==='rollback'?c.rule.expected:c.tools[0].expected);
-            await deny(pat,'generic__'+c.tools[0].target,{id:args(0)[c.tools[0].from]});
+            for (const [i,pat] of pats.entries()) {
+                const visible=await list(pat);
+                requireOk(same(visible,[names[i]]),'pat-drift');
+                const expected=phase==='rollback' && names[i]===target?c.rule.expected:c.tools[i].expected;
+                await check(pat,i,expected);
+                await check(pat,i,c.tools[i].missing,true);
+                const deniedNames=['generic__'+c.tools[i].target];
+                await deny(pat,deniedNames[0],{id:args(i)[c.tools[i].from]});
+                for (const [j,other] of names.entries()) if (i!==j) {
+                    await deny(pat,other,args(j));
+                    deniedNames.push(other);
+                }
+                permissions.push({phase,visible,denied:deniedNames});
+            }
             await step(phase,events);
             if (phase==='verified') break;
             const wait=step('apply-'+phase);
             try {
                 await delay(1800);
-                await control('during-'+phase);
+                await control('during-'+phase,peers);
             } finally { await wait; }
             await delay(62000);
         }
-        await closeGrant(owner,pat);
-        return {stage,events,results,samples,blocked,revoked:401};
+        await success(await api(owner,'authorization',undefined,'DELETE'),204,'revoke');
+        const revoked=[];
+        for (const [i,pat] of pats.entries()) {
+            const status=(await rawCall(pat,names[i],args(i))).status;
+            requireOk(status===401,'revocation');
+            revoked.push(status);
+        }
+        return {stage,events,results,samples,blocked,revoked,permissions};
     }
     requireOk(stage==='withdraw','stage');
     const pats=[];

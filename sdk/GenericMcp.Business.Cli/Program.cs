@@ -30,7 +30,7 @@ try
     taskHash = Hash(bytes);
     var task = JsonSerializer.Deserialize<Work>(bytes, options) ?? throw new JsonException();
     id = task.TaskId;
-    if (task.SpecVersion != "1.0" || task.ChangeClass != "R" ||
+    if (task.SpecVersion is not ("1.0" or "1.1") || task.ChangeClass != "R" ||
         !Regex.IsMatch(task.Base, @"\A[a-f0-9]{40}\z") ||
         !Regex.IsMatch(task.Service, @"\A[a-z][a-z0-9]{0,23}\z") ||
         !Regex.IsMatch(task.TaskId, @"\A[A-Za-z0-9_-]{1,64}\z") ||
@@ -71,7 +71,15 @@ try
         ZipFile.ExtractToDirectory(zip, box);
         var solution = Path.GetFileName(Directory.GetFiles(box,"*.slnx").Single());
         var project = Path.GetFileNameWithoutExtension(solution);
-        if (changes.Any(p => !p.StartsWith(project+".Domain/",StringComparison.Ordinal) &&
+        Suite? suite = null;
+        if (task.SpecVersion == "1.1")
+        {
+            suite = Suite.Load(box, options, task);
+            var selected = suite.Selected(task);
+            if (allowed.Any(p => !p.StartsWith(project+"_"+selected.Name+".Domain/",StringComparison.Ordinal)))
+                return Report(2,"AI001: R must stay inside the selected tool's domain");
+        }
+        else if (changes.Any(p => !p.StartsWith(project+".Domain/",StringComparison.Ordinal) &&
                              !p.StartsWith(project+".Tests/",StringComparison.Ordinal)))
             return Report(2,"AI001: unrelated project");
         // Run the approved tests first, without loading any candidate test code into their process.
@@ -81,12 +89,15 @@ try
         var evidence = Directory.CreateDirectory(Path.Combine(box,"observed")).FullName;
         Run(box,"dotnet",["restore",solution,"--locked-mode"]);
         Run(box,"dotnet",["build",solution,"-c","Release","--no-restore","-warnaserror"]);
-        var domain = project+".Domain";
+        string[] domains = suite == null ? [project+".Domain"] :
+            suite.Tools.Select(t => project+"_"+t.Name+".Domain").ToArray();
+        foreach (var domain in domains)
         using (var stream = File.OpenRead(Path.Combine(box,domain,"bin","Release","net10.0",domain+".dll")))
         using (var pe = new PEReader(stream))
         {
             var meta = pe.GetMetadataReader();
-            if (meta.AssemblyReferences.Any(r => meta.GetString(meta.GetAssemblyReference(r).Name) != "System.Runtime") ||
+            if (meta.GetString(meta.GetAssemblyDefinition().Name) != domain ||
+                meta.AssemblyReferences.Any(r => meta.GetString(meta.GetAssemblyReference(r).Name) != "System.Runtime") ||
                 meta.MethodDefinitions.Any(m => !meta.GetMethodDefinition(m).GetImport().Module.IsNil))
                 return Report(2,"AI003: unapproved assembly or native import");
             foreach (var handle in meta.TypeReferences)
@@ -107,14 +118,18 @@ try
         snapshot = Hash(observed);
         if (snapshot != task.Snapshot) return Report(2,"AI004: SDK snapshot differs");
         using var doc = JsonDocument.Parse(observed, new JsonDocumentOptions {AllowDuplicateProperties=false});
-        var sample = doc.RootElement.GetProperty("samples").EnumerateObject().Single();
-        var lookup = sample.Value.GetProperty("lookup");
-        var binding = task.Capabilities.Single();
-        if (doc.RootElement.GetProperty("workload").GetProperty("service").GetString() != task.Service ||
-            task.Tool != task.Service+"__"+sample.Name || lookup.GetProperty("name").GetString() != binding.Target ||
-            !sample.Value.GetProperty("arguments").TryGetProperty(binding.From,out var value) ||
-            value.GetGuid() != lookup.GetProperty("arguments").GetProperty(binding.To).GetGuid())
-            return Report(3,"AI007: undeclared capability");
+        if (suite != null) suite.Verify(doc.RootElement);
+        else
+        {
+            var sample = doc.RootElement.GetProperty("samples").EnumerateObject().Single();
+            var lookup = sample.Value.GetProperty("lookup");
+            var binding = task.Capabilities.Single();
+            if (doc.RootElement.GetProperty("workload").GetProperty("service").GetString() != task.Service ||
+                task.Tool != task.Service+"__"+sample.Name || lookup.GetProperty("name").GetString() != binding.Target ||
+                !sample.Value.GetProperty("arguments").TryGetProperty(binding.From,out var value) ||
+                value.GetGuid() != lookup.GetProperty("arguments").GetProperty(binding.To).GetGuid())
+                return Report(3,"AI007: undeclared capability");
+        }
         if (extraTests.Count != 0)
         {
             foreach (var test in extraTests) File.WriteAllBytes(test.Key,test.Value);

@@ -139,9 +139,25 @@ class Trial:
         for window in windows:
             sample, = [s for s in metrics["samples"] if s["phase"] == "during-" + window["phase"]]
             assert window["start"] <= sample["start"] <= sample["start"] + sample["elapsed"] <= window["end"]
-        expected = self.case["tools"][0]["expected"]
-        assert metrics["results"] == [expected, self.case["rule"]["expected"], expected]
-        assert metrics["blocked"] == 3 and metrics["revoked"] == 401 and len(metrics["events"]) == 8
+        target = self.case["rule"].get("tool", next(iter(self.tools)))
+        kinds, results, permissions = [], [], []
+        for phase in ("promote", "rollback", "verified"):
+            kinds.append("control")
+            for name, tool in self.tools.items():
+                kinds.extend([name, name])
+                changed = name == target and phase == "rollback"
+                results.extend([self.case["rule"]["expected"] if changed else tool["expected"], tool["missing"]])
+                denied = ["generic__" + tool["target"]] + [other for other in self.tools if other != name]
+                permissions.append(dict(phase=phase, visible=[name], denied=denied))
+            if phase != "verified":
+                kinds.append("control")
+                for name, tool in self.tools.items():
+                    if name != target:
+                        kinds.append(name)
+                        results.append(tool["expected"])
+        assert metrics["results"] == results and [e["kind"] for e in metrics["events"]] == kinds
+        assert metrics["permissions"] == permissions and metrics["blocked"] == sum(len(p["denied"]) for p in permissions)
+        assert metrics["revoked"] == [401] * len(self.tools)
         self.record("roll", dict(windows=windows, platform=initial["platform"], epoch=initial["epoch"], **metrics))
 
     def withdraw(self):

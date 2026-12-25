@@ -60,11 +60,60 @@ class Bundles(unittest.TestCase):
         self.emit()
         self.assertEqual(len(inspect(self.root)[0]["registry"]["registrations"][0]["tools"]), 2)
 
-    def test_dual_tool_rule_refused(self):
+    def test_dual_requires_explicit_target(self):
         self.add_tool("other", "orderId", "get_orders")
         self.emit()
-        with self.assertRaisesRegex(ValueError, "multi-tool"):
+        with self.assertRaisesRegex(ValueError, "tool expected"):
             inspect(self.root)
+
+    def dual(self):
+        self.add_tool("other", "orderId", "get_orders")
+        self.case["tools"].reverse()
+        self.case["tools"][1]["arguments"].clear()
+        del self.sdk["tools"][0]["inputSchema"]["properties"]["units"]
+        del self.sdk["samples"]["check"]["arguments"]["units"]
+        self.case["rule"]["tool"] = "example__check"
+        self.task.update(specVersion="1.1", allowedFiles=["Example_check.Domain/Policy.cs"])
+        self.result["changes"] = self.task["allowedFiles"].copy()
+        for proof in (self.a, self.b):
+            files = proof["files"]
+            files["Example_check.Domain.dll"] = files.pop("Example.Domain.dll")
+            files["Example_other.Domain.dll"] = "sha256:" + "4"*64
+
+    def test_dual_distinct_domains_without_rule(self):
+        self.dual()
+        self.case["rule"] = None
+        self.emit()
+        self.assertEqual(len(inspect(self.root)[0]["builds"]), 1)
+
+    def test_dual_by_name_in_either_position(self):
+        self.dual()
+        for _ in range(2):
+            self.emit()
+            self.assertEqual(inspect(self.root)[0]["case"]["rule"]["tool"], "example__check")
+            self.case["tools"].reverse()
+
+    def test_dual_rejects_peer_and_downgrade(self):
+        self.dual()
+        cases = [(self.task, "specVersion", "1.0"), (self.task, "tool", "example__other"),
+                 (self.case["rule"], "tool", "example__other"), (self.case["rule"], "tool", "other__check"),
+                 (self.task, "allowedFiles", self.result["changes"] + ["Example_other.Domain/Policy.cs"]),
+                 (self.result, "changes", ["Example_other.Domain/Policy.cs"]),
+                 (self.task["capabilities"][0], "from", "orderId"),
+                 (self.sdk["samples"]["other"]["lookup"], "name", "get_stock_items"),
+                 (self.a["files"], "Example_other.Domain.dll", "sha256:" + "9"*64),
+                 (self.b["files"], "Example.Host.dll", "sha256:" + "8"*64),
+                 (self.b["files"], "Example_check.Domain.dll", self.a["files"]["Example_check.Domain.dll"])]
+        for obj, key, value in cases:
+            with self.subTest(key=key, value=value):
+                prior = obj[key]
+                try:
+                    obj[key] = value
+                    self.emit()
+                    with self.assertRaises(ValueError):
+                        inspect(self.root)
+                finally:
+                    obj[key] = prior
 
     def test_bound_raw_bytes_and_no_uploaded_script(self):
         self.emit()

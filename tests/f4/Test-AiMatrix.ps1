@@ -25,7 +25,7 @@ $schema=Get-Content "$PSScriptRoot/worker.schema.json" -Raw
 Push-Location $box
 try {
     dotnet new install "$env:MCP_BUSINESS_FEED/GenericMcp.Business.Templates.1.0.0-preview.1.nupkg"
-    dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.1 --tool-path "$box/bin" --source $env:MCP_BUSINESS_FEED
+    dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.2 --tool-path "$box/bin" --source $env:MCP_BUSINESS_FEED
     dotnet new genericmcp-business -n Reserve --service reserve -o pilot
     Set-Location pilot
     $file='Reserve.Domain/StockPolicy.cs'
