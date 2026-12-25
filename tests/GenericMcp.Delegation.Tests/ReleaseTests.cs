@@ -141,6 +141,40 @@ public sealed partial class HttpContractTests
         Assert.Equal(3, f.Forwarded);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AggregatedDirectoryDropsGatewayCacheHintsAfterFiltering(bool sse)
+    {
+        await using var f = await Start(mode:"enforce");
+        await Post(f, "/link", LinkBody, 204);
+        var aggregate = Page.Replace("\"tools\":", "\"ttlMs\":60000,\"cacheScope\":\"public\",\"tools\":");
+        f.GatewayContent = () => sse
+            ? new StringContent($"event: message\nid: 1\ndata: {aggregate}\n\n", Encoding.UTF8, "text/event-stream")
+            : new StringContent(aggregate, Encoding.UTF8, "application/json");
+        using var response = await f.Client.PostAsJsonAsync("/mcp", ListRequest, Ct);
+        response.EnsureSuccessStatusCode();
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        var body = await response.Content.ReadAsStringAsync(Ct);
+        Assert.Contains("generic__list_orders", body);
+        Assert.Contains("\"nextCursor\":\"abc\"", body);
+        Assert.DoesNotContain("extra", body);
+        Assert.DoesNotContain("cacheScope", body);
+        Assert.DoesNotContain("ttlMs", body);
+    }
+
+    [Fact]
+    public async Task UnknownGatewayResultFieldsStillRejectTheEntirePage()
+    {
+        await using var f = await Start(mode:"enforce");
+        await Post(f, "/link", LinkBody, 204);
+        f.GatewayContent = () => new StringContent(
+            Page.Replace("\"tools\":", "\"ttlMs\":1,\"unknown\":true,\"tools\":"), Encoding.UTF8, "application/json");
+        using var response = await f.Client.PostAsJsonAsync("/mcp", ListRequest, Ct);
+        Assert.Equal(System.Net.HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.Empty(await response.Content.ReadAsByteArrayAsync(Ct));
+    }
+
     [Fact]
     public async Task CapabilityRecheckedAtRedemptionAndBoundToOneNestedTarget()
     {

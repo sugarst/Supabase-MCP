@@ -30,10 +30,15 @@ internal static class CatalogResponse
             Require(JsonElement.DeepEquals(id, rpc.Field("id")) &&
                 rpc.EnumerateObject().All(p => p.Name is "jsonrpc" or "id" or "result") &&
                 result.Field("tools").ValueKind == JsonValueKind.Array &&
-                result.EnumerateObject().All(p => p.Name is "tools" or "nextCursor" or "_meta") &&
+                result.EnumerateObject().All(p => p.Name is "tools" or "nextCursor" or "_meta" or "ttlMs" or "cacheScope") &&
                 result.Field("nextCursor").ValueKind is JsonValueKind.String or JsonValueKind.Undefined or JsonValueKind.Null, 502);
             var root = JsonNode.Parse(json)!;
-            var tools = root["result"]!["tools"]!.AsArray();
+            // Envoy can attach cache hints to the aggregate. A filtered page is bound to
+            // the current principal and epoch and must never inherit that cache lifetime.
+            var page = root["result"]!.AsObject();
+            page.Remove("ttlMs");
+            page.Remove("cacheScope");
+            var tools = page["tools"]!.AsArray();
             var seen = new HashSet<string>(StringComparer.Ordinal);
             for (int i = tools.Count - 1; i >= 0; i--)
             {
