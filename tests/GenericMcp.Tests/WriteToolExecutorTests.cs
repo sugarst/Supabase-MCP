@@ -41,7 +41,7 @@ public class WriteToolExecutorTests
 
         public Task WriteAsync(AuditRecord record, CancellationToken ct = default)
         {
-            Records.Add(record);
+            if (!record.ToolName.EndsWith(".confirm", StringComparison.Ordinal)) Records.Add(record);
             return Task.CompletedTask;
         }
     }
@@ -55,6 +55,7 @@ public class WriteToolExecutorTests
 
     private sealed class Harness
     {
+        public required VersionedGateway Rpc { get; init; }
         public required WriteToolExecutor Executor { get; init; }
         public required CollectingAuditSink Audit { get; init; }
         public required FeatureOptions Features { get; init; }
@@ -62,10 +63,11 @@ public class WriteToolExecutorTests
     }
 
     private static Harness Create(bool allowWrite = true, bool writeEnabled = true, bool exists = true,
-        IPostgrestGateway? gateway = null)
+        VersionedGateway? gateway = null)
     {
         var audit = new CollectingAuditSink();
-        var features = new FeatureOptions();
+        gateway ??= new VersionedGateway();
+        var features = new FeatureOptions { Extended = true, WriteAdapter = OrderWriteAdapter.Name };
         features.Crud.Write = writeEnabled;
         using var limiter = new ToolRateLimiter(Options.Create(new RateLimitOptions { Enabled = false }));
         var guard = new ToolGuard(audit, limiter);
@@ -76,7 +78,8 @@ public class WriteToolExecutorTests
         return new Harness
         {
             Executor = new WriteToolExecutor(
-                confirmation, guard, new FakeIntrospector(allowWrite, exists), Options.Create(features), gateway),
+                confirmation, guard, new FakeIntrospector(allowWrite, exists), Options.Create(features), gateway, new OrderWriteAdapter()),
+            Rpc = gateway,
             Audit = audit,
             Features = features,
             Time = time,
@@ -109,7 +112,6 @@ public class WriteToolExecutorTests
     public async Task FirstRound_MrtrUnsupported_RejectsExplicitly()
     {
         var h = Create();
-        var executed = false;
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
             mrtrSupported: false,
@@ -119,14 +121,10 @@ public class WriteToolExecutorTests
             "orders",
             "delete_orders",
             Args(OrderId),
-            _ =>
-            {
-                executed = true;
-                return Task.FromResult("never");
-            }, TestContext.Current.CancellationToken));
+            TestContext.Current.CancellationToken));
 
         Assert.Contains("MRTR", ex.Message, StringComparison.Ordinal);
-        Assert.False(executed);
+        Assert.Equal(0, h.Rpc.Writes);
         Assert.Empty(h.Audit.Records);
     }
 
@@ -134,7 +132,6 @@ public class WriteToolExecutorTests
     public async Task FirstRound_ThrowsInputRequiredWithConfirmationFormAndSignedState()
     {
         var h = Create();
-        var executed = false;
 
         var ex = await Assert.ThrowsAsync<InputRequiredException>(() => h.Executor.ExecuteCoreAsync(
             mrtrSupported: true,
@@ -144,13 +141,9 @@ public class WriteToolExecutorTests
             "orders",
             "delete_orders",
             Args(OrderId),
-            _ =>
-            {
-                executed = true;
-                return Task.FromResult("never");
-            }, TestContext.Current.CancellationToken));
+            TestContext.Current.CancellationToken));
 
-        Assert.False(executed);
+        Assert.Equal(0, h.Rpc.Writes);
         Assert.Empty(h.Audit.Records);
         Assert.False(string.IsNullOrWhiteSpace(ex.Result.RequestState));
 
@@ -172,18 +165,13 @@ public class WriteToolExecutorTests
     {
         var h = Create();
         var token = await FirstRoundToken(h);
-        var executed = 0;
 
         var result = await h.Executor.ExecuteCoreAsync(
             true, token, Accept(), Principal(), "orders", "delete_orders", Args(OrderId),
-            _ =>
-            {
-                executed++;
-                return Task.FromResult("{\"deletedCount\":1}");
-            }, TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken);
 
-        Assert.Equal("{\"deletedCount\":1}", result);
-        Assert.Equal(1, executed);
+        Assert.Equal("committed", result);
+        Assert.Equal(1, h.Rpc.Writes);
 
         var record = Assert.Single(h.Audit.Records);
         Assert.True(record.Success);
@@ -196,23 +184,17 @@ public class WriteToolExecutorTests
     {
         var h = Create();
         var token = await FirstRoundToken(h);
-        var executed = 0;
 
-        Task<string> Action(CancellationToken _)
-        {
-            executed++;
-            return Task.FromResult("ok");
-        }
 
         await h.Executor.ExecuteCoreAsync(true, token, Accept(), Principal(), "orders", "delete_orders", Args(OrderId),
-            Action, TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
             true, token, Accept(), Principal(), "orders", "delete_orders", Args(OrderId),
-            Action, TestContext.Current.CancellationToken));
+            TestContext.Current.CancellationToken));
 
         Assert.Contains("已被使用", ex.Message, StringComparison.Ordinal);
-        Assert.Equal(1, executed);
+        Assert.Equal(1, h.Rpc.Writes);
         Assert.Equal(2, h.Audit.Records.Count);
         Assert.False(h.Audit.Records[1].Success);
         Assert.Equal("failed", h.Audit.Records[1].Error);
@@ -228,7 +210,6 @@ public class WriteToolExecutorTests
     {
         var h = Create();
         var token = await FirstRoundToken(h);
-        var executed = false;
         var responses = mode switch
         {
             "accept-unchecked" => Accept(confirm: false),
@@ -246,20 +227,17 @@ public class WriteToolExecutorTests
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
             true, token, responses, Principal(), "orders", "delete_orders", Args(OrderId),
-            _ =>
-            {
-                executed = true;
-                return Task.FromResult("never");
-            }, TestContext.Current.CancellationToken));
+            TestContext.Current.CancellationToken));
 
         Assert.Contains("用户未确认操作", ex.Message, StringComparison.Ordinal);
-        Assert.False(executed);
+        Assert.Equal(1, h.Rpc.Consumed);
+        Assert.Equal(0, h.Rpc.Writes);
         var record = Assert.Single(h.Audit.Records);
         Assert.False(record.Success);
         Assert.Null(record.ConfirmationId);
         await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
             true, token, Accept(), Principal(), "orders", "delete_orders", Args(OrderId),
-            _ => Task.FromResult("never"), TestContext.Current.CancellationToken));
+            TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -273,10 +251,10 @@ public class WriteToolExecutorTests
         };
         await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
             true, token, Accept(), restricted, "orders", "delete_orders", Args(OrderId),
-            _ => Task.FromResult("never"), TestContext.Current.CancellationToken));
+            TestContext.Current.CancellationToken));
         await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
             false, token, Accept(), Principal(), "orders", "delete_orders", Args(OrderId),
-            _ => Task.FromResult("never"), TestContext.Current.CancellationToken));
+            TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -287,7 +265,7 @@ public class WriteToolExecutorTests
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
             true, token, null, Principal(), "orders", "delete_orders", Args(OrderId),
-            _ => Task.FromResult("never"), TestContext.Current.CancellationToken));
+            TestContext.Current.CancellationToken));
 
         Assert.Contains("用户未确认操作", ex.Message, StringComparison.Ordinal);
     }
@@ -297,18 +275,13 @@ public class WriteToolExecutorTests
     {
         var h = Create();
         var token = await FirstRoundToken(h, Args(OrderId));
-        var executed = false;
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
             true, token, Accept(), Principal(), "orders", "delete_orders", Args(Guid.NewGuid()),
-            _ =>
-            {
-                executed = true;
-                return Task.FromResult("never");
-            }, TestContext.Current.CancellationToken));
+            TestContext.Current.CancellationToken));
 
         Assert.Contains("不匹配", ex.Message, StringComparison.Ordinal);
-        Assert.False(executed);
+        Assert.Equal(0, h.Rpc.Writes);
         Assert.False(Assert.Single(h.Audit.Records).Success);
     }
 
@@ -320,14 +293,14 @@ public class WriteToolExecutorTests
 
         var wrongUser = await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
             true, token, Accept(), Principal(userId: "user-2"), "orders", "delete_orders", Args(OrderId),
-            _ => Task.FromResult("never"), TestContext.Current.CancellationToken));
+            TestContext.Current.CancellationToken));
 
         Assert.Contains("用户", wrongUser.Message, StringComparison.Ordinal);
 
         // 令牌未被消费：换回正确用户却换工具名仍被拒
         var wrongTool = await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
             true, token, Accept(), Principal(), "orders", "update_orders", Args(OrderId),
-            _ => Task.FromResult("never"), TestContext.Current.CancellationToken));
+            TestContext.Current.CancellationToken));
 
         Assert.Contains("工具", wrongTool.Message, StringComparison.Ordinal);
     }
@@ -341,7 +314,7 @@ public class WriteToolExecutorTests
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
             true, token, Accept(), Principal(), "orders", "delete_orders", Args(OrderId),
-            _ => Task.FromResult("never"), TestContext.Current.CancellationToken));
+            TestContext.Current.CancellationToken));
 
         Assert.Contains("过期", ex.Message, StringComparison.Ordinal);
     }
@@ -353,7 +326,7 @@ public class WriteToolExecutorTests
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
             true, null, null, Principal(), "orders", "delete_orders", Args(OrderId),
-            _ => Task.FromResult("never"), TestContext.Current.CancellationToken));
+            TestContext.Current.CancellationToken));
 
         Assert.Contains("Features:Crud:Write=false", ex.Message, StringComparison.Ordinal);
         Assert.Empty(h.Audit.Records);
@@ -368,7 +341,7 @@ public class WriteToolExecutorTests
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
             true, null, null, Principal(), "orders", "delete_orders", Args(OrderId),
-            _ => Task.FromResult("never"), TestContext.Current.CancellationToken));
+            TestContext.Current.CancellationToken));
 
         Assert.Contains(expected, ex.Message, StringComparison.Ordinal);
         Assert.Empty(h.Audit.Records);
@@ -377,11 +350,14 @@ public class WriteToolExecutorTests
     private sealed class VersionedGateway : IPostgrestGateway
     {
         public int Writes { get; private set; }
+        public bool Fail { get; init; }
+        public int Consumed { get; private set; }
 
         public Task<string> RpcAsync(string functionName, IReadOnlyDictionary<string, object> parameters,
             string userJwt, CancellationToken ct = default)
         {
             Assert.Equal("jwt-token", userJwt);
+            if (functionName == "mcp_consume_confirmation") { Consumed++; return Task.FromResult("true"); }
             if (functionName == "mcp_order_revision")
             {
                 Assert.Equal(OrderId, parameters["p_id"]);
@@ -391,6 +367,7 @@ public class WriteToolExecutorTests
             Assert.Equal("812", parameters["p_revision"]);
             Assert.NotNull(parameters["p_nonce"]);
             Writes++;
+            if (Fail) throw new HttpRequestException();
             return Task.FromResult("committed");
         }
     }
@@ -400,12 +377,11 @@ public class WriteToolExecutorTests
     {
         var gateway = new VersionedGateway();
         var h = Create(gateway: gateway);
-        h.Features.Extended = h.Features.AtomicOrderWrites = true;
         var state = await FirstRoundToken(h);
         Assert.StartsWith("812:", state, StringComparison.Ordinal);
         Task<string> Submit(string token) => h.Executor.ExecuteCoreAsync(true, token, Accept(),
             Principal(), "orders", "delete_orders", Args(OrderId),
-            _ => throw new InvalidOperationException("unexpected fallback"), TestContext.Current.CancellationToken);
+            TestContext.Current.CancellationToken);
         await Assert.ThrowsAsync<InvalidOperationException>(() => Submit("813" + state[3..]));
         Assert.Equal(0, gateway.Writes);
         Assert.Equal("committed", await Submit(state));
@@ -416,24 +392,55 @@ public class WriteToolExecutorTests
     public async Task AtomicWrite_ReferenceIsAvailableBeforeConfirmationAndMatchesAudit()
     {
         var h = Create(gateway: new VersionedGateway());
-        h.Features.Extended = h.Features.AtomicOrderWrites = true;
         var ct = TestContext.Current.CancellationToken;
         var ex = await Assert.ThrowsAsync<InputRequiredException>(() => h.Executor.ExecuteCoreAsync(
             true, null, null, Principal(), "orders", "delete_orders", Args(OrderId),
-            _ => throw new InvalidOperationException(), ct));
+            ct));
         var message = Assert.Single(ex.Result.InputRequests!).Value.ElicitationParams!.Message;
         var reference = System.Text.RegularExpressions.Regex.Match(message, "操作号 ([A-F0-9]{64})").Groups[1].Value;
         Assert.Equal(64, reference.Length);
         await h.Executor.ExecuteCoreAsync(true, ex.Result.RequestState, Accept(), Principal(), "orders", "delete_orders",
-            Args(OrderId), _ => throw new InvalidOperationException(), ct);
+            Args(OrderId), ct);
         Assert.Contains(h.Audit.Records, r => r.Success && r.ConfirmationId == reference);
+    }
+
+    [Theory]
+    [InlineData("policy")]
+    [InlineData("adapter")]
+    [InlineData("disabled")]
+    [InlineData("table")]
+    public async Task RecheckingPolicyRejectsOldConfirmation(string change)
+    {
+        var h = Create();
+        var state = await FirstRoundToken(h);
+        if (change == "policy") h.Features.WritePolicyVersion++;
+        if (change == "adapter") h.Features.WriteAdapter = "another";
+        if (change == "disabled") h.Features.Crud.Write = false;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => h.Executor.ExecuteCoreAsync(
+            true, state, Accept(), Principal(), change == "table" ? "stock_items" : "orders",
+            "delete_orders", Args(OrderId), TestContext.Current.CancellationToken));
+        Assert.Equal(0, h.Rpc.Writes);
+    }
+
+    [Fact]
+    public async Task RpcFailureIsReportedOnceAndNeverRetried()
+    {
+        var h = Create(gateway: new VersionedGateway { Fail = true });
+        var state = await FirstRoundToken(h);
+        Task<string> Retry() => h.Executor.ExecuteCoreAsync(true, state, Accept(), Principal(), "orders",
+            "delete_orders", Args(OrderId), TestContext.Current.CancellationToken);
+        await Assert.ThrowsAsync<HttpRequestException>(Retry);
+        Assert.Equal("outcome_unknown", Assert.Single(h.Audit.Records).Error);
+        await Assert.ThrowsAsync<InvalidOperationException>(Retry);
+        Assert.Equal(1, h.Rpc.Writes);
+        Assert.Equal(0, h.Rpc.Consumed);
     }
 
     private static async Task<string> FirstRoundToken(Harness h, Dictionary<string, object?>? arguments = null)
     {
         var ex = await Assert.ThrowsAsync<InputRequiredException>(() => h.Executor.ExecuteCoreAsync(
             true, null, null, Principal(), "orders", "delete_orders", arguments ?? Args(OrderId),
-            _ => Task.FromResult("never"), TestContext.Current.CancellationToken));
+            TestContext.Current.CancellationToken));
         return ex.Result.RequestState!;
     }
 }

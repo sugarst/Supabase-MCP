@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\GenericMcp.Tools\GenericMcp.Tools.csproj" />
+    <InternalsVisibleTo Include="DatabaseChecks" />
     <InternalsVisibleTo Include="GenericMcp.Tests" />
   </ItemGroup>
 

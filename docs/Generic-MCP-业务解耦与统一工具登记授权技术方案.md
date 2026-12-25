@@ -8,6 +8,8 @@
 
 > **第 4 步已完成[独立业务接入与退出](Generic-MCP-独立业务接入与退出.md)的代码和本地验收。** Order 与 Inventory 共用接入机制，另用 review 验证多工具隔离。已检查离线镜像引用。集群内的镜像、双端审计落库和退出演练仍待验收。
 
+> **第 5 步已实现[平台数据库基线与写入扩展](Generic-MCP-数据库基线与写入扩展.md)并通过本地验收。** 已在临时 PostgreSQL 验证无订单安装、原子写入与旧库升级。库存独立模板完成离线渲染，尚待集群联调和回退演练。以下现状分析保留原始设计基线。
+
 ## 1. 建议与完成标准
 
 **保留强类型工具生成器，增加一套离线的工具登记、校验和发布流程。** 用获批清单生成各组件需要的配置。运行时由委托、网关、Generic 和业务服务各自执行相应检查，数据库继续决定实际行可见性。首期复用现有 .NET 10 服务、PostgreSQL 和 k3s，不增加在线工具中心。
@@ -34,7 +36,7 @@
 | 网关与部署 | [route.yaml](../deploy/k3s/phase2/route.yaml) 重复列出后端选择和授权规则。[gateway.conf](../deploy/k3s/phase2/gateway.conf)、[generic.conf](../deploy/k3s/phase2/generic.conf)、[网络策略](../deploy/k3s/phase2/policies.yaml) 和 [Kustomize](../deploy/k3s/phase2/kustomization.yaml) 显式配置 Order | 保留默认拒绝，用同一发布清单渲染路由、精确身份匹配、网络边界和工作负载资源 |
 | 业务审计 | [018](migrations/018_workload_audit.sql) 与 [021](migrations/021_workload_tools.sql) 已支持 `(service, tool)` 登记，[PostgresAuditSink](../src/GenericMcp.Host/PostgresAuditSink.cs) 已可写入多个服务。[入口](../src/GenericMcp.Host/WorkloadAuditIngress.cs) 仍兼容 `Audit:OrderIngressKey`，代理仍固定订单路径 | 复用现有表、触发器及事件格式，统一生成逐工具入口和登记差异，迁完再移除兼容分支 |
 | WorkBuddy | [启动脚本](../tools/workbuddy/Start-WorkBuddy.ps1) 原先请求固定业务 scope，[转发程序](../tools/workbuddy/relay.mjs) 原先硬编码 8 个读取名 | 第 3 步已改为读取[客户端清单](../catalog/releases/phase2-readonly-v1/workbuddy.json)，校验摘要后使用获批 scope、可转发工具及可重试子集 |
-| 写入和回执 | [FeatureOptions](../src/GenericMcp.Core/FeatureOptions.cs)、[Host 启动](../src/GenericMcp.Host/Program.cs)、[写入执行器](../src/GenericMcp.Tools/WriteToolExecutor.cs) 与 [回执工具](../src/GenericMcp.Tools/OrderReceiptTools.cs) 包含订单开关、表名、版本和 RPC | 公共层保留确认、授权和审计。订单版本、原子写入和回执移入订单专属模块 |
+| 写入和回执 | [FeatureOptions](../src/GenericMcp.Core/FeatureOptions.cs)、[Host 启动](../src/GenericMcp.Host/Program.cs)、[写入执行器](../src/GenericMcp.Tools/WriteToolExecutor.cs) 与 [回执工具](../samples/OrderExtension/Host/OrderReceiptTools.cs) 包含订单开关、表名、版本和 RPC | 公共层保留确认、授权和审计。订单版本、原子写入和回执移入订单专属模块 |
 | 初始化与验证 | [bootstrap.sql](../deploy/k3s/bootstrap.sql)、[unified.sql](../deploy/k3s/unified.sql) 及部分历史迁移依赖订单。[实验脚本](../tests/k3s/lab.py) 已用 `review` 服务验证多工具，但仍手工拼装代理和规则 | 拆分平台基线与业务样例，复用实验断言，改为从生产同一套模板生成隔离配置 |
 
 **需要区分的两类引用。** 生成的 `OrdersTools.cs`、订单示例、历史迁移及订单契约测试可以保留订单名称。只要新表或新服务还要在公共逻辑中追加一个名称判断、RPC 分支或特殊密钥名，就没有完成解耦。把常量挪到七份手写配置里也无法消除版本漂移。
@@ -325,7 +327,7 @@ dotnet run --project tools/GenericMcp.Generator -- --catalog catalog/stock-items
 | 2 | **[统一 Generic 授权](Generic-MCP-统一授权与列投影.md)**。改造生成器、列投影、目录、调用过滤、表权限和内部能力查询 | 增加库存表无需新增手写运行时代码。非扩展模式、缓存工具及隐藏列测试通过 |
 | 3 | **[委托与网关联动](Generic-MCP-委托服务与网关联动.md)**。发布编译器生成直接和嵌套规则、代理、身份配置与客户端清单 | 先并行计算旧、新决策并记录差异，仍由旧规则执行。差异归零或逐项批准后切换，禁止将两套允许集合取并集 |
 | 4 | **[业务接入与审计](Generic-MCP-独立业务接入与退出.md)**。迁移 Order，复用 `review` 多工具用例，加入 Inventory，验证服务独立退出 | 接入前后公共镜像摘要不变。跨服务凭据、双端审计、撤销和回退验证通过 |
-| 5 | **拆分数据库和订单专用写入**。建立无订单基线，完成独立扩展包与旧配置迁移 | 无订单构建及全新部署通过，旧库可升级。公共代码中的订单专用路径清零，原可选写入单独验收 |
+| 5 | **[拆分数据库和订单专用写入](Generic-MCP-数据库基线与写入扩展.md)**。建立无订单基线，完成独立扩展包与旧配置迁移 | 无订单构建及全新部署通过，旧库可升级。公共代码中的订单专用路径清零，原可选写入单独验收 |
 | 6 | **交付与治理**。检查清单漂移，完善接入 SOP、发布记录、撤权和整体回退演练 | 新接入仅改业务资产和获批配置。清理兼容入口，归档下表证据 |
 
 第 1 步使用当前 8 个工具冻结基线。CI 核对两种 Generic 配置、Order 下游调用、委托、网关和客户端。后续步骤仍需验证在线授权、真实部署以及业务独立接入能力。

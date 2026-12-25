@@ -17,8 +17,11 @@ public sealed class FeatureOptions
     /// <summary>显式启用扩展配置。旧开关单独开启时仍保持只读首发行为。</summary>
     public bool Extended { get; set; }
 
-    /// <summary>仅在应用可选迁移 016 后使用原子订单写入。此项不授予写权限。</summary>
-    public bool AtomicOrderWrites { get; set; }
+    /// <summary>由构建产物静态登记的原子写入适配器标识。缺省禁用。</summary>
+    public string? WriteAdapter { get; set; }
+
+    /// <summary>每次写入授权策略变更或回退均使用新的正整数版本。</summary>
+    public long WritePolicyVersion { get; set; } = 1;
 
     /// <summary>允许列举的私有存储桶名称。</summary>
     public string[] StorageBuckets { get; set; } = [];

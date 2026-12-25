@@ -27,8 +27,7 @@ internal static class WorkloadAuditIngress
             var path = "/internal/" + service + "-audit" + (scoped ? "/" + tool : "");
             registry.Add(path, (service, tool!, Encoding.ASCII.GetBytes("Bearer " + key)));
         }
-        if (app.Configuration["Audit:OrderIngressKey"] is { } legacy)
-            Register("order", "check_order", legacy);
+        BuildProfile.AddLegacyAudit(app.Configuration, (service, tool, key) => Register(service, tool, key));
         foreach (var item in app.Configuration.GetSection("Audit:Workloads").GetChildren())
         {
             if (item["Tool"] != null || item["Key"] != null)

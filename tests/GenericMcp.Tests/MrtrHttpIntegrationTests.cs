@@ -67,7 +67,7 @@ public class MrtrHttpIntegrationTests
             Task.FromResult<IReadOnlyList<string>>([]);
     }
 
-    private sealed class RecordingGateway : IPostgrestTableGateway
+    private sealed class RecordingGateway : IPostgrestTableGateway, IPostgrestGateway
     {
         public int DeleteCalls { get; private set; }
 
@@ -94,8 +94,18 @@ public class MrtrHttpIntegrationTests
             Func<IPostgrestTable<T>, IPostgrestTable<T>> configure, string userJwt, CancellationToken ct = default)
             where T : BaseModel, new()
         {
+            throw new InvalidOperationException("Direct DML is forbidden.");
+        }
+
+        public Task<string> RpcAsync(string functionName, IReadOnlyDictionary<string, object> parameters,
+            string userJwt, CancellationToken ct = default)
+        {
+            if (functionName == "mcp_order_revision") return Task.FromResult("""{"revision":"72"}""");
+            Assert.Equal("mcp_apply_order", functionName);
+            Assert.Equal("delete_orders", parameters["p_tool"]);
+            Assert.Equal("72", parameters["p_revision"]);
             DeleteCalls++;
-            return Task.FromResult<IReadOnlyList<T>>([]);
+            return Task.FromResult("""{"deletedCount":1}""");
         }
     }
 
@@ -105,14 +115,14 @@ public class MrtrHttpIntegrationTests
         var audit = new CollectingAuditSink();
         var gateway = new RecordingGateway();
         var principal = new FixedPrincipalAccessor();
-        var features = new FeatureOptions();
+        var features = new FeatureOptions { Extended = true, WriteAdapter = OrderWriteAdapter.Name };
         features.Crud.Write = true;
         var featuresOptions = Options.Create(features);
         var limiter = new ToolRateLimiter(Options.Create(new RateLimitOptions { Enabled = false }));
         var guard = new ToolGuard(audit, limiter);
         var confirmation = new ConfirmationService(new ConfirmationOptions { Secret = Secret, TtlSeconds = 180 });
         var introspector = new AllowWriteIntrospector();
-        var writer = new WriteToolExecutor(confirmation, guard, introspector, featuresOptions);
+        var writer = new WriteToolExecutor(confirmation, guard, introspector, featuresOptions, gateway, new OrderWriteAdapter());
         var ordersTools = new OrdersTools(gateway, principal, guard, featuresOptions, introspector, writer);
 
         var deleteTool = McpServerTool.Create(
@@ -150,7 +160,7 @@ public class MrtrHttpIntegrationTests
             Assert.Equal("form", elicitParams.GetProperty("mode").GetString());
             Assert.Contains("delete_orders", elicitParams.GetProperty("message").GetString()!, StringComparison.Ordinal);
             Assert.Equal(0, gateway.DeleteCalls);
-            Assert.Empty(audit.Records);
+            Assert.Equal("delete_orders.confirm", Assert.Single(audit.Records).ToolName);
 
             // 2) 重试：带 requestState + 用户确认 → 校验通过后执行并审计
             var retry = await CallToolAsync(http, "delete_orders", new Dictionary<string, object?>
@@ -169,7 +179,7 @@ public class MrtrHttpIntegrationTests
             Assert.Contains("deletedCount", text, StringComparison.Ordinal);
             Assert.Equal(1, gateway.DeleteCalls);
 
-            var record = Assert.Single(audit.Records);
+            var record = Assert.Single(audit.Records, r => r.ToolName == "delete_orders");
             Assert.True(record.Success);
             Assert.Equal("delete_orders", record.ToolName);
             Assert.False(string.IsNullOrWhiteSpace(record.ConfirmationId));

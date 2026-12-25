@@ -46,6 +46,8 @@ public sealed partial class ReadOnlyHttpIntegrationTests
             var reads = tools.Tools.Where(t => tools.Find(t.ProtocolTool.Name)?.Table == Stock.Name)
                 .Select(t => new { sdk = t.ProtocolTool, operation = tools.Find(t.ProtocolTool.Name)!.Operation });
             File.WriteAllText(Path.Combine(output, "stock.json"), JsonSerializer.Serialize(reads));
+            var discovery = tools.Tools.Where(t => tools.Find(t.ProtocolTool.Name)?.Table == null).Select(t => t.ProtocolTool);
+            File.WriteAllText(Path.Combine(output, "discovery.json"), JsonSerializer.Serialize(discovery));
         }
 
         static void Verify(string name, string source)

@@ -24,7 +24,6 @@ if (builder.Configuration.GetValue<bool>("Telemetry:Enabled"))
 builder.Services.Configure<AuthOptions>(builder.Configuration.GetSection(AuthOptions.SectionName));
 builder.Services.Configure<SupabaseOptions>(builder.Configuration.GetSection(SupabaseOptions.SectionName));
 builder.Services.Configure<DatabaseOptions>(builder.Configuration.GetSection(DatabaseOptions.SectionName));
-builder.Services.Configure<FeatureOptions>(builder.Configuration.GetSection(FeatureOptions.SectionName));
 builder.Services.Configure<RateLimitOptions>(builder.Configuration.GetSection(RateLimitOptions.SectionName));
 
 var auth = builder.Configuration.GetSection(AuthOptions.SectionName).Get<AuthOptions>() ?? new();
@@ -32,6 +31,8 @@ var supabase = builder.Configuration.GetSection(SupabaseOptions.SectionName).Get
 var database = builder.Configuration.GetSection(DatabaseOptions.SectionName).Get<DatabaseOptions>() ?? new();
 var features = builder.Configuration.GetSection(FeatureOptions.SectionName).Get<FeatureOptions>() ?? new();
 var rateLimit = builder.Configuration.GetSection(RateLimitOptions.SectionName).Get<RateLimitOptions>() ?? new();
+BuildProfile.Configure(builder.Configuration, features);
+builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(features));
 auth.Validate();
 supabase.Validate();
 database.Validate();
@@ -95,7 +96,7 @@ if (auditConnection is not null || auditKey is not null || builder.Configuration
 }
 else
     builder.Services.AddSingleton<IAuditSink>(sp => sp.GetRequiredService<LoggingAuditSink>());
-if (features.AtomicOrderWrites && string.IsNullOrWhiteSpace(auditConnection))
+if (BuildProfile.Select(features) != null && string.IsNullOrWhiteSpace(auditConnection))
     throw new InvalidOperationException("原子写入需要持久化审计。");
 builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
 builder.Services.AddSingleton<ToolGuard>();

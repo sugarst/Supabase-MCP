@@ -86,12 +86,12 @@ internal sealed class CatalogAuthorization(ToolCatalog catalog, ISchemaIntrospec
 
         if (!features.Extended || principal.IsReadOnly || profile != null) return false;
         var admin = grants.HasFlag(ToolRoles.Admin);
-        var writable = features.Crud.Write && table?.AllowWrite == true;
+        var writable = features.Crud.Write && table?.AllowWrite == true && catalog.Adapter?.Table == tool.Table;
         return tool.Operation switch
         {
             "row.insert" or "row.update" => writable && (admin || grants.HasFlag(ToolRoles.Writer)),
             "row.delete" => writable && admin,
-            "receipt.read" => writable && features.AtomicOrderWrites && (admin || grants.HasFlag(ToolRoles.Writer)),
+            "receipt.read" => writable && (admin || grants.HasFlag(ToolRoles.Writer)),
             "sql.read" => features.RunSql && (admin || grants.HasFlag(ToolRoles.Analyst)),
             "sql.export" => features.RunSql && features.ExportCsv && (admin || grants.HasFlag(ToolRoles.Analyst)),
             "storage.buckets" or "storage.files" => features.StorageBuckets.Length > 0 &&

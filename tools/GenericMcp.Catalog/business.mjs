@@ -33,20 +33,36 @@ const plan = z.strictObject({
 export function inputs() {
   const src = loadSources();
   const v1 = compile(src); // Keep the frozen profile under its own evidence and compatibility checks.
-  const spec = plan.parse(approved('services.json'));
+  const {direct,entryScope} = JSON.parse(v1['delegation.json']);
+  const {tables} = JSON.parse(v1['generic.json']);
+  return withStock(approved('services.json'),src.registry.tools.filter(t=>t.service==='generic'),
+    src.registry.services.generic,src.route.securityPolicy.oauth.audiences,direct,entryScope,tables,src.sdk);
+}
+
+// Standalone platform: no frozen sample, legacy rules, business keys or reference database required.
+export function inventoryOnly() {
+  const entryScope = 'generic.read';
+  const discovery = evidence('discovery.json');
+  assert.deepEqual(discovery,approved('discovery.v1.json'),'discovery contract drift');
+  const generic = discovery.map(sdk=>({publicName:'generic__'+sdk.name,service:'generic',sdk}));
+  assert.deepEqual(generic.map(t=>t.sdk.name).sort(),['describe_table','list_tables','list_views']);
+  const direct = generic.map(t=>({tool:t.publicName,resource:'public',operation:'metadata',scopes:[entryScope]}));
+  const base = {path:'/generic',forwardHeaders:[{name:'X-Generic-Grant'}],gatewayScope:entryScope,requiredClaims:{}};
+  return withStock(approved('inventory-only.json'),generic,base,['https://mcp.example.invalid/mcp'],direct,entryScope,{},{});
+}
+
+function withStock(registration,generic,base,audiences,direct,entryScope,tables,verified) {
+  const spec = plan.parse(registration);
   const snapshots = new Map();
   for (const {service:name} of spec.contracts) {
     const observed = evidence(name+'.json');
-    if (name !== 'order') assert.deepEqual(observed,approved(name+'.v1.json'),name+' SDK or lookup drift');
+    assert.deepEqual(observed,verified[name]??approved(name+'.v1.json'),name+' SDK or lookup drift');
     snapshots.set(name,observed);
   }
   const stock = evidence('stock.json');
   assert.deepEqual(stock,approved('stock.v1.json'),'stock projection drift');
   const stockProfile = strictJson(read('catalog/stock-items.example.json'),'stock profile');
-  const {direct,entryScope} = JSON.parse(v1['delegation.json']);
-  const {tables} = JSON.parse(v1['generic.json']);
   const metadata = {};
-  const generic = src.registry.tools.filter(t=>t.service==='generic');
   const resource = stockProfile.tables.stock_items;
   metadata.stock_items = resource.metadataScopes;
   tables.stock_items = {columns:resource.columns,metadataScopes:['role:authenticated'],operations:{}};
@@ -60,7 +76,7 @@ export function inputs() {
       ...(operation==='row.get'?{key:sdk.inputSchema.required[0]}:{})});
     tables.stock_items.operations[operation] = ['role:authenticated'];
   }
-  return {spec,snapshots,generic,base:src.registry.services.generic,resource:src.route.securityPolicy.oauth.audiences,
+  return {spec,snapshots,generic,base,resource:audiences,
     genericProfile:{releaseId:stockProfile.releaseId,tables,views:{}},
     policy:{releaseId:stockProfile.releaseId,entryScope,direct,metadata}};
 }
@@ -81,7 +97,7 @@ export function bind(profile, registration, snapshot, fixture=false) {
       assert(t.target==='describe_table' && target?.operation==='metadata' &&
         Object.hasOwn(profile.metadata,t.table),'unapproved metadata target');
     } else {
-      assert(target?.operation==='row.get' && target.key==='id' && t.target!=='get_order_operation','invalid row target');
+      assert(target?.operation==='row.get' && target.key==='id' && t.target==='get_'+target.resource.slice(7),'invalid row target');
     }
     const to = t.table ? 'tableName' : target.key;
     if (!fixture) {
@@ -177,7 +193,7 @@ function render(files,names,pairs,images) {
   const common = ['delegation.yaml','generic.yaml','gateway.yaml','cleanup.yaml'];
   for (const file of [...common,'nginx.conf']) files[file] = phase(file);
   sidecar.resources = [...common,'policies.yaml',...names.map(n=>n+'.yaml')];
-  sidecar.configMapGenerator = sidecar.configMapGenerator.filter(c=>c.name!=='order-edge');
+  sidecar.configMapGenerator = sidecar.configMapGenerator.filter(c=>['generic-edge','gateway-edge','routes','delegation-settings'].includes(c.name));
   const settings = sidecar.configMapGenerator.find(c=>c.name==='delegation-settings');
   delete settings.files;
   settings.literals = settings.literals.map(s=>s.startsWith('GENERIC=')?'GENERIC=https://generic:8445/mcp':s);
@@ -236,10 +252,12 @@ export function writeBundle(dir, files) {
 }
 
 if (import.meta.main) {
-  const input = inputs();
+  const platform = process.argv[2]==='--inventory-only';
+  assert(process.argv.length===(platform?3:2),'unsupported profile');
+  const input = platform ? inventoryOnly() : inputs();
   const lock = process.env.MCP_CATALOG_IMAGES;
   const result = releases(input,lock ? strictJson(readFileSync(lock,'utf8'),lock) : undefined);
-  const dir = resolve(output,lock?'business-pinned':'business');
+  const dir = resolve(output,(platform?'inventory-only':'business')+(lock?'-pinned':''));
   for (const {revision,files} of result) writeBundle(resolve(dir,'r'+revision),files);
   console.log('Unapproved offline candidates: '+dir);
 }

@@ -55,7 +55,7 @@ internal sealed record ReleasePolicy(string ReleaseId, string EntryScope, Direct
             Direct.Select(t => t.Tool).Distinct().Count() != Direct.Length ||
             Rules.Any(r => r == null) || Rules.Select(r => r.Tool).Distinct().Count() != Rules.Length)
             throw new InvalidOperationException("Invalid or duplicate release entry.");
-        if (Revision < 0 || (Revision > 0 && Rules.Any(r => r.WorkloadKeyRef == "WORKLOAD_KEY")) ||
+        if (Revision < 0 || (Revision > 0 && Rules.Any(r => r.WorkloadKeyRef != r.Service.ToUpperInvariant() + "_WORKLOAD_KEY")) ||
             Metadata?.Any(m => !Regex.IsMatch(m.Key, @"^[a-z][a-z0-9_]{0,62}\z") ||
                 m.Value == null || !m.Value.Contains(EntryScope) ||
                 m.Value.Any(s => s == null || !Regex.IsMatch(s, @"^[a-z][a-z0-9]*\.[a-z]+\z")) ||
@@ -67,7 +67,7 @@ internal sealed record ReleasePolicy(string ReleaseId, string EntryScope, Direct
             var target = Direct.SingleOrDefault(t => t.Tool == "generic__" + rule.Target);
             var validTarget = rule.Table != null
                 ? target?.Operation == "metadata" && rule.To == "tableName" && Metadata?.ContainsKey(rule.Table) == true
-                : target?.Operation == "row.get" && rule.To == target.Key;
+                : target?.Operation == "row.get" && target.Resource == "public." + rule.Target[4..] && rule.To == target.Key;
             if (!validTarget ||
                 rule.WorkloadKeyRef == null || Rules.Any(r => r.Service == rule.Service &&
                     (r.Scope != rule.Scope || r.Audience != rule.Audience || r.WorkloadKeyRef != rule.WorkloadKeyRef)))

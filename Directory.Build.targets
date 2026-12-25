@@ -1,0 +1,14 @@
+<Project>
+  <!-- Existing builds keep the sample. Platform publishes exclude its types and legacy configuration. -->
+  <PropertyGroup>
+    <McpProfile Condition="'$(McpProfile)' == ''">Compatibility</McpProfile>
+  </PropertyGroup>
+  <Target Name="ValidateMcpProfile" BeforeTargets="CoreCompile">
+    <Error Condition="'$(McpProfile)' != 'Compatibility' And '$(McpProfile)' != 'Platform'"
+           Text="Unsupported McpProfile. Choose Compatibility or Platform." />
+  </Target>
+  <Import Project="samples/OrderExtension/OrderExtension.targets" Condition="'$(McpProfile)' == 'Compatibility'" />
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'GenericMcp.Host' And '$(IncludeStockExample)' == 'true'">
+    <Compile Include="$(MSBuildThisFileDirectory)samples/InventoryMcp/Generated/*.cs" Link="Generated/Stock/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

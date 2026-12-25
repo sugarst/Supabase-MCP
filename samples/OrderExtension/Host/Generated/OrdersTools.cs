@@ -227,36 +227,6 @@ public sealed class OrdersTools(
             "orders",
             "insert_orders",
             arguments,
-            async innerCt =>
-            {
-                var row = new OrdersRow();
-                if (id is not null)
-                {
-                    row.Id = id.Value;
-                }
-                if (userId is not null)
-                {
-                    row.UserId = userId.Value;
-                }
-                if (tenantId is not null)
-                {
-                    row.TenantId = tenantId;
-                }
-                if (status is not null)
-                {
-                    row.Status = status;
-                }
-                if (amount is not null)
-                {
-                    row.Amount = amount.Value;
-                }
-                if (createdAt is not null)
-                {
-                    row.CreatedAt = createdAt.Value;
-                }
-                var inserted = await tables.InsertAsync(row, principal.RawToken, innerCt);
-                return JsonSerializer.Serialize(new { inserted });
-            },
             ct);
     }
 
@@ -297,36 +267,6 @@ public sealed class OrdersTools(
             "orders",
             "update_orders",
             arguments,
-            async innerCt =>
-            {
-                var row = new OrdersRow { Id = id };
-                if (userId is not null)
-                {
-                    row.UserId = userId.Value;
-                }
-                if (tenantId is not null)
-                {
-                    row.TenantId = tenantId;
-                }
-                if (status is not null)
-                {
-                    row.Status = status;
-                }
-                if (amount is not null)
-                {
-                    row.Amount = amount.Value;
-                }
-                if (createdAt is not null)
-                {
-                    row.CreatedAt = createdAt.Value;
-                }
-                var updated = await tables.UpdateAsync<OrdersRow>(
-                    row,
-                    t => t.Filter("id", Constants.Operator.Equals, id),
-                    principal.RawToken,
-                    innerCt);
-                return JsonSerializer.Serialize(new { updated });
-            },
             ct);
     }
 
@@ -352,14 +292,6 @@ public sealed class OrdersTools(
             "orders",
             "delete_orders",
             arguments,
-            async innerCt =>
-            {
-                var deleted = await tables.DeleteAsync<OrdersRow>(
-                    t => t.Filter("id", Constants.Operator.Equals, id),
-                    principal.RawToken,
-                    innerCt);
-                return JsonSerializer.Serialize(new { deletedCount = deleted.Count, deleted });
-            },
             ct);
     }
 

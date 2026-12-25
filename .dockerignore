@@ -6,7 +6,9 @@
 .workbuddy/
 artifacts/
 tests/
-samples/
+samples/*
+!samples/OrderExtension/
+samples/OrderExtension/database/
 tools/
 docs/
 site/

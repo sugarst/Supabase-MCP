@@ -321,7 +321,7 @@
       "inventorymcp.host": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Core": "[0.3.1, )",
+          "GenericMcp.Core": "[0.4.0, )",
           "ModelContextProtocol.AspNetCore": "[2.5.0, )",
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.21.0, )",
           "OpenTelemetry.Extensions.Hosting": "[1.21.0, )"
@@ -329,9 +329,9 @@
       },
       "GenericMcp.Core": {
         "type": "CentralTransitive",
-        "requested": "[0.3.1, )",
-        "resolved": "0.3.1",
-        "contentHash": "kXIn4fAGQ+W/IAafwtZekdx0ZhNdcDwqYmSSCHWxy/HZF9fSjluiJMctb2/emw+ZL7mfhZQgVJo0jFUOVqY4HA==",
+        "requested": "[0.4.0, )",
+        "resolved": "0.4.0",
+        "contentHash": "URmNnEQHfASZaptYHKedo74lQtVhOVtoMJNLAlIBtw6I+Hs4uTD6To5D9TiHO8y95cUGb45JrmOPBR//lg8wsg==",
         "dependencies": {
           "Microsoft.Bcl.Cryptography": "10.0.16",
           "Microsoft.Extensions.Logging.Abstractions": "10.0.16",

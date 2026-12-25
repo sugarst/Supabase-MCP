@@ -21,7 +21,7 @@ for (const [i,token] of tokens.entries()) {
     const expected = ['list_tables','list_views','describe_table','list_orders','get_orders','count_orders',
         'export_orders_csv','run_sql','export_table_csv',
         'list_buckets','list_files','invoke_function'];
-    if(i===0) expected.push('auth_list_users','insert_orders','update_orders','delete_orders');
+    if(i===0) expected.push('auth_list_users','insert_orders','update_orders','delete_orders','get_order_operation');
     assert.deepEqual(names.sort(),expected.sort());
     assert.match(tools.find(t=>t.name==='list_orders').description,/订单表/);
     const call = async(name,args={},deny=false)=>{

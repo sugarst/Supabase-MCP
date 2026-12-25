@@ -6,10 +6,9 @@ namespace GenericMcp.Delegation;
 
 internal sealed class Delegation(Settings cfg, Identity identity, State state, Vault vault, ReleaseAuthorization authorization)
 {
-    internal static readonly string[] Reads = ["list_tables", "list_views", "describe_table", "get_orders",
-        "list_orders", "count_orders", "export_orders_csv"];
-    internal static bool Write(string? tool) => tool is "insert_orders" or "update_orders" or "delete_orders";
-    private static bool Privileged(string? tool) => Write(tool) || tool == "get_order_operation";
+    internal static readonly string[] Reads = [.. Compatibility.Reads];
+    internal static bool Write(string? tool) => tool != null && Compatibility.Writes.Contains(tool);
+    private static bool Privileged(string? tool) => Write(tool) || (tool != null && Compatibility.Receipts.Contains(tool));
 
     internal async Task Link(Login user, JsonElement body, CancellationToken ct)
     {

@@ -124,6 +124,8 @@ export function compile(src) {
   const {profile:releaseId,entryScope,services} = src.registry;
   const tools = [...src.registry.tools].sort(byName);
   const business = Object.keys(services).filter(s=>s!=='generic').sort();
+  // The frozen v1 template has a single credential slot. Multi-service profiles use explicit references.
+  check(business.length===1, 'v1 requires exactly one workload');
   check(entryScope==='generic.read' && !Object.keys(services.generic.requiredClaims).length, 'unsupported entry');
   const scopes = [...new Set(Object.values(services).map(s=>s.gatewayScope))].sort();
   const direct = [], rules = [], tables = {};
@@ -136,7 +138,7 @@ export function compile(src) {
         cfg.requiredClaims.pilot==='enabled' && Object.keys(cfg.requiredClaims).length===1,
         'unsupported exchange policy');
       rules.push({service,audience:cfg.audience,tool:publicName,scope:cfg.gatewayScope,from:d.from,
-        target:d.target,to:d.to,workloadKeyRef:service==='order'?'WORKLOAD_KEY':service.toUpperCase()+'_WORKLOAD_KEY'});
+        target:d.target,to:d.to,workloadKeyRef:'WORKLOAD_KEY'});
       continue;
     }
     const key = operation==='row.get' ? sdk.inputSchema.required[0] : undefined;

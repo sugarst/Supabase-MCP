@@ -185,7 +185,7 @@ def migrate_readonly(sql,gateway_password):
     for m in ["000_local_seed","001_exposed_tables","002_readonly_role","003_rls_policies","005_read_only_launch",
               "optional/006_select_rows","optional/007_order_writes","009_tool_rbac","010_audit_events","011_audit_lifecycle",
               "012_identity_bindings","013_delegation_sessions","014_delegation_grants","015_delegation_lifecycle",
-              "017_binding_recovery","018_workload_audit","020_identity_upgrade","021_workload_tools"]:
+              "017_binding_recovery","018_workload_audit","020_identity_upgrade","021_workload_tools","022_platform_upgrade"]:
         if m=="010_audit_events":
             sql(f"create role mcp_gateway login noinherit password '{gateway_password}'; grant authenticated to mcp_gateway;")
         print("Migration",m,flush=True)
@@ -541,6 +541,7 @@ def setup_write(enabled):
     if enabled:
         if sql("select to_regprocedure('public.mcp_order_receipt(text)') is null")=="t":
             sql(Path("docs/migrations/optional/019_order_receipt.sql").read_text())
+        sql(Path("samples/OrderExtension/database/order-reconciliation.sql").read_text(encoding="utf-8"))
         secret("confirm",{"Confirmation__Secret":secrets.token_hex(32)})
     def patch(name,body):
         k("patch","deployment",name,"--type=strategic","-p",json.dumps(dict(spec=dict(template=dict(spec=body)))))
@@ -550,9 +551,12 @@ def setup_write(enabled):
     else:
         patch("generic",dict(containers=[dict(name="generic",
               env=[{"name":"Confirmation__Secret","$patch":"delete"}])]))
-    for target in ["generic","delegation"]:
-        keys=["Features__Crud__Write","Features__AtomicOrderWrites"] if target=="generic" else ["ENABLE_MRTR"]
-        patch(target,dict(containers=[dict(name=target,env=[dict(name=key,value=state_text) for key in keys])]))
+    changes=[dict(name="Features__Crud__Write",value=state_text),
+             {"name":"Features__AtomicOrderWrites","$patch":"delete"}]
+    for key,value in [("Features__WriteAdapter","orders-v1"),("Features__WritePolicyVersion",str(time.time_ns()))]:
+        changes.append(dict(name=key,value=value) if enabled else {"name":key,"$patch":"delete"})
+    patch("generic",dict(containers=[dict(name="generic",env=changes)]))
+    patch("delegation",dict(containers=[dict(name="delegation",env=[dict(name="ENABLE_MRTR",value=state_text)])]))
     route=json.loads(k("get","cm","routes","-o","json"))["data"]["route.yaml"]
     parts=list(yaml.safe_load_all(route))
     spec=parts[0]["spec"]

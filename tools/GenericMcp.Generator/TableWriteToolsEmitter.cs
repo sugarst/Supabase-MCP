@@ -11,25 +11,25 @@ namespace GenericMcp.Generator;
 /// </summary>
 internal static class TableWriteToolsEmitter
 {
-    public static void Emit(StringBuilder sb, TablePlan plan, string modelClass)
+    public static void Emit(StringBuilder sb, TablePlan plan)
     {
         ArgumentNullException.ThrowIfNull(sb);
         ArgumentNullException.ThrowIfNull(plan);
 
-        EmitInsert(sb, plan, modelClass);
+        EmitInsert(sb, plan);
 
         if (plan.SinglePrimaryKey is not null && plan.Columns.Count > 1)
         {
-            EmitUpdate(sb, plan, modelClass, plan.SinglePrimaryKey);
+            EmitUpdate(sb, plan, plan.SinglePrimaryKey);
         }
 
         if (plan.SinglePrimaryKey is not null)
         {
-            EmitDelete(sb, plan, modelClass, plan.SinglePrimaryKey);
+            EmitDelete(sb, plan, plan.SinglePrimaryKey);
         }
     }
 
-    private static void EmitInsert(StringBuilder sb, TablePlan plan, string modelClass)
+    private static void EmitInsert(StringBuilder sb, TablePlan plan)
     {
         var toolName = "insert_" + plan.TableName;
         var parameters = new List<string>
@@ -70,29 +70,12 @@ internal static class TableWriteToolsEmitter
         sb.Append("        };\n\n");
         sb.Append("        return await (writer ?? throw new InvalidOperationException(\"写工具执行器未注册。\")).ExecuteAsync(\n");
         AppendCallArguments(sb, plan, toolName);
-        sb.Append("            async innerCt =>\n");
-        sb.Append("            {\n");
-        sb.Append("                var row = new ").Append(modelClass).Append("();\n");
-
-        foreach (var column in plan.Columns)
-        {
-            sb.Append("                if (").Append(column.ParamName).Append(" is not null)\n");
-            sb.Append("                {\n");
-            sb.Append("                    row.").Append(column.PropertyName).Append(" = ")
-              .Append(column.IsValueType ? column.ParamName + ".Value" : column.ParamName)
-              .Append(";\n");
-            sb.Append("                }\n");
-        }
-
-        sb.Append("                var inserted = await tables.InsertAsync(row, principal.RawToken, innerCt);\n");
-        sb.Append("                return JsonSerializer.Serialize(new { inserted });\n");
-        sb.Append("            },\n");
         sb.Append("            ct);\n");
         sb.Append("    }\n\n");
     }
 
     private static void EmitUpdate(
-        StringBuilder sb, TablePlan plan, string modelClass, ColumnPlan primaryKey)
+        StringBuilder sb, TablePlan plan, ColumnPlan primaryKey)
     {
         var toolName = "update_" + plan.TableName;
         var updateColumns = plan.Columns.Where(c => !c.IsPrimaryKey).ToList();
@@ -141,40 +124,12 @@ internal static class TableWriteToolsEmitter
         sb.Append("        };\n\n");
         sb.Append("        return await (writer ?? throw new InvalidOperationException(\"写工具执行器未注册。\")).ExecuteAsync(\n");
         AppendCallArguments(sb, plan, toolName);
-        sb.Append("            async innerCt =>\n");
-        sb.Append("            {\n");
-        sb.Append("                var row = new ").Append(modelClass).Append(" { ")
-          .Append(primaryKey.PropertyName).Append(" = ")
-          .Append(primaryKey.ParamName)
-          .Append(" };\n");
-
-        foreach (var column in updateColumns)
-        {
-            sb.Append("                if (").Append(column.ParamName).Append(" is not null)\n");
-            sb.Append("                {\n");
-            sb.Append("                    row.").Append(column.PropertyName).Append(" = ")
-              .Append(column.IsValueType ? column.ParamName + ".Value" : column.ParamName)
-              .Append(";\n");
-            sb.Append("                }\n");
-        }
-
-        sb.Append("                var updated = await tables.UpdateAsync<").Append(modelClass).Append(">(\n");
-        sb.Append("                    row,\n");
-        sb.Append("                    t => t.Filter(\"")
-          .Append(Naming.EscapeStringLiteral(primaryKey.ColumnName))
-          .Append("\", Constants.Operator.Equals, ")
-          .Append(primaryKey.ParamName)
-          .Append("),\n");
-        sb.Append("                    principal.RawToken,\n");
-        sb.Append("                    innerCt);\n");
-        sb.Append("                return JsonSerializer.Serialize(new { updated });\n");
-        sb.Append("            },\n");
         sb.Append("            ct);\n");
         sb.Append("    }\n\n");
     }
 
     private static void EmitDelete(
-        StringBuilder sb, TablePlan plan, string modelClass, ColumnPlan primaryKey)
+        StringBuilder sb, TablePlan plan, ColumnPlan primaryKey)
     {
         var toolName = "delete_" + plan.TableName;
         var parameters = new List<string>
@@ -204,18 +159,6 @@ internal static class TableWriteToolsEmitter
         sb.Append("        };\n\n");
         sb.Append("        return await (writer ?? throw new InvalidOperationException(\"写工具执行器未注册。\")).ExecuteAsync(\n");
         AppendCallArguments(sb, plan, toolName);
-        sb.Append("            async innerCt =>\n");
-        sb.Append("            {\n");
-        sb.Append("                var deleted = await tables.DeleteAsync<").Append(modelClass).Append(">(\n");
-        sb.Append("                    t => t.Filter(\"")
-          .Append(Naming.EscapeStringLiteral(primaryKey.ColumnName))
-          .Append("\", Constants.Operator.Equals, ")
-          .Append(primaryKey.ParamName)
-          .Append("),\n");
-        sb.Append("                    principal.RawToken,\n");
-        sb.Append("                    innerCt);\n");
-        sb.Append("                return JsonSerializer.Serialize(new { deletedCount = deleted.Count, deleted });\n");
-        sb.Append("            },\n");
         sb.Append("            ct);\n");
         sb.Append("    }\n\n");
     }

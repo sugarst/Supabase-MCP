@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {readFileSync, mkdtempSync} from 'node:fs';
+import {readFileSync, mkdtempSync, copyFileSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parseAllDocuments} from 'yaml';
-import {inputs, releases, reviewFixture, writeBundle} from './business.mjs';
+import {inputs, inventoryOnly, releases, reviewFixture, writeBundle} from './business.mjs';
 import {output} from './sources.mjs';
 
 const data = inputs();
@@ -18,6 +18,48 @@ const parse = text => parseAllDocuments(text).map(doc=>{
 });
 const hash = text => createHash('sha256').update(text).digest('hex');
 const business = 'inventory__check_stock';
+
+test('standalone CLI depends only on discovery, stock and inventory snapshots',()=>{
+  const dir = mkdtempSync(resolve(output,'only-'));
+  for (const file of ['discovery.json','stock.json','inventory.json'])
+    copyFileSync(resolve(output,file),resolve(dir,file));
+  const env = {...process.env,MCP_CATALOG_OUTPUT:dir};
+  delete env.MCP_CATALOG_IMAGES;
+  execFileSync(process.execPath,[resolve(import.meta.dirname,'business.mjs'),'--inventory-only'],{env});
+  const names = [1,2,3].map(n=>JSON.parse(readFileSync(resolve(dir,'inventory-only','r'+n,'workbuddy.json'),'utf8')).tools);
+  assert.deepEqual(names.map(t=>t.length),[7,8,7]);
+  assert.deepEqual(names[0],names[2]);
+  assert.equal(names[1].at(-1),business);
+  const path = resolve(dir,'discovery.json');
+  const changed = JSON.parse(readFileSync(path,'utf8'));
+  changed[0].annotations.readOnlyHint=false;
+  writeFileSync(path,JSON.stringify(changed));
+  assert.throws(()=>execFileSync(process.execPath,[resolve(import.meta.dirname,'business.mjs'),'--inventory-only'],
+    {env,stdio:'pipe'}),/discovery contract drift/);
+});
+
+test('platform can publish inventory alone and remove it without any legacy route, key or registration',()=>{
+  const stock = inventoryOnly();
+  const all = releases(stock);
+  const reads = ['count_stock_items','describe_table','export_stock_items_csv','get_stock_items',
+    'list_stock_items','list_tables','list_views'].map(name=>'generic__'+name);
+  assert.equal(all.length,3);
+  for (const {revision,files} of all) {
+    const dir = mkdtempSync(resolve(output,'platform-r'+revision+'-'));
+    writeBundle(dir,files);
+    const text = execFileSync('kubectl',['kustomize',dir],{encoding:'utf8'});
+    const docs = parse(text);
+    assert.doesNotMatch(text+Object.values(files).join('\n'),
+      /\borders\b|_orders\b|order__|check_order|ORDER_WORKLOAD_KEY|order-mcp|order-(audit|edge|env|tls|proof)|CN=order/);
+    const deployed = docs.filter(d=>d.kind==='Deployment').map(d=>d.metadata.name).sort();
+    const active = revision===2;
+    assert.deepEqual(deployed,['delegation','gateway','generic',...(active?['inventory']:[])]);
+    assert.deepEqual(JSON.parse(files['workbuddy.json']).tools,[...reads,...(active?[business]:[])]);
+    assert.deepEqual(Object.keys(JSON.parse(files['generic.json']).tables),['stock_items']);
+    assert.deepEqual(JSON.parse(files['delegation.json']).rules.map(t=>t.tool),active?[business]:[]);
+    assert.equal(files['after-drain.sql'].includes('delete from'),revision===3);
+  }
+});
 
 test('one immutable image lock covers onboarding, removal and rollback',()=>{
   const components = ['generic','delegation','gateway','edge','postgrest','inventory','order'];

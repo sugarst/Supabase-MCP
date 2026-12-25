@@ -13,7 +13,8 @@ internal static class McpEndpoints
     internal static void AddToolCatalog(this IServiceCollection services, FeatureOptions features,
         ReadCatalog? profile = null, IEnumerable<Type>? generatedTypes = null, ReadCatalog? comparison = null)
     {
-        var types = generatedTypes?.ToArray() ?? typeof(DiscoveryTools).Assembly.GetTypes();
+        var types = generatedTypes?.ToArray() ??
+            [.. typeof(DiscoveryTools).Assembly.GetTypes(), .. typeof(BuildProfile).Assembly.GetTypes()];
         var catalog = new ToolCatalog(features, profile, types);
         if (comparison != null)
         {
@@ -21,6 +22,7 @@ internal static class McpEndpoints
             services.AddKeyedSingleton("comparison", new ToolCatalog(features, comparison, types));
         }
         services.AddSingleton(catalog);
+        if (catalog.Adapter != null) services.AddSingleton(catalog.Adapter);
         // Capability lookups must not consume an end user's MCP permits during comparison.
         services.AddKeyedSingleton<ToolRateLimiter>("capabilities");
         services.AddKeyedSingleton<ToolGuard>("capabilities", (sp, _) => new ToolGuard(

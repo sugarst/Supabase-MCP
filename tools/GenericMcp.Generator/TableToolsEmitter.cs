@@ -77,7 +77,7 @@ internal static class TableToolsEmitter
 
         if (plan.AllowWrite)
         {
-            TableWriteToolsEmitter.Emit(sb, plan, modelClass);
+            TableWriteToolsEmitter.Emit(sb, plan);
         }
 
         sb.Append("    private void EnsureReadEnabled()\n");

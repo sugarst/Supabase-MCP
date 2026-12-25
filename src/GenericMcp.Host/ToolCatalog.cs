@@ -18,11 +18,13 @@ internal sealed class ToolCatalog
     internal CatalogTool? Find(string name) => entries.GetValueOrDefault(name);
     internal FeatureOptions Features { get; }
     internal ReadCatalog? Profile { get; }
+    internal IWriteAdapter? Adapter { get; }
 
     internal ToolCatalog(FeatureOptions features, ReadCatalog? profile, IEnumerable<Type> generatedTypes)
     {
         Features = features;
         Profile = profile;
+        Adapter = profile == null ? BuildProfile.Select(features) : null;
         Add(typeof(DiscoveryTools), nameof(DiscoveryTools.ListTables), "metadata.tables");
         Add(typeof(DiscoveryTools), nameof(DiscoveryTools.ListViews), "metadata.views");
         Add(typeof(DiscoveryTools), nameof(DiscoveryTools.DescribeTable), "metadata.describe");
@@ -61,7 +63,8 @@ internal sealed class ToolCatalog
                 if (!declared.Add((table, operation)))
                     throw new InvalidOperationException($"Duplicate registered operation {table}/{operation}");
                 if (read ? features.Crud.Read && (operation != "row.export" || features.ExportCsv)
-                         : features.Extended && features.Crud.Write)
+                         : Adapter?.Table == table && Adapter.Operations.TryGetValue(sdk.Name!, out var approvedOperation) &&
+                           approvedOperation == operation)
                     Register(method, operation, table);
             }
         }
@@ -76,8 +79,14 @@ internal sealed class ToolCatalog
             return;
         }
         if (!features.Extended) return;
-        if (features.Crud.Write && features.AtomicOrderWrites)
-            Add(typeof(OrderReceiptTools), nameof(OrderReceiptTools.GetOrderOperation), "receipt.read", "orders");
+        if (Adapter != null)
+        {
+            if (Adapter.Operations.Count == 0 || Adapter.Operations.Any(pair =>
+                Find(pair.Key) is not { } tool || tool.Operation != pair.Value || tool.Table != Adapter.Table ||
+                tool.Operation is not ("row.insert" or "row.update" or "row.delete")))
+                throw new InvalidOperationException("The write adapter does not match the compiled table contract.");
+            Register(Adapter.ReceiptTool, "receipt.read", Adapter.Table);
+        }
         if (features.RunSql)
         {
             Add(typeof(SqlTools), nameof(SqlTools.RunSql), "sql.read");

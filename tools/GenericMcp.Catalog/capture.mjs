@@ -24,3 +24,4 @@ for (const solution of ['GenericMcp.slnx', 'samples/OrderMcp/OrderMcp.slnx', 'sa
 run(process.execPath, [join(import.meta.dirname, 'check.mjs')]);
 run(process.execPath, ['--test', join(import.meta.dirname, 'catalog.test.mjs'), join(import.meta.dirname, 'business.test.mjs')]);
 run(process.execPath, [join(import.meta.dirname, 'business.mjs')]);
+run(process.execPath, [join(import.meta.dirname, 'business.mjs'), '--inventory-only']);

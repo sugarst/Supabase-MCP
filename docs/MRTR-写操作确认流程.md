@@ -11,7 +11,7 @@
 | 类型 | 是否经确认 | 说明 |
 | --- | --- | --- |
 | 读工具（`list_` / `get_` / `count_` / `export_..._csv`） | 否 | 按表读取由 `Features:Crud:Read` 控制，按表导出另需 `Features:ExportCsv` |
-| 写工具（`insert_` / `update_` / `delete_`） | **是（每次）** | 需启用扩展和写入、数据库 RLS、白名单 `allow_write=true`、已生成写工具、客户端支持 MRTR 且调用方没有只读限制 |
+| 写工具（`insert_` / `update_` / `delete_`） | **是（每次）** | 需启用扩展和写入、数据库 RLS、白名单 `allow_write=true`、已生成写工具、编译并启用获批适配器、持久审计、客户端支持 MRTR 且调用方没有只读限制 |
 
 任意一项不满足都会在执行前被拒绝，**不会静默放行**。
 
@@ -21,7 +21,7 @@
 2. 客户端展示表名、操作和参数，用户明确同意或取消。不得替用户默认选择同意。
 3. 客户端再次调用同一工具，保持参数不变，原样传回 `params.requestState`，并在 `params.inputResponses.confirm` 中提交用户的实际决定。确认要求 `action=accept` 且 `content.confirm` 为布尔值 `true`。
 4. [WriteToolExecutor](../src/GenericMcp.Tools/WriteToolExecutor.cs) 重新检查权限与白名单，校验令牌绑定并在进程内消费 nonce。随后 [ToolGuard](../src/GenericMcp.Core/ToolGuard.cs) 限流。只有用户已确认且启用持久审计时，才先写入 intent。
-5. 扩展模式在动作内调用 `mcp_consume_confirmation` 消费共享 nonce。有效但取消的请求也走此步骤，随后终止。只有确认通过且消费成功才执行 DML。结果审计另行写入。进程内校验、共享消费、审计和业务写入并非一个事务。
+5. 确认通过后只调用获批适配器。订单扩展在同一事务中消费 nonce、执行写入、记录回执。有效但取消的请求只调用 `mcp_consume_confirmation` 并终止。意图和结果审计独立提交。失败不会自动转用普通 DML。
 
 ## 3. 协议与客户端要求
 
@@ -64,7 +64,7 @@ Agent Router 1.3.0 在本项目的无会话写测试中返回 `400 missing sessi
     `Exp` 过期时间（Unix 秒）、`Nonce` 16 字节随机数
 - 校验顺序：格式 → 签名（`CryptographicOperations.FixedTimeEquals`）→ 解析 → 过期 → 用户 → 工具 →
   租户 → 参数哈希 → nonce 一次性消费
-- 参数摘要绑定原始签发方、主体和按生成顺序排列的参数。Core 0.3.1 的守卫不采集参数。
+- 参数摘要绑定签发方、主体、表、适配器、策略版本、按生成顺序排列的参数和可选行版本。Core 守卫不采集参数。
 - **一次性消费** 由进程内缓存和数据库联合执行。扩展 Host 在写入前以当前用户调用 `mcp_consume_confirmation`，主键冲突时拒绝执行。清理窗口为 30 分钟，长于最长 15 分钟的确认有效期。所有副本使用同一个确认密钥和数据库。
 
 ## 5. 配置（`Confirmation` 配置节）
@@ -121,7 +121,7 @@ curl -s -X POST http://localhost:5180/mcp -H 'Content-Type: application/json' \
 
 ## 9. 可选的原子写入和操作回执
 
-默认只读。已有 009、010 和订单写入基础迁移的环境，在单独审批后先应用 [016](migrations/optional/016_atomic_order_writes.sql)，再应用 [019](migrations/optional/019_order_receipt.sql)。第二阶段还需完成[身份和审计迁移](第二阶段增强-k3s隔离验证与交付.md)。需要持久审计、确认密钥、表级允许写、工具 RBAC、`Features__Crud__Write` 和 `Features__AtomicOrderWrites`。通过网关访问时还需 `ENABLE_MRTR`、工具目录与授权规则、试点写入身份和 `generic.write`。普通读者不能查询回执。
+默认只读。已有 009、010 和订单写入基础迁移的环境，在单独审批后先应用 [016](migrations/optional/016_atomic_order_writes.sql)，再应用 [019](migrations/optional/019_order_receipt.sql)。第二阶段还需完成[身份和审计迁移](第二阶段增强-k3s隔离验证与交付.md)。需要持久审计、确认密钥、表级允许写、工具 RBAC、`Features__Crud__Write`、`Features__WriteAdapter=orders-v1` 和递增的 `Features__WritePolicyVersion`。新装及旧开关迁移见[写入扩展指南](Generic-MCP-数据库基线与写入扩展.md)。通过网关访问时还需 `ENABLE_MRTR`、工具目录与授权规则、试点写入身份和 `generic.write`。普通读者不能查询回执。
 
 1. 在第一轮确认文本中取得 64 位大写十六进制操作号并保留到对账结束。它由本次确认的 nonce 派生，不能替代签名状态或用户确认。
 2. 确认消费、数据变更和回执写入在同一事务内。更新和删除还会核对第一轮看到的行版本。取消、参数变更、版本冲突或重放可能导致本次请求失败。

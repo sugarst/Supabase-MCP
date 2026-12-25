@@ -141,11 +141,10 @@ public class GeneratorTests
         Assert.Contains("McpServer server", code);
         Assert.Contains("RequestContext<CallToolRequestParams> context", code);
         Assert.Contains(").ExecuteAsync(", code);
-        Assert.Contains("tables.InsertAsync(row", code);
-        Assert.Contains("tables.UpdateAsync<OrdersRow>(", code);
-        Assert.Contains("tables.DeleteAsync<OrdersRow>(", code);
+        Assert.DoesNotContain("tables.InsertAsync", code);
+        Assert.DoesNotContain("tables.UpdateAsync", code);
+        Assert.DoesNotContain("tables.DeleteAsync", code);
         Assert.Contains("需用户确认", code);
-        Assert.Contains("t.Filter(\"id\", Constants.Operator.Equals, id)", code);
     }
 
     [Fact]

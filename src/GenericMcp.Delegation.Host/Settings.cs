@@ -22,12 +22,12 @@ internal sealed record Rule(string Service, string Audience, string Tool, string
         // Write tools, operation receipts and arbitrary MCP method mappings are never targets.
         var allowed = Target == "describe_table"
             ? Regex.IsMatch(Table ?? "", @"^[a-z][a-z0-9_]{0,62}\z")
-            : Table == null && Target != "get_order_operation" &&
+            : Table == null && !Compatibility.Receipts.Contains(Target!) &&
                 Regex.IsMatch(Target ?? "", @"^get_[a-z][a-z0-9_]{0,62}\z");
         if (!allowed || (To != null && !Regex.IsMatch(To, @"^[a-zA-Z][a-zA-Z0-9_]{0,63}\z")) ||
             !Regex.IsMatch(Service ?? "", @"^[a-z][a-z0-9]{0,23}\z") ||
             (WorkloadKeyRef != null && WorkloadKeyRef != Service!.ToUpperInvariant() + "_WORKLOAD_KEY" &&
-                !(Service == "order" && WorkloadKeyRef == "WORKLOAD_KEY")) ||
+                WorkloadKeyRef != Compatibility.DefaultKey(Service!)) ||
             Service is "generic" or "gateway" or "delegation" ||
             !Regex.IsMatch(Tool ?? "", "^" + Service + @"__[a-z][a-z0-9_]{0,63}\z") ||
             !Regex.IsMatch(From ?? "", @"^[a-zA-Z][a-zA-Z0-9_]{0,63}\z") ||
@@ -73,8 +73,7 @@ internal sealed class Settings(IConfiguration config)
     private readonly Rule[] legacy = JsonSerializer.Deserialize<Rule[]>(config["RULES"] ?? "[]", JsonSerializerOptions.Web)!;
     internal Rule[] Rules => Enforce ? Candidate!.Rules : legacy;
 
-    internal string Workload(Rule rule) => Required(rule.WorkloadKeyRef ?? (rule.Service == "order" ? "WORKLOAD_KEY" :
-        rule.Service.ToUpperInvariant() + "_WORKLOAD_KEY"));
+    internal string Workload(Rule rule) => Required(rule.WorkloadKeyRef ?? Compatibility.DefaultKey(rule.Service));
 
     internal void Validate()
     {
@@ -87,8 +86,9 @@ internal sealed class Settings(IConfiguration config)
         if (keys.Count != 3) throw new InvalidOperationException("Reuse of secrets");
         var tools = new HashSet<string>(StringComparer.Ordinal);
         var services = new HashSet<string>(StringComparer.Ordinal);
-        if (config["WORKLOAD_KEY"] != null && config["ORDER_WORKLOAD_KEY"] != null)
-            throw new InvalidOperationException("Choose one workload credential format.");
+        Compatibility.Check(config, Enforce);
+        if (Compatibility.Reads.Count == 0 && legacy.Length != 0)
+            throw new InvalidOperationException("Legacy rules are disabled in this build.");
         if (legacy.Any(r => r.To != null || r.WorkloadKeyRef != null))
             throw new InvalidOperationException("Compiled fields require a release policy.");
         foreach (var rule in Rules)

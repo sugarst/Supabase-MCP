@@ -1,0 +1,8 @@
+<Project>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'GenericMcp.Host'">
+    <Compile Include="$(MSBuildThisFileDirectory)Host/**/*.cs" Link="Extension/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'GenericMcp.Delegation.Host'">
+    <Compile Include="$(MSBuildThisFileDirectory)Delegation/*.cs" Link="Extension/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

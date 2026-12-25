@@ -16,7 +16,7 @@ internal sealed record ColumnPlan(
 /// <summary>单个表的生成计划（列名去重、主键识别、命名冲突消解）。</summary>
 internal sealed class TablePlan
 {
-    /// <summary>用于类型/方法名的 PascalCase 表名，如 <c>Orders</c>。</summary>
+    /// <summary>用于类型/方法名的 PascalCase 表名，如 <c>Products</c>。</summary>
     public required string PascalName { get; init; }
 
     public required string TableName { get; init; }

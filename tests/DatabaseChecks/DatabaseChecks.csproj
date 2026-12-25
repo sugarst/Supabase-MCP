@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../../src/GenericMcp.Host/GenericMcp.Host.csproj" />
+    <ProjectReference Include="../../src/GenericMcp.Delegation.Host/GenericMcp.Delegation.Host.csproj" />
+  </ItemGroup>
+</Project>

@@ -140,7 +140,7 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         var schema = new ToggleSchema { Writable = true };
         var features = new FeatureOptions
         {
-            Extended = true, AtomicOrderWrites = true, AdminTools = true, DirectorySubjects = [DirectoryId], RunSql = true,
+            Extended = true, WriteAdapter = "orders-v1", AdminTools = true, DirectorySubjects = [DirectoryId], RunSql = true,
             StorageBuckets = ["mcp-demo"], Crud = new() { Write = true }
         };
         var builder = WebApplication.CreateBuilder();

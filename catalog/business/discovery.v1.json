@@ -1,0 +1,43 @@
+[
+  {
+    "name": "list_tables",
+    "description": "列出当前允许暴露的数据库表及其注释。仅返回白名单（mcp_exposed_tables）内的表。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "list_views",
+    "description": "列出白名单内允许暴露的视图。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  },
+  {
+    "name": "describe_table",
+    "description": "查看字段、类型、注释、主键和当前身份的工具权限。TableAllowWrite 仅表示表配置，CanRead/CanInsert/CanUpdate/CanDelete 表示可用工具，行级访问仍受 RLS 和写入确认约束。未暴露的表返回 null。",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tableName": {
+          "description": "表名，不含 schema 前缀",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tableName"
+      ]
+    },
+    "annotations": {
+      "readOnlyHint": true
+    }
+  }
+]

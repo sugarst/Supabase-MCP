@@ -35,6 +35,8 @@ dotnet publish samples/OrderMcp/OrderMcp.Host -c Release --no-restore -o artifac
 dotnet publish samples/InventoryMcp/InventoryMcp.Host -c Release --no-restore -o artifacts/inventory
 ```
 
+纯库存环境另见[无订单发布与验证](Generic-MCP-数据库基线与写入扩展.md)，使用 `Platform` 构建与 `inventory-only` 候选。
+
 每次采集都会打印一个新的 `artifacts/catalog/run-*` 路径。其下的 `business/r1` 到 `business/r4` 是四个独立目录。编译器拒绝覆盖已有文件。以下数量表示全权限用户的工具上限。
 
 | 版本 | 业务服务 | 工具数 | 验收重点 |
@@ -53,7 +55,7 @@ dotnet publish samples/InventoryMcp/InventoryMcp.Host -c Release --no-restore -o
 - **身份与网络**　按 `identity-plan.json` 配置桌面客户端、可选 scope、换票受众和 pilot。每个业务服务使用独立的 `<service>-tls`，证书 CN 与 DNS SAN 都必须匹配服务名。`<service>-env` 提供 `Delegation__Issuer`、`Delegation__JwksUrl`、`Delegation__ExchangeClient`。按[第三阶段指南](Generic-MCP-委托服务与网关联动.md)替换域名、公开 JWKS、外部 Secret 并补齐环境限定的身份和数据库出站规则。业务服务需要访问指定的 JWKS 地址，禁止授予数据库出站。网关加载挂载的 `route.yaml`，不要单独向集群提交该文件。
 - **凭据**　每个 `<service>-proof` Secret 含 `workload` 和每个工具独立的 `audit-<tool>`，使用各自随机的 32 字节小写十六进制值。委托仅引用工作负载键，Generic 仅引用审计键。不得将原始凭据放在登记、日志或 Git 中。
 - **Order 迁移**　新候选使用 `ORDER_WORKLOAD_KEY`、发送端 `Audit:Tools:check_order:Key`、接收端 `Audit:Workloads:order:Tools:check_order:Key` 和 `/internal/order-audit/check_order`。旧版使用 `WORKLOAD_KEY`、`Audit:OrderIngressKey` 与旧路径。准备独立候选环境，清除候选挂载目录中的旧键，禁止两种格式为同一工具同时登记。不要直接在旧副本上替换单侧凭据。
-- **数据与审计**　验证库存表白名单、属主与租户 RLS、列级权限和单列 UUID 主键。审计库须已安装 [018](migrations/018_workload_audit.sql) 与 [021](migrations/021_workload_tools.sql)。由部署角色审查并执行 `prepare.sql`，只补登记。审计接收端依次检查证书、精确路径、独立凭据与事件字段，拒绝调用方指定服务名或工具名。
+- **数据与审计**　验证库存表白名单、属主与租户 RLS、列级权限和单列 UUID 主键。新库按[平台基线](Generic-MCP-数据库基线与写入扩展.md)安装。历史审计库须已安装 [018](migrations/018_workload_audit.sql) 与 [021](migrations/021_workload_tools.sql)。由部署角色审查并执行 `prepare.sql`，只补登记。审计接收端依次检查证书、精确路径、独立凭据与事件字段，拒绝调用方指定服务名或工具名。
 - **客户端**　同一版本的 `Start-WorkBuddy.ps1`、`relay.mjs`、`workbuddy.json` 和 `manifest.json` 一起分发。客户端按本地清单申请 scope 和限制重试。实际可调用范围仍由服务端依据当前身份决定。
 
 ## 4. 退出、回退与验收证据

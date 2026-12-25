@@ -1,0 +1,31 @@
+{
+  "contracts": [
+    {
+      "service": "inventory",
+      "scope": "inventory.check",
+      "tools": [
+        {
+          "name": "check_stock",
+          "from": "itemId",
+          "target": "get_stock_items"
+        }
+      ]
+    }
+  ],
+  "releases": [
+    {
+      "revision": 1,
+      "services": []
+    },
+    {
+      "revision": 2,
+      "services": [
+        "inventory"
+      ]
+    },
+    {
+      "revision": 3,
+      "services": []
+    }
+  ]
+}

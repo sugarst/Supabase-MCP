@@ -10,7 +10,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Compile Include="../../samples/InventoryMcp/Generated/*.cs" Condition="'$(IncludeStockExample)' == 'true'" />
     <InternalsVisibleTo Include="GenericMcp.Tests" />
   </ItemGroup>
 
