@@ -1,0 +1,9 @@
+{
+  "replicas": 1,
+  "maxSurge": 0,
+  "maxConcurrent": 1,
+  "permitsPerMinute": 6,
+  "cpu": "500m",
+  "memory": "256Mi",
+  "strategy": "Recreate"
+}

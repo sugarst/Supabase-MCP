@@ -35,16 +35,29 @@ def check_image(value):
 POLICY = json.loads((Path(__file__).resolve().parents[1]/"catalog/business/isolation.v1.json").read_bytes())
 
 
+UNIT = json.loads((Path(__file__).resolve().parents[1]/"catalog/business/isolation.tool-v1.json").read_bytes())
+
+
+def is_unit(name):
+    return re.fullmatch("[a-z][a-z0-9]{0,18}unit[12]", name) is not None
+
+
 def isolation(services):
     names = sorted(services)
     w = POLICY["workload"]
-    pods = len(names)*(w["replicas"]+w["maxSurge"])
-    peak = pods*w["maxConcurrent"]
+    units = [n for n in names if is_unit(n)]
+    require(len(names) == len(set(names)) and all(n[:-1]+("2" if n.endswith("1") else "1") in units for n in units)
+            and UNIT["strategy"] == "Recreate" and UNIT["maxSurge"] == 0 and UNIT["replicas"] == 1
+            and UNIT["maxConcurrent"] == 1 and UNIT["permitsPerMinute"] == 6, "B15 tool isolation profile")
+    pods = (len(names)-len(units))*(w["replicas"]+w["maxSurge"])
+    peak = pods*w["maxConcurrent"] + len(units)*UNIT["maxConcurrent"]
+    rate = pods*w["permitsPerMinute"] + 2*len(units)*UNIT["permitsPerMinute"]
     require(POLICY["version"] == 1 and POLICY["reserved"] > 0 and POLICY["reservedPerMinute"] > 0
             and peak+POLICY["reserved"] <= min(POLICY["pool"], POLICY["genericConcurrency"])
-            and pods*w["permitsPerMinute"]+POLICY["reservedPerMinute"] <= POLICY["genericPerMinute"],
+            and rate+POLICY["reservedPerMinute"] <= POLICY["genericPerMinute"],
             "B15 shared capacity exceeded")
-    return dict(policy=copy.deepcopy(POLICY), services=names, peak=peak)
+    return dict(policy=copy.deepcopy(POLICY), services=names, peak=peak,
+                **(dict(units=units, unit=copy.deepcopy(UNIT), rate=rate) if units else {}))
 
 
 def _env(container, key, expected):
@@ -59,10 +72,11 @@ def _app(spec, name):
 
 
 def check_workload(spec, name):
-    w = POLICY["workload"]
+    w = UNIT if is_unit(name) else POLICY["workload"]
     strategy = spec.get("strategy", {})
-    require(spec.get("replicas")==w["replicas"] and strategy.get("type","RollingUpdate")=="RollingUpdate"
-            and strategy.get("rollingUpdate")==dict(maxSurge=w["maxSurge"],maxUnavailable=0),
+    require(spec.get("replicas")==w["replicas"] and (strategy == {"type":w["strategy"]} if is_unit(name) else
+            strategy.get("type","RollingUpdate")=="RollingUpdate"
+            and strategy.get("rollingUpdate")==dict(maxSurge=w["maxSurge"],maxUnavailable=0)),
             "B15 replica or surge drift")
     pod = spec["template"]["spec"]
     app = _app(spec,name)
@@ -109,7 +123,7 @@ def check_live(state, objects):
         running = [o for o in objects if o["kind"]=="Pod" and
                    o["metadata"].get("labels",{}).get("app")==item["deployment"]]
         if running:
-            w = POLICY["workload"]
+            w = UNIT if is_unit(item["deployment"]) else POLICY["workload"]
             require(len(running)<=w["replicas"]+w["maxSurge"],"B15 excess live Pods including drain")
             for pod in running:
                 check_workload(dict(target["spec"],template=pod),item["container"])
@@ -146,6 +160,7 @@ def check_state(state):
         require(re.fullmatch("[a-z][a-z0-9]{0,23}", name) and item["deployment"] and item["container"]
                 and item["deployment"] not in seen,
                 "one workload per registered business service")
+        require(name == item["deployment"] == item["container"] or not any(is_unit(n) for n in (name,item["deployment"],item["container"])), "B15 unit identity drift")
         seen.add(item["deployment"])
         for key in ("contract", "rights", "sdk", "spec"):
             check_digest(item[key])

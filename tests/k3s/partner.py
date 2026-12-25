@@ -10,6 +10,11 @@ from governed import lab, m0, m1, m3, m4, OUT, read, load_plan, check_head
 
 def realm(config, service="partner"):
     g.realm(config)
+    for name in ([service] if isinstance(service, str) else service):
+        add_identity(config, name)
+
+
+def add_identity(config, service):
     config["clientScopes"].append(dict(name=service + ".check", protocol="openid-connect",
         attributes={"include.in.token.scope": "true"}))
     for client in config["clients"]:
@@ -44,7 +49,8 @@ def deploy(revision, service="partner", *, active=None):
     services = tuple(release["state"]["services"])
     if active is None:
         active = revision in (5,7,9)
-    assert set(services) == ({"order", service} if active else {"order"})
+    names = [service] if isinstance(service, str) else service
+    assert set(services) == ({"order", *names} if active else {"order"})
     if g.head() is None or g.head()["revision"] != revision:
         g.activate(release)
     check_head(release)
@@ -58,7 +64,8 @@ def deploy(revision, service="partner", *, active=None):
     if revision==1:
         m0.restrict()
     else:
-        access_rule(active, service)
+        for name in names:
+            access_rule(active, name)
     print("PASS deployed revision", revision, flush=True)
 
 

@@ -15,13 +15,15 @@ const base = read('images.json'), refs = read('refs.json');
 const proofs = read('proofs.json'), sdk = read('locks.json');
 const owner = read('owner.json');
 const trialInput = trial && read('lifecycle.json');
-const service = trial ? trialInput.case.service : 'partner';
+const workloads = trial ? trialInput.workloads ?? {[trialInput.case.service]:trialInput.builds} : {partner:[{image:refs.partner}]};
+const externalImages=Object.fromEntries(Object.entries(workloads).map(([name,[a]])=>[name,a.image]));
 if (trial) {
-  const {image,lock,snapshot} = trialInput.builds[0];
-  assert.equal(sdk[service],lock);
-  assert.equal(trialInput.registry.registrations[0].snapshotSha256,snapshot);
+  for (const [service,[{image,lock,snapshot}]] of Object.entries(workloads)) {
+    assert.equal(sdk[service],lock);
+    assert.equal(trialInput.registry.registrations.find(r=>r.service===service).snapshotSha256,snapshot);
+    assert(/^[^@\s]+@sha256:[a-f0-9]{64}$/.test(image));
+  }
   assert.deepEqual(partners().spec.releases,trialInput.registry.releases);
-  assert(/^[^@\s]+@sha256:[0-9a-f]{64}$/.test(image));
 }
 assert(/^mcp-verify-m4-[a-f0-9]{8}$/.test(owner.name));
 assert(/^[a-f0-9]{40}$/.test(commit));
@@ -45,9 +47,9 @@ const env = 'm4-isolated';
 let previous=null;
 for (const [i,revision] of (external?partners().spec.releases.map(r=>r.revision):[1,2,4]).entries()) {
   // Deliberately stale platform lock on the next release, to prove the approved A is retained.
-  const images = {...base, [service]:trial ? trialInput.builds[0].image : refs.partner, generic:refs.generic, inventory:refs.inventory,
+  const images = {...base, ...externalImages, generic:refs.generic, inventory:refs.inventory,
     order:!external && revision===4?base.order:refs.a, gateway:base.router};
-  const lock = Object.fromEntries(['generic','delegation','gateway','edge','postgrest','inventory','order',...(external?[service]:[])]
+  const lock = Object.fromEntries(['generic','delegation','gateway','edge','postgrest','inventory','order',...(external?Object.keys(workloads):[])]
     .map(k=>[k,digest(images[k])]));
   const {files}=releases(external?partners():inputs(),lock).find(r=>r.revision===revision);
   const directory = resolve(destination,'r'+revision);

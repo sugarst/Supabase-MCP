@@ -16,10 +16,13 @@ class Trial:
     def __init__(self, data):
         self.data = data
         self.case = data["case"]
-        self.name = self.case["service"]
-        self.tools = {self.name + "__" + t["name"]: t for t in self.case["tools"]}
+        group = self.case["service"]
+        self.workloads = data.get("workloads") or {group:data["builds"]}
+        self.names = list(self.workloads)
+        self.name = next((name for name, builds in self.workloads.items() if len(builds)==2), self.names[0])
+        self.tools = {t.get("unit", group) + "__" + t["name"]: t for t in self.case["tools"]}
         self.first, self.active, self.last = self.case["revisions"]
-        self.builds = data["builds"]
+        self.builds = self.workloads[self.name]
         self.baseline = None
         self.receipts = {}
         self.traces = {}
@@ -50,7 +53,7 @@ class Trial:
             bool_and(phase='result' and outcome='ok' and actor_ref is not null)
             and count(*) filter(where service='generic' and tool='internal/capabilities')=1
             and count(*) filter(where service='generic' and tool='{tool["target"]}')=1
-            and count(*) filter(where service='{self.name}' and tool='{tool["name"]}')=1
+            and count(*) filter(where service='{tool.get('unit', self.name)}' and tool='{tool["name"]}')=1
             from mcp_private.audit_events where trace_id='{trace}'""") == "t"
 
     def client(self, stage, state, steps, handler):
@@ -69,7 +72,7 @@ class Trial:
         active = revision == self.active
         release = load_plan(revision)
         head = check_head(release)
-        images = m0.runtime_images(m0.IMAGES | ({self.name} if active else set()))
+        images = m0.runtime_images(m0.IMAGES | (set(self.names) if active else set()))
         rows = json.loads(lab.k("get", "pods", "-l", "app=order", "-o", "json"))["items"]
         order, = rows
         control = [order["metadata"]["uid"], [c["restartCount"] for c in order["status"]["containerStatuses"]],
@@ -77,7 +80,7 @@ class Trial:
         if self.baseline is not None:
             before = self.receipts["before"]
             assert control == before["control"] and head["projection"] == before["head"]["projection"]
-            assert before["images"] == {k:v for k,v in images.items() if k != self.name}
+            assert before["images"] == {k:v for k,v in images.items() if k not in self.names}
 
         def checked(_, events, context):
             assert [e["kind"] for e in events] == ["control"] + (
@@ -93,9 +96,91 @@ class Trial:
         assert metrics["tools"] == sorted(self.baseline + (list(self.tools) if active else []))
         self.record(stage, dict(head=head, images=images, control=control, **metrics))
 
+    def fault(self):
+        # Mutation is limited to the selected unit in the attached, disposable namespace.
+        assert lab.ns.startswith("mcp-verify-m4-") and read("owner.json")["name"] == lab.ns
+        target = self.case["rule"]["tool"]
+        peer, = set(self.tools) - {target}
+        assert self.name == self.tools[target]["unit"] and self.name in self.names
+        baseline, app, _ = self.observe(0)
+        assert self.name in baseline["isolation"]["units"]
+        uid = app["metadata"]["uid"]
+        deployment = "deployment/" + self.name
+        selector = "app=" + self.name
+        pods = []
+
+        def current():
+            rows = json.loads(lab.k("get", "pods", "-l", selector, "-o", "json"))["items"]
+            row, = rows
+            assert not row["metadata"].get("deletionTimestamp")
+            pods.append(row["metadata"]["uid"])
+            return row["metadata"]["name"]
+
+        def scale(old, new):
+            live = json.loads(lab.k("get", deployment, "-o", "json"))
+            assert live["metadata"]["uid"] == uid and live["spec"]["replicas"] == old
+            patch = [dict(op="test", path="/metadata/uid", value=uid),
+                     dict(op="test", path="/metadata/resourceVersion", value=live["metadata"]["resourceVersion"]),
+                     dict(op="replace", path="/spec/replicas", value=new)]
+            lab.k("patch", deployment, "--type=json", "-p", json.dumps(patch))
+
+        def ready():
+            lab.k("rollout", "status", deployment, "--timeout=60s")
+            current()
+            assert self.observe(0)[0] == baseline
+
+        window = {}
+        stopped = False
+
+        def handle(stage, events, context):
+            nonlocal stopped
+            if stage == "replace":
+                pod = current()
+                window["start"] = time.time_ns()//1000000
+                lab.k("delete", "pod/"+pod, "--wait=true", "--timeout=45s")
+                ready()
+                window["end"] = time.time_ns()//1000000
+            elif stage == "stop":
+                scale(1, 0)
+                stopped = True
+                lab.k("wait", "--for=delete", "pods", "-l", selector, "--timeout=45s")
+                assert not lab.k("get", "pods", "-l", selector, "-o", "name")
+                window["offline"] = time.time_ns()//1000000
+            elif stage == "resume":
+                assert not lab.k("get", "pods", "-l", selector, "-o", "name")
+                window["resume"] = time.time_ns()//1000000
+                scale(0, 1)
+                stopped = False
+                ready()
+            else:
+                assert stage == "recovered"
+                self.verify_events(events)
+
+        try:
+            metrics = self.client("fault", baseline, ("replace","stop","resume","recovered"), handle)
+        finally:
+            if stopped:
+                scale(0, 1)
+        assert len(set(pods)) == len(pods) == 3
+        sample, = metrics["samples"]
+        assert window["start"] <= sample["start"] <= sample["start"]+sample["elapsed"] <= window["end"]
+        assert [e["kind"] for e in metrics["events"]] == [target,"control",peer,target]+["control",peer]*20+[target,peer]
+        assert metrics["blocked"] == 8 and len(metrics["failures"]) == 4
+        p95 = {}
+        for key, limit in (("generic",500),("order",2000),("peer",2000)):
+            values = metrics["latency"][key]
+            assert len(values) == 20 and all(type(v) is int and v>=0 for v in values)
+            p95[key] = sorted(values)[18]
+            assert p95[key] <= limit, (key,p95[key])
+        assert self.observe(0)[0] == baseline
+        self.record("fault", dict(target=target, peer=peer, pods=pods, window=window, p95=p95,
+                                  platform=baseline["platform"], isolation=baseline["isolation"], **metrics))
+
     def rollout(self):
         ledger = Ledger(OUT / "rules.db")
         initial, _, _ = self.observe(0)
+        if "fault" in self.receipts:
+            assert initial["platform"] == self.receipts["fault"]["platform"]
         assert not ledger.pending() and not ledger.head()
         ledger.migrate(initial, "isolated-baseline-" + lab.ns)
         start_seq = ledger.head()["seq"]
@@ -167,7 +252,7 @@ class Trial:
         def retire(_, events, context):
             assert [e["kind"] for e in events] == list(self.tools)
             self.verify_events(events)
-            partner.deploy(self.last, self.name, active=False)
+            partner.deploy(self.last, self.names, active=False)
             return dict(pods=partner.replicas(), active=check_head(load_plan(self.last))["active"])
 
         metrics = self.client("withdraw", state, ("retire",), retire)
@@ -184,27 +269,30 @@ class Trial:
             return {(o["kind"].lower(), o["metadata"]["name"]) for o in g.render(plan)}
 
         removed = objects(load_plan(self.active)) - objects(release)
-        assert {(k, self.name) for k in ("deployment", "service", "networkpolicy")} <= removed
-        assert all(kind == "configmap" or name == self.name for kind, name in removed)
-        assert sorted(p["tool"] for p in release["plan"]["retired"]) == sorted(t["name"] for t in self.tools.values())
-        deployment = "deployment/" + self.name
-        lab.k("delete", deployment, "--cascade=foreground", "--wait=true")
-        assert not lab.k("get", "pods", "-l", "app=" + self.name, "-o", "name")
-        retired = [k + "/" + n for k,n in sorted(removed) if k != "deployment"]
-        retired.extend("secret/" + self.name + suffix for suffix in ("-env", "-proof", "-tls"))
+        assert {(k, name) for k in ("deployment","service","networkpolicy") for name in self.names} <= removed
+        assert all(kind=="configmap" or name in self.names for kind,name in removed)
+        assert sorted((t["service"], t["tool"]) for t in release["plan"]["retired"]) == sorted(
+            (t.get("unit", self.name), t["name"]) for t in self.tools.values())
+        deployments = ["deployment/" + name for name in self.names]
+        lab.k("delete", *deployments, "--cascade=foreground", "--wait=true")
+        for name in self.names:
+            assert not lab.k("get", "pods", "-l", "app=" + name, "-o", "name")
+        retired = [k+"/"+n for k,n in sorted(removed) if k != "deployment"]
+        retired.extend("secret/"+name+suffix for name in self.names for suffix in ("-env", "-proof", "-tls"))
         lab.k("delete", *retired, "--ignore-not-found")
-        assert not lab.k("get", deployment, *retired, "--ignore-not-found", "-o", "name")
+        assert not lab.k("get", *deployments, *retired, "--ignore-not-found", "-o", "name")
         policy = json.loads(lab.k("get", "networkpolicy/api", "-o", "json"))
-        assert not any(src.get("podSelector", {}).get("matchLabels", {}).get("app") == self.name
+        assert not any(src.get("podSelector", {}).get("matchLabels", {}).get("app") in self.names
                        for rule in policy["spec"]["ingress"] for src in rule.get("from", []))
         lab.sql((OUT / f"r{self.last}/after-drain.sql").read_text())
-        assert lab.sql(f"select count(*) from mcp_private.audit_workloads where service='{self.name}'") == "0"
+        for name in self.names:
+            assert lab.sql(f"select count(*) from mcp_private.audit_workloads where service='{name}'") == "0"
         retained = 0
         for trace, kind in self.traces.items():
             if kind != "control":
                 self.audit(trace, self.tools[kind])
                 retained += 1
-        self.record("drain", dict(removed=1 + len(retired), retained=retained, remainingPairs=0))
+        self.record("drain", dict(removed=len(deployments) + len(retired), retained=retained, remainingPairs=0))
 
     def history(self):
         releases = json.loads(lab.sql("""select json_agg(t order by revision) from (
@@ -230,28 +318,31 @@ def exercise(namespace, commit, data, source):
     m0.attach("verify", namespace, "m4")
     m1.OUT = m3.OUT = OUT
     trial = Trial(data)
-    name = trial.name
+    names = trial.names
     assert not (OUT / "rules.db").exists() and not list(OUT.glob("plan-*.json"))
     os.environ["MCP_CATALOG_OUTPUT"] = str((OUT / "evidence").resolve())
     os.environ["MCP_RENDERER"] = str(Path("tools/GenericMcp.Catalog/implementation.mjs").resolve())
     subprocess.run(["node", "tests/k3s/governed-release.mjs", str(OUT.resolve()), commit,
                     "partners", "lifecycle"], check=True)
-    lab.provision(lambda config: partner.realm(config, name),
-                  certificates=("db", "api", "generic", "order", name, "gateway", "delegation", "client"))
+    lab.provision(lambda config: partner.realm(config, names),
+                  certificates=("db", "api", "generic", "order", *names, "gateway", "delegation", "client"))
     g.db()
-    lab.secret(name + "-env", lab.read_secret("order-env"))
-    keys = ["workload"] + ["audit-" + t["name"] for t in trial.tools.values()]
-    lab.secret(name + "-proof", {k: secrets.token_hex(32) for k in keys})
+    for name in names:
+        lab.secret(name + "-env", lab.read_secret("order-env"))
+        keys = ["workload"] + ["audit-" + t["name"] for t in trial.tools.values() if t.get("unit", name)==name]
+        lab.secret(name + "-proof", {k: secrets.token_hex(32) for k in keys})
+        lab.images[name] = trial.workloads[name][0]["image"]
     # Same approved isolated rolling headroom as governed.access, set before taking any baseline.
     lab.k("patch", "resourcequota/bounds", "--type=merge", "-p", '{"spec":{"hard":{"limits.memory":"6100Mi"}}}')
     refs = read("refs.json")
     lab.images.update(order=refs["a"], generic=refs["generic"])
-    lab.images[name] = trial.builds[0]["image"]
-    partner.deploy(trial.first, name, active=False)
+    partner.deploy(trial.first, names, active=False)
     trial.verify("before", trial.first)
-    partner.deploy(trial.active, name, active=True)
+    partner.deploy(trial.active, names, active=True)
     trial.verify("active", trial.active)
     if trial.case["rule"] is not None:
+        if len(names) > 1:
+            trial.fault()
         trial.rollout()
     trial.withdraw()
     trial.drain()
@@ -261,4 +352,6 @@ def exercise(namespace, commit, data, source):
                    source=source["platform"], scripts=digest(source["scripts"]), commit=commit,
                    namespace=namespace, images=[b["image"].split("@")[1] for b in trial.builds],
                    receipts=trial.receipts)
+    if len(names)>1:
+        summary["unitImages"] = {n:[v["image"].split("@")[1] for v in vs] for n,vs in trial.workloads.items()}
     (OUT / "summary.pending").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf8")

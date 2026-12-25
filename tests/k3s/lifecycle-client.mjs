@@ -1,10 +1,11 @@
 // Joined to the trusted M2 client by governed.client. The contract is stdin data only.
 async function execute() {
     const {stage,contract:c,baseline}=input.probe;
-    const owner={token:(await login(desktop,'employee-a','order.check inventory.read '+c.scope)).access_token};
+    const scope=c.version===2?c.tools.map(t=>t.unit+'.check').join(' '):c.scope;
+    const owner={token:(await login(desktop,'employee-a','order.check inventory.read '+scope)).access_token};
     await start(owner,userA);
     const tools=await list(owner);
-    const names=c.tools.map(t=>c.service+'__'+t.name);
+    const names=c.tools.map(t=>(t.unit??c.service)+'__'+t.name);
     const active=!['before','after'].includes(stage);
     const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
     if (baseline) requireOk(same(tools,[...baseline,...(active?names:[])].sort()),'control-list');
@@ -77,6 +78,49 @@ async function execute() {
         await step('checked',events);
         return {stage,tools,blocked,events,samples,results};
     }
+    if (stage==='fault') {
+        const i=names.indexOf(c.rule.tool), j=1-i;
+        requireOk(names.length===2 && i>=0 && c.version===2,'fault-selection');
+        const target=await mint(i), peer=await mint(j);
+        await check(target,i,c.tools[i].expected);
+        const latency={generic:[],order:[],peer:[]}, failures=[];
+        const recovery=step('replace',events);
+        try {
+            await delay(1800);
+            await control('during-replace',[[peer,j]]);
+        } finally { await recovery; }
+        await check(target,i,c.tools[i].expected);
+        await step('stop',events);
+        for (let wave=0;wave<4;wave++) {
+            if (wave) await delay(62000);
+            const res=await rawCall(target,names[i],args(i));
+            if (res.status===200) {
+                const raw=await res.text();
+                const rpc=JSON.parse(raw.startsWith('{')?raw:raw.split('\n').find(l=>l.startsWith('data:')).slice(5));
+                requireOk(rpc.error || rpc.result?.isError===true,'false-success');
+            } else requireOk([502,503,504].includes(res.status),'unexpected-outage-'+res.status);
+            failures.push(res.status);
+            await deny(peer,names[i],args(i));
+            await deny(target,names[j],args(j));
+            for (let n=0;n<5;n++) {
+                let start=Date.now();
+                requireOk((await tool(owner,'generic__get_stock_items',{id:input.stock})).available===2,'generic');
+                latency.generic.push(Date.now()-start);
+                start=Date.now();
+                events.push({kind:'control',trace:await order(owner)});
+                latency.order.push(Date.now()-start);
+                start=Date.now();
+                await check(peer,j,c.tools[j].expected);
+                latency.peer.push(Date.now()-start);
+            }
+        }
+        await step('resume',events);
+        await check(target,i,c.tools[i].expected);
+        await check(peer,j,c.tools[j].expected);
+        await success(await api(owner,'authorization',undefined,'DELETE'),204,'revoke');
+        await step('recovered',events);
+        return {stage,events,results,blocked,samples,latency,failures};
+    }
     if (stage==='roll') {
         const target=c.rule.tool??names[0];
         const pats=[],permissions=[];
@@ -132,7 +176,7 @@ async function execute() {
         requireOk([401,403].includes(status),'old-'+status);
         old.push(status);
     }
-    owner.token=(await login(desktop,'employee-a','order.check inventory.read '+c.scope)).access_token;
+    owner.token=(await login(desktop,'employee-a','order.check inventory.read '+scope)).access_token;
     delete owner.session;
     await start(owner,userA);
     const latest=await preview(owner);

@@ -151,6 +151,57 @@ def rule(case, a, b, task, raw, result, domain):
             "unapproved source change")
 
 
+def inspect_units(case, load, raw):
+    """A logical service owns a pair of fixed slots. Each is a complete single-tool proof."""
+    fields(case, "version service isolation revisions tools rule")
+    name, tools = case["service"], case["tools"]
+    require(type(case["version"]) is int and case["isolation"] == "tool-v1" and
+            match("[a-z][a-z0-9]{0,18}", name) and name not in RESERVED, "invalid tool profile")
+    require(isinstance(tools, list) and len(tools) == 2 and
+            {t["unit"] for t in tools} == {name+"unit1", name+"unit2"} and
+            len({t["name"] for t in tools}) == 2, "expected two independent slots")
+    selected = None
+    if case["rule"] is not None:
+        fields(case["rule"], "tool expected")
+        selected = case["rule"]["tool"]
+        require(selected in [t["unit"]+"__"+t["name"] for t in tools], "unknown unit rule")
+    workloads, registrations, images = {}, [], set()
+    for t in tools:
+        unit = t["unit"]
+        local = {k:v for k,v in t.items() if k != "unit"}
+        change = selected == unit+"__"+t["name"]
+        single = dict(version=1, service=unit, scope=unit+".check", isolation="read-v1",
+                      revisions=case["revisions"], tools=[local],
+                      rule={"expected":case["rule"]["expected"]} if change else None)
+        info, reg = inspect_workload(single, load, raw, unit+".")
+        for build in info:
+            image = build["image"].split("@")[1]
+            require(image not in images, "shared unit image")
+            images.add(image)
+        workloads[unit] = info
+        registrations.append(reg)
+    return workloads, registrations
+
+
+def inspect_workload(case, load, raw, prefix):
+    sdk = load(prefix + "sdk.json")
+    vectors(case, sdk)
+    snapshot = sha(raw[prefix + "sdk.json"])
+    a = load(prefix + "a.json")
+    domain = proof(a, snapshot, case)
+    builds = [a]
+    if case["rule"] is not None:
+        b, task, result = load(prefix + "b.json"), load("task.json"), load("verify.json")
+        proof(b, snapshot, case)
+        if prefix:
+            require(all(".Domain/" in path for path in task["allowedFiles"]), "only tool domain may change")
+        rule(case, a, b, task, raw["task.json"], result, domain)
+        builds.append(b)
+    reg = dict(service=case["service"], scope=case["scope"], snapshotSha256=snapshot,
+               tools=[{key: t[key] for key in ("name", "from", "target")} for t in case["tools"]])
+    return builds, reg
+
+
 def inspect(folder, approved=None):
     folder = Path(folder)
     raw = {}
@@ -160,25 +211,19 @@ def inspect(folder, approved=None):
         raw[file] = path.read_bytes()
         return parse(raw[file])
 
-    case, sdk = load("acceptance.json"), load("sdk.json")
-    vectors(case, sdk)
-    snapshot = sha(raw["sdk.json"])
-    a = load("a.json")
-    domain = proof(a, snapshot, case)
-    builds = [a]
-    if case["rule"] is not None:
-        b, task, result = load("b.json"), load("task.json"), load("verify.json")
-        proof(b, snapshot, case)
-        rule(case, a, b, task, raw["task.json"], result, domain)
-        builds.append(b)
+    case = load("acceptance.json")
+    if case["version"] == 2:
+        workloads, registrations = inspect_units(case, load, raw)
+    else:
+        builds, reg = inspect_workload(case, load, raw, "")
+        workloads, registrations = {case["service"]:builds}, [reg]
     require(set(raw) == {p.name for p in folder.iterdir()}, "unexpected input files")
     hashes = {key: sha(data) for key, data in raw.items()}
     digest = sha(json.dumps(hashes, sort_keys=True, separators=(",", ":")).encode())
     require(approved is None or digest == approved, "input differs from approval")
-    name = case["service"]
-    reg = dict(service=name, scope=case["scope"], snapshotSha256=snapshot,
-               tools=[{key: t[key] for key in ("name", "from", "target")} for t in case["tools"]])
-    registry = dict(version=1, registrations=[reg], releases=[
-        dict(revision=r, services=["order", name] if i == 1 else ["order"])
+    registry = dict(version=1, registrations=registrations, releases=[
+        dict(revision=r, services=["order", *workloads] if i == 1 else ["order"])
         for i, r in enumerate(case["revisions"])])
-    return dict(case=case, builds=builds, registry=registry, sha256=digest, hashes=hashes), raw
+    # Keep v1 staged data compatible with existing consumers.
+    proof_data = dict(workloads=workloads) if case["version"] == 2 else dict(builds=builds)
+    return dict(case=case, registry=registry, sha256=digest, hashes=hashes, **proof_data), raw

@@ -8,7 +8,7 @@ import {z} from 'zod';
 import {loadSources, output, strictJson} from './sources.mjs';
 import {compile, policies, routeAndProxy, shadowOverlay} from './release.mjs';
 
-import {budget,capacity} from './isolation.mjs';
+import {budget,capacity,isUnit,unit} from './isolation.mjs';
 
 const root = resolve(import.meta.dirname,'../..');
 const read = name => readFileSync(resolve(root,name),'utf8').replaceAll('\r\n','\n');
@@ -44,7 +44,7 @@ const dataProfile = z.strictObject({
 });
 const plan = z.strictObject({
   data:dataSchema,
-  contracts:z.array(contract.extend({isolation:z.literal('read-v1')})),
+  contracts:z.array(contract.extend({isolation:z.enum(['read-v1','tool-v1'])})),
   releases:z.array(z.strictObject({revision:z.int().positive().max(2147483647),services:z.array(service)})).min(1)
 });
 
@@ -65,7 +65,7 @@ export function partners(load = file => readFileSync(resolve(output,file))) {
     registrations:z.array(contract.extend({snapshotSha256:z.string().regex(/^[a-f0-9]{64}$/)})).min(1),
     releases:plan.shape.releases
   }).parse(approved('partners.v1.json'));
-  const profiles = z.record(service,z.literal('read-v1')).parse(approved('isolation-services.json'));
+  const profiles = z.record(service,z.enum(['read-v1','tool-v1'])).parse(approved('isolation-services.json'));
   for (const {snapshotSha256,...registration} of registry.registrations) {
     const name = registration.service;
     assert(!input.snapshots.has(name) && Object.hasOwn(profiles,name),'duplicate or unapproved partner');
@@ -94,7 +94,7 @@ export function inventoryOnly() {
 
 function withResources(registration,generic,base,audiences,direct,entryScope,tables,verified) {
   // Keep resource approval separate from the frozen authorization and tool contracts.
-  const profiles=z.record(service,z.literal('read-v1')).parse(approved('isolation-services.json'));
+  const profiles=z.record(service,z.enum(['read-v1','tool-v1'])).parse(approved('isolation-services.json'));
   const spec = plan.parse({...registration,contracts:registration.contracts.map(entry=>{
     const item=contract.parse(entry);
     assert(Object.hasOwn(profiles,item.service),'B15: unapproved workload');
@@ -211,6 +211,10 @@ function auditSql(pairs,remove=false) {
 export function releases(input, images) {
   const {contracts,releases} = plan.parse(input.spec);
   distinct(contracts.map(c=>c.service));
+  for (const c of contracts) {
+    assert.equal(c.isolation,isUnit(c.service)?'tool-v1':'read-v1','B15: wrong resource class');
+    if (isUnit(c.service)) assert.equal(c.tools.length,1,'one tool per isolated workload');
+  }
   const registry = new Map(contracts.map(({isolation,...c})=>[c.service,bind(input.policy,c,input.snapshots.get(c.service))]));
   let previous = [], last = 0;
   return releases.map(({revision,services:selection})=>{
@@ -331,6 +335,14 @@ function render(files,names,pairs,images) {
     files[name+'.conf'] = template('service.conf').replaceAll('__SERVICE__',name)
       .replace('__AUDIT_LOCATIONS__',local.map(p=>location(p,false)).join('\n'));
     files[name+'.yaml'] = template('service.yaml').replaceAll('__SERVICE__',name);
+    if (isUnit(name)) {
+      const [service,deployment] = files[name+'.yaml'].split('---\n').map(doc=>parse(doc));
+      deployment.spec.strategy={type:unit.strategy};
+      const app=deployment.spec.template.spec.containers[0];
+      app.resources.limits={cpu:unit.cpu,memory:unit.memory};
+      app.env.find(e=>e.name==='RateLimit__PermitsPerMinute').value=String(unit.permitsPerMinute);
+      files[name+'.yaml']=stringify(service)+'---\n'+stringify(deployment);
+    }
     sidecar.configMapGenerator.push({name:name+'-edge',files:['nginx.conf','locations.conf='+name+'.conf']});
     const env = [secret('Delegation__WorkloadKey',name,'workload'),
       ...local.map(p=>secret('Audit__Tools__'+p.tool+'__Key',name,'audit-'+p.tool))];

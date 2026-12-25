@@ -54,13 +54,16 @@ def stage(args):
     for key in CONTROL:
         file = key + ".json"
         shutil.copyfile(args.evidence / file, evidence / file)
-    (evidence / (name + ".json")).write_bytes(raw["sdk.json"])
+    units = data.get("workloads")
+    workloads = units or {name:data["builds"]}
+    for service in workloads:
+        (evidence / (service + ".json")).write_bytes(raw[(service+"." if units else "")+"sdk.json"])
     registry = destination / "catalog/business"
     write(registry / "partners.v1.json", data["registry"])
     profiles = registry / "isolation-services.json"
-    write(profiles, {**parse(profiles.read_bytes()), name: data["case"]["isolation"]})
+    write(profiles, {**parse(profiles.read_bytes()), **{s:data["case"]["isolation"] for s in workloads}})
     locks = out / "locks.json"
-    write(locks, {**parse(locks.read_bytes().removeprefix(b"\xef\xbb\xbf")), name: data["builds"][0]["lock"]})
+    write(locks, {**parse(locks.read_bytes().removeprefix(b"\xef\xbb\xbf")), **{s:versions[0]["lock"] for s,versions in workloads.items()}})
     write(out / "lifecycle.json", data)
     write(out / "source.json", dict(platform=revision, scripts=scripts(destination)))
     git(destination, "init", "-q")
