@@ -6,6 +6,7 @@ import {resolve} from 'node:path';
 import {inputs,inventoryOnly,releases,writeBundle} from './business.mjs';
 import {activation,planDelivery,difference} from './delivery.mjs';
 import {output} from './sources.mjs';
+import {implementation} from './implementation.mjs';
 
 const hash = value=>createHash('sha256').update(value).digest('hex');
 const images = Object.fromEntries(['generic','delegation','gateway','edge','postgrest','inventory','order']
@@ -108,4 +109,31 @@ test('stale predecessor, downgrade and unauthorized public image changes stop be
   const directory = mkdtempSync(resolve(output,'changed-'));
   writeBundle(directory,releases(inventoryOnly(),lock)[1].files);
   assert.throws(()=>planDelivery({...two.request,directory},lock,commit),/shared image changed/);
+});
+
+test('verified archives retain approved implementations without resurrecting retired services',()=>{
+  let previous;
+  const replacement='registry.example.invalid/mcp/order@sha256:'+hash('retained');
+  for (const {request,files} of fixtures.business) {
+    const sdk = Object.fromEntries(JSON.parse(files['identity-plan.json']).workloads.map(w=>[w.name,hash(w.name)]));
+    const input = {directory:request.directory,manifest:hash(files['manifest.json']),
+      environment:'lab',epoch:request.revision,sdk};
+    const base = implementation(input);
+    const approved = structuredClone(base.state);
+    if (previous) {
+      assert.equal(previous.services.order.contract,approved.services.order.contract);
+      assert.equal(previous.services.order.rights,approved.services.order.rights);
+      assert.notEqual(previous.active,approved.active);
+    }
+    approved.services.order.image = previous?.services.order.image ?? replacement;
+    const composed = implementation(input,approved);
+    const target = composed.objects.find(o=>o.kind==='Deployment' && o.metadata.name==='order');
+    assert.equal(target.spec.template.spec.containers.find(c=>c.name==='order').image,replacement);
+    assert.notEqual(composed.renderedSha256,base.renderedSha256);
+    assert.equal(Boolean(approved.services.inventory),[2,4].includes(request.revision));
+    if (previous) assert.throws(()=>implementation(input,previous));
+    previous = approved;
+  }
+  assert.throws(()=>implementation({directory:fixtures.business[0].request.directory,
+    manifest:hash('untrusted')},previous),/trusted digest/);
 });

@@ -378,7 +378,7 @@ def control(stage, traces, baseline):
         check_audit(traces)
 
 
-def run_client(values, baseline, *, profile='m0', steps=STEPS, handle=control):
+def run_client(values, baseline, *, profile='m0', steps=STEPS, handle=control, scenario=None):
     # Test code contains no credentials. All runtime input travels via stdin, never argv or files.
     import threading
     header = """
@@ -400,6 +400,9 @@ def run_client(values, baseline, *, profile='m0', steps=STEPS, handle=control):
     if profile in ("m1", "m2"):
         client = client.split("async function execute()")[0] + (BASE / (profile + "-client.mjs")).read_text(encoding="utf-8")
     if profile == "m2":
+        if scenario:
+            contract = ""
+            client = client.split("async function execute()")[0] + scenario
         shared = shared.replace("return fetch(base+path,", "return onReplica(path,")
     source = header + shared + contract + client + """
     try {

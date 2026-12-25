@@ -31,7 +31,7 @@ const canonical = obj => JSON.stringify(obj,(_,v)=>v && typeof v==='object' && !
 const unique = items => [...new Set(items)].sort();
 const minus = (a,b) => a.filter(item=>!b.includes(item)).sort();
 
-function verified(directory, trusted) {
+export function verified(directory, trusted) {
   assert(lstatSync(directory).isDirectory(),'expected a real release directory');
   const file = name => {
     assert(/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name),'invalid release filename');

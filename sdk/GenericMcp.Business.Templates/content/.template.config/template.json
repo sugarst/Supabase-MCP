@@ -5,6 +5,13 @@
   "shortName": "genericmcp-business",
   "sourceName": "InventoryMcp",
   "preferNameDirectory": true,
+  "sources": [
+    {
+      "source": "./",
+      "target": "./",
+      "exclude": ["**/.template.config/**", "**/bin/**", "**/obj/**", "**/packages.lock.json"]
+    }
+  ],
   "symbols": {
     "service": {
       "type": "parameter",

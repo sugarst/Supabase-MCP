@@ -40,11 +40,14 @@ jobs:
       - name: Test main solution including .NET 10 delegation contracts and pack Core
         run: |
           dotnet restore GenericMcp.slnx --locked-mode
-          dotnet test GenericMcp.slnx -c Release --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
+          dotnet build GenericMcp.slnx -c Release --no-restore -warnaserror
+          dotnet test GenericMcp.slnx -c Release --no-build --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
           dotnet pack src/GenericMcp.Core -c Release --no-build --no-restore -o artifacts/phase2/feed
           for project in Contracts Client Hosting Sdk Testing Analyzers Cli Templates; do
             dotnet pack "sdk/GenericMcp.Business.$project" -c Release --no-build --no-restore -o artifacts/phase2/feed
           done
+      - name: Install frozen catalog validator dependencies
+        run: npm --prefix tools/GenericMcp.Catalog ci --ignore-scripts --no-fund --no-audit
       - name: Restore independent workloads from local package
         shell: pwsh
         run: |
@@ -52,6 +55,7 @@ jobs:
           ./tests/phase2/Restore-Order.ps1 -Solution InventoryMcp
           ./tests/phase2/Test-Standalone.ps1
           ./tests/phase2/Test-BusinessSdk.ps1
+          ./tests/phase2/Build-RulePair.ps1 -Destination artifacts/rule-pair
       - name: Test independent workloads and check license inventory
         run: |
           dotnet test samples/OrderMcp/OrderMcp.slnx -c Release --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
@@ -62,7 +66,6 @@ jobs:
           diff -u third-party.csv "$RUNNER_TEMP/licenses.csv"
       - name: Compare the frozen MCP catalog with SDK and deployment contracts
         run: |
-          npm --prefix tools/GenericMcp.Catalog ci --ignore-scripts --no-fund --no-audit
           node tools/GenericMcp.Catalog/check.mjs
           node tools/GenericMcp.Catalog/baseline.mjs
           node tools/GenericMcp.Catalog/check-overlays.mjs
@@ -70,10 +73,11 @@ jobs:
           node tools/GenericMcp.Catalog/business.mjs
           node tools/GenericMcp.Catalog/business.mjs --inventory-only
           node tools/GenericMcp.Catalog/rehearse.mjs
+          python3 tests/phase2/rehearse_implementations.py "$MCP_CATALOG_OUTPUT"/rehearsal-*/review.json
       - name: Publish delegation and test release safeguards
         run: |
           node --test tests/k3s/gate.test.mjs tests/k3s/order-contract.test.mjs tests/k3s/workbuddy.test.mjs tests/k3s/m0-contract.test.mjs tests/k3s/m1-contract.test.mjs tests/k3s/m2-contract.test.mjs tests/k3s/m3-contract.test.mjs tests/k3s/m4-contract.test.mjs
-          python3 -m py_compile tests/k3s/lab.py tests/k3s/m0.py tests/k3s/m1.py tests/k3s/m2.py tests/k3s/m3.py tests/k3s/m4.py
+          python3 -m py_compile tests/k3s/lab.py tests/k3s/m0.py tests/k3s/m1.py tests/k3s/m2.py tests/k3s/m3.py tests/k3s/m4.py tests/k3s/business_rollout.py tests/k3s/business_policy.py tools/business_release.py
           node --input-type=module --check < src/GenericMcp.Delegation.Host/Portal/app.js
           for fixture in tests/k3s/*.mjs tools/workbuddy/*.mjs; do node --check "$fixture"; done
           dotnet publish src/GenericMcp.Delegation.Host -c Release --no-build --no-restore -o artifacts/delegation

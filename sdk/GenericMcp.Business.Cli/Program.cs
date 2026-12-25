@@ -36,8 +36,10 @@ try
         !Regex.IsMatch(task.TaskId, @"\A[A-Za-z0-9_-]{1,64}\z") ||
         !Regex.IsMatch(task.Snapshot, @"\A[a-f0-9]{64}\z"))
         return Report(3,"AI007: invalid or unsupported task");
+    if (!Regex.IsMatch(task.Tool, @"\A[a-z][a-z0-9]*__[a-z][a-z0-9_]*\z") || task.AllowedFiles.Length == 0)
+        return Report(2,"AI006: invalid task tool or files");
     if (task.Capabilities is not [{ MaxCalls: 1, To: "id" }] ||
-        !Regex.IsMatch(task.Capabilities[0].Target, @"\Aget_[a-z][a-z0-9_]*\z"))
+        string.IsNullOrWhiteSpace(task.Capabilities[0].From) || !Regex.IsMatch(task.Capabilities[0].Target, @"\Aget_[a-z][a-z0-9_]*\z"))
         return Report(3,"AI007: only one approved lookup is supported");
     var root = Directory.GetCurrentDirectory();
     string Git(params string[] a) => Run(root, "git", a).TrimEnd('\r','\n');
@@ -68,10 +70,18 @@ try
         Git("archive","--format=zip","--output="+zip,commit);
         ZipFile.ExtractToDirectory(zip, box);
         var solution = Path.GetFileName(Directory.GetFiles(box,"*.slnx").Single());
+        var project = Path.GetFileNameWithoutExtension(solution);
+        if (changes.Any(p => !p.StartsWith(project+".Domain/",StringComparison.Ordinal) &&
+                             !p.StartsWith(project+".Tests/",StringComparison.Ordinal)))
+            return Report(2,"AI001: unrelated project");
+        // Run the approved tests first, without loading any candidate test code into their process.
+        var extraTests = changes.Where(p => p.StartsWith(project+".Tests/",StringComparison.Ordinal))
+            .ToDictionary(p => Path.Combine(box,p), p => File.ReadAllBytes(Path.Combine(box,p)));
+        foreach (var path in extraTests.Keys) File.Delete(path);
         var evidence = Directory.CreateDirectory(Path.Combine(box,"observed")).FullName;
         Run(box,"dotnet",["restore",solution,"--locked-mode"]);
         Run(box,"dotnet",["build",solution,"-c","Release","--no-restore","-warnaserror"]);
-        var domain = Path.GetFileNameWithoutExtension(solution)+".Domain";
+        var domain = project+".Domain";
         using (var stream = File.OpenRead(Path.Combine(box,domain,"bin","Release","net10.0",domain+".dll")))
         using (var pe = new PEReader(stream))
         {
@@ -100,10 +110,17 @@ try
         var sample = doc.RootElement.GetProperty("samples").EnumerateObject().Single();
         var lookup = sample.Value.GetProperty("lookup");
         var binding = task.Capabilities.Single();
-        if (task.Tool != task.Service+"__"+sample.Name || lookup.GetProperty("name").GetString() != binding.Target ||
+        if (doc.RootElement.GetProperty("workload").GetProperty("service").GetString() != task.Service ||
+            task.Tool != task.Service+"__"+sample.Name || lookup.GetProperty("name").GetString() != binding.Target ||
             !sample.Value.GetProperty("arguments").TryGetProperty(binding.From,out var value) ||
             value.GetGuid() != lookup.GetProperty("arguments").GetProperty(binding.To).GetGuid())
             return Report(3,"AI007: undeclared capability");
+        if (extraTests.Count != 0)
+        {
+            foreach (var test in extraTests) File.WriteAllBytes(test.Key,test.Value);
+            var supplemental = Directory.CreateDirectory(Path.Combine(box,"supplemental")).FullName;
+            Run(box,"dotnet",["test",solution,"-c","Release","--no-restore","-warnaserror"],supplemental);
+        }
         return Report(0,"locked restore, compiled domain and contract verified");
     }
     finally { Directory.Delete(box,true); }

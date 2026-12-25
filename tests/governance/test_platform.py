@@ -23,6 +23,8 @@ class PlatformBoundaryTests(unittest.TestCase):
             ROOT / "tools/GenericMcp.Catalog/business.mjs",
             ROOT / "tools/GenericMcp.Catalog/release.mjs",
             ROOT / "tools/GenericMcp.Catalog/delivery.mjs",
+            ROOT / "tools/GenericMcp.Catalog/implementation.mjs",
+            ROOT / "tools/business_release.py",
             ROOT / "tools/GenericMcp.Catalog/rehearse.mjs",
             ROOT / "tools/workbuddy/relay.mjs",
             ROOT / "tools/workbuddy/Start-WorkBuddy.ps1",

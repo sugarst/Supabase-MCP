@@ -5,7 +5,7 @@ $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $box = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("mcp-template-"+[guid]::NewGuid()))).FullName
 $feed = "$root/artifacts/phase2/feed"
 $prior = @{}
-foreach ($key in 'DOTNET_CLI_HOME','MCP_BUSINESS_FEED','MCP_CATALOG_OUTPUT','NUGET_PACKAGES') {
+foreach ($key in 'DOTNET_CLI_HOME','MCP_BUSINESS_FEED','MCP_CATALOG_OUTPUT','NUGET_PACKAGES','FIXTURE_RESERVE') {
     $prior[$key] = [Environment]::GetEnvironmentVariable($key)
 }
 Push-Location $box
@@ -18,6 +18,11 @@ try {
     dotnet new genericmcp-business -n Warehouse --service warehouse -o consumer
     dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.1 --tool-path "$box/bin" --source $feed
     Set-Location consumer
+    $profile = Get-Content capabilities.lock.json -Raw | ConvertFrom-Json
+    if ($profile.service -ne 'warehouse' -or $profile.tools[0].maxCalls -ne 1 -or
+        (Get-Content spec.lock.json -Raw | ConvertFrom-Json).contract -ne 'check_stock.v1') {
+        throw 'Missing template locks or invalid profile'
+    }
     dotnet restore
     dotnet test -c Release --no-restore -warnaserror
     git init -q
@@ -46,6 +51,15 @@ try {
     $original.Replace('available >= required','required <= available') | Set-Content $file
     git commit -qam equivalent
     Test-TaskResult 0 'verified'
+    $equivalent = git rev-parse HEAD
+    $test='Warehouse.Tests/AdditionalTests.cs'
+    $task.allowedFiles=@($file,$test)
+    'public class AdditionalTests { [Fact] public void Arithmetic() => Assert.NotEmpty(nameof(AdditionalTests)); }' | Set-Content $test
+    git add -- $test
+    git commit -qm supplemental
+    Test-TaskResult 0 'verified'
+    git switch --detach --quiet $equivalent
+    $task.allowedFiles=@($file)
     $task.capabilities[0].maxCalls=2
     Test-TaskResult 3 'AI007'
     $task.capabilities[0].maxCalls=1
@@ -55,9 +69,58 @@ try {
     $original.Replace('available >= required','available > required') | Set-Content $file
     git commit -qam drift
     Test-TaskResult 2 'AI006|AI004'
-    Add-Content 'Warehouse.Host/Program.cs' '// forbidden'
-    git commit -qam boundary
-    Test-TaskResult 2 'AI001'
+    $original.Replace('available >= required','available - required >= 10') | Set-Content $file
+    git commit -qam reserve-on-fixed-v1
+    Test-TaskResult 2 'AI006|AI004'
+    # Each case starts from the independently approved change. No carry-over between rejections.
+    foreach ($path in 'Warehouse.Host/Program.cs','Directory.Packages.props','src/Framework.cs',
+                       'catalog/services.json','tools/verifier.cs','Warehouse.Tests/CatalogTests.cs') {
+        git switch --detach --quiet $equivalent
+        if ($path -eq 'Warehouse.Tests/CatalogTests.cs') {
+            git rm -q -- $path
+        } else {
+            $parent=Split-Path $path
+            if ($parent) { New-Item -ItemType Directory -Force $parent | Out-Null }
+            Add-Content $path '// forbidden'
+            git add -- $path
+        }
+        git commit -qm boundary
+        Test-TaskResult 2 'AI001'
+    }
+
+    # Create a separate, synthetic v2 product BEFORE freezing its approved baseline.
+    # None of the following setup edits are part of the single-file R candidate.
+    Set-Location $box
+    dotnet new genericmcp-business -n Reserve --service reserve -o pilot
+    Set-Location pilot
+    $file='Reserve.Domain/StockPolicy.cs'
+    $hostFile='Reserve.Host/Program.cs'
+    $testFile='Reserve.Tests/CatalogTests.cs'
+    (Get-Content $hostFile -Raw).Replace('check_stock','check_stock_v2').Replace('满足所需数量','满足所需数量及获批安全库存') | Set-Content $hostFile
+    (Get-Content $testFile -Raw).Replace('check_stock','check_stock_v2').Replace('available = 2 }','available = 12 }').Replace('[InlineData(2, "sufficient")]','[InlineData(12, "sufficient")]') | Set-Content $testFile
+    (Get-Content $file -Raw).Replace('available >= required','available - required >= 5') | Set-Content $file
+    (Get-Content capabilities.lock.json -Raw).Replace('check_stock','check_stock_v2') | Set-Content capabilities.lock.json
+    (Get-Content spec.lock.json -Raw).Replace('check_stock.v1','check_stock_v2.v2') | Set-Content spec.lock.json
+    (Get-Content SPEC.md -Raw).Replace('库存等于需求时充足。','库存减需求达到批准的安全库存量时充足。') | Set-Content SPEC.md
+    Copy-Item "$root/tests/phase2/ReserveVectors.cs.fixture" 'Reserve.Tests/ReserveVectors.cs'
+    $env:FIXTURE_RESERVE='5'
+    dotnet restore
+    dotnet test -c Release --no-restore -warnaserror
+    git init -q
+    git config user.name "SDK Fixture"
+    git config user.email "fixture@example.invalid"
+    git add -- .
+    git commit -qm pilot-baseline
+    $task.taskId='INV-042'
+    $task.service='reserve'
+    $task.base=git rev-parse HEAD
+    $task.tool='reserve__check_stock_v2'
+    $task.allowedFiles=@($file)
+    $task.snapshot=(Get-FileHash "$box/observed/reserve.json").Hash.ToLowerInvariant()
+    $env:FIXTURE_RESERVE='10'
+    (Get-Content $file -Raw).Replace('required >= 5','required >= 10') | Set-Content $file
+    git commit -qam pilot-approved-delta
+    Test-TaskResult 0 'verified'
     Write-Output "PASS third consumer and negative controls"
 } finally {
     Pop-Location
