@@ -24,7 +24,7 @@
 | `GenericMcp.Core` | `0.4.0` | 由已批准的包依赖引入，领域规则不引用它 |
 | `GenericMcp.Business.Hosting` 双工具试点 | `1.0.0-preview.2` | 单独批准并精确锁定。其他组件沿用上述版本 |
 
-同版本的本地候选可能有不同字节。用受信交付清单逐包核对摘要。首次建仓审核并提交各项目 `packages.lock.json`，之后强制 `--locked-mode`。如收到配套的 `Business-MCP-F4-Guide.zip`，先核对交付方另行提供的压缩包摘要。解压后进入含 `feed/` 的 `guide-kit/`，按 `SHA256SUMS.txt` 核验各文件。双工具示例 `Partner-F4.zip` 另行解压。此包不含第三方依赖缓存。如仅获得 Partner 复验包，可按第 6 节复测双工具，包内不含建仓模板和 CLI。
+同版本的本地候选可能有不同字节。用受信交付清单逐包核对摘要。首次建仓审核并提交各项目 `packages.lock.json`，之后强制 `--locked-mode`。如收到配套的 `Business-MCP-F4-Guide.zip`，先核对交付方另行提供的压缩包摘要。解压后进入含 `feed/` 的 `guide-kit/`，按 `SHA256SUMS.txt` 核验各文件。没有独立的摘要来源时，不能用包内清单自证可信。双工具示例 `Partner-F4.zip` 另行解压。此包不含第三方依赖缓存。如仅获得 Partner 复验包，可按第 6 节复测双工具，包内不含建仓模板和 CLI。
 
 ## 2. 给任何 AI 的统一任务约定
 
@@ -76,6 +76,32 @@ R 只修改授权的 Domain 文件，可新增指定 Tests 文件。先验证边
 ```
 
 缺能力的示例答复为 `BLOCKED`，原因写明“已有一次 `get_stock_items(itemId → id)`，还需一次 `get_orders(orderId → id)`。请审批第二次读取、orderId 的可信来源、可见字段和总预算。现有单读契约无法完成。”不得猜测地址、增加 scope 或自行签发授权。
+
+### 2.3 黑盒交付与双人复核
+
+将演练包解压到平台仓库以外的目录。业务工作区只挂载业务仓、指南和已核验的包源。关闭与任务无关的文件、终端和 MCP 连接。纯文本工具只接收指南、必要的业务文件和合成任务，按文件名分隔。外部模型无需上传 nupkg。平台侧另行操作受控环境，禁止把平台工作区、凭据或终端日志作为补充上下文。
+
+| 角色 | 收到什么 | 交付什么 |
+|---|---|---|
+| 业务开发 AI | 指南、批准的用户故事、模板生成的业务文件、已有仓的外部任务 | 可审查的最小补丁和未执行清单 |
+| 独立测试 AI | 相同的故事、输入输出、测试夹具与公开签名 | 独立预期算法、固定例、边界例和拒绝例。避免照抄生产公式 |
+| 受信执行方 | 业务仓基线、补丁、独立测试和核准摘要 | 检查路径和原文唯一匹配，人工审查后应用，锁定还原并复验。不要执行模型返回的任意脚本 |
+| 平台方 | 已通过复验的业务提交、原始 SDK 数据、登记单或 R 发布请求 | 受治理发布和回执。测试用例、登记单、业务补丁不直接包含集群命令 |
+
+**补丁和结果分开存放。** 自定义的 `file/old/new` 或 `edits` 只是补丁附件，不能直接送入结果 Schema。要求模型另交第 2.2 节的八字段记录，或把单行替换写入 `reason`。所有已执行结果由受信执行方重新产生。验证 JSON 可用 `Get-Content <结果路径> -Raw | Test-Json -SchemaFile ./result.schema.json`，返回值必须为真。格式校验通过后，仍要核对任务号、文件、原始摘要和实际退出码。
+
+### 2.4 如何把模板换成全新业务
+
+例如 **Carton 整箱出货**。将演练 01 的生成命令改为 `dotnet new genericmcp-business -n Carton --service carton -o consumer`。需求是可见库存能装满多少箱，余数允许，达到获批起订箱数才可出货。按下表完成首次登记，跳过 Reserve 专用的文本替换。
+
+| 文件或检查点 | 首次 A/T 登记 | 后续 R 变更 |
+|---|---|---|
+| `SPEC.md`、`spec.lock.json`、`capabilities.lock.json` | `can_dispatch.v1`，`carton.check`，本地名 `can_dispatch`。`itemId → get_stock_items(id)` 一次。`quantity` 为每箱件数，正整数。允许门槛为 2 或 3 | 全部冻结 |
+| `Carton.Host/Program.cs` 和 `CheckStock.cs` | 对齐工具名、描述、声明和结果白名单。可见返回 `ready` 或 `short`，不可见返回 `not_visible`。保留原行校验 | 冻结，原始 SDK 快照须字节相同 |
+| `Carton.Domain/StockPolicy.cs` | 正数条件下判断 `available / required >= CartonThreshold`，初始常量 2。避免 Int32 乘法溢出 | 仅把常量 2 改为 3 |
+| `Carton.Tests` | SDK 固定例用 8 件、每箱 2 件，两版均可出货。独立测试用 `(long)quantity * cartons`，通过 `FIXTURE_CARTONS` 传入预期门槛 | 使用同一套测试。另用 2 件、每箱 1 件区分 A、B、回退 A，依次应为 `ready → short → ready` |
+
+将后续命令的项目名、服务名、文件名和测试变量替换为本表对应值。规则任务使用 `carton__can_dispatch` 和 `Carton.Domain/StockPolicy.cs`。先用相同预期跑基线，再按新预期跑候选。**固定快照证明契约稳定，区分向量证明规则确实改变。** 换成其他业务时也要同时准备这两类证据。
 
 ## 3. 从空仓创建单工具服务
 
@@ -356,7 +382,7 @@ $out = (New-Item -ItemType Directory -Path "$work/release-$commit").FullName
 $env:MCP_CATALOG_OUTPUT = "$out/observed"
 dotnet restore Reserve.slnx --locked-mode
 dotnet test Reserve.slnx -c Release --no-restore -warnaserror
-dotnet publish Reserve.Host/Reserve.Host.csproj -c Release --no-restore -p:UseAppHost=false -o "$out/app"
+dotnet publish Reserve.Host/Reserve.Host.csproj -c Release --no-restore -p:UseAppHost=false -p:IncludeSourceRevisionInInformationalVersion=false "-p:PathMap=$($PWD.Path)=/_/reserve" -o "$out/app"
 if (!(Test-Path "$out/app/Reserve.Host.dll")) { throw '缺少应用入口' }
 if ((Get-FileHash "$out/observed/reserve.json").Hash.ToLowerInvariant() -cne $snapshot) {
     throw '发布快照与批准值不一致'
@@ -366,6 +392,32 @@ Get-FileHash */packages.lock.json, "$out/observed/reserve.json", "$out/app/Reser
 ```
 
 交付的是 `app/` 中的完整应用，入口为 `dotnet Reserve.Host.dll`。`dotnet publish` 只产生发布目录。CI 还要将它装入已批准的 .NET 10 ASP.NET 运行时镜像，生成唯一版本，推送到批准仓库，回读不可变摘要并绑定提交。已有服务不重打 SDK、Core、Generic 或其他业务镜像。
+
+### 5.3 两个干净克隆如何证明宿主没变
+
+不同绝对路径或提交元数据可能让同一份宿主源码生成不同的 DLL。只看 `git diff` 或 SDK 快照无法证明产物一致。**在首次 A 发布前确定统一的构建路径、SDK 版本、编译参数和入镜文件清单。** 例如 Carton 的 A、B 在各自仓根完成锁定还原后，用相同的虚拟根构建。在每个干净克隆中先将 `$dest` 设为仓外独立空目录。
+
+```powershell
+dotnet publish Carton.Host/Carton.Host.csproj -c Release --no-restore -p:UseAppHost=false -p:IncludeSourceRevisionInInformationalVersion=false "-p:PathMap=$($PWD.Path)=/_/carton" -o $dest
+```
+
+当禁用程序集信息版本中的提交后，必须另行在镜像标签、构建证明和发布台账绑定完整业务提交。已发版的 A 若未指定路径映射，先按原构建记录复现 A，再让 B 使用同一编译根。不要改写 A、覆盖旧标签，或把旧 DLL 手工复制进新发布目录。
+
+以下检查示例覆盖两份发布目录中的 DLL 和 JSON。将 `$dirA`、`$dirB` 分别设为 A、B 的发布目录。平台还须校验实际入镜的完整文件清单、基础层、入口与配置，嵌套目录也要按相对路径逐一对比。
+
+```powershell
+$before = Get-ChildItem $dirA -File | Where-Object Extension -in '.dll','.json'
+$after = Get-ChildItem $dirB -File | Where-Object Extension -in '.dll','.json'
+if (Compare-Object $before.Name $after.Name) { throw '发布文件集合变化' }
+$changed = @($before | Where-Object {
+    (Get-FileHash $_.FullName).Hash -cne (Get-FileHash "$dirB/$($_.Name)").Hash
+} | ForEach-Object Name)
+if ($changed.Count -ne 1 -or $changed[0] -cne 'Carton.Domain.dll') {
+    throw '预期只变更 Carton.Domain.dll，暂停发布并查明原因'
+}
+```
+
+上例适用于确实改变业务程序集的单项目规则任务。发现宿主漂移时，先核对包锁、工具链、生成文件、源码路径和版本标记。修正编译条件后，使用最终待入镜程序集重跑受保护测试并复核原始快照，检查通过才允许推送。禁止直接放宽允许差异列表。
 
 ## 6. 同一服务接入两个只读工具
 
@@ -467,6 +519,15 @@ if ((Get-FileHash partner.json).Hash -ne (Get-FileHash "$env:MCP_CATALOG_OUTPUT/
 
 没有受保护通道时，交付候选与阻塞原因，不在本机直接执行集群变更。新服务接入可能重载公共配置，不能承诺零中断。R 变更不得触发平台重建、重发公共包、数据库迁移或目录激活。
 
+### 平台验收前的交接检查
+
+请平台在隔离环境确认下面四点。任何一项缺失都要写入工单，业务方不自行修补底座。
+
+1. 试点空间有独立名称与 UID，平台持有已批准的镜像锁、拉取身份和测试数据安装包。先离线核对所需 SQL、身份夹具、基础配置和依赖是否齐备。半初始化的空间不能充当干净起点。
+2. 已按实际服务名、工具数、scope、结果白名单、审计映射和测试记录参数化验收脚本。比较**完整服务集合**，工具清单按规范排序。不能照抄双工具示例的数组顺序、工具数、撤出清单或 revision。
+3. 登记前预留滚动容量。平台在 R 起点冻结共享资源、真实运行镜像、非目标 Pod UID、重启数、部署规格、授权和目录。资源配额若需调整，必须在基线采集前另行审批，不能在 R 切换中调整。
+4. 准备一条能区分 A 与 B 的现场记录。先证明同一用户能按授权看到该记录。用只选目标工具的同一枚有效 PAT 重复调用，记录 A、B、回退 A 的预期和实测。另用有权的对照身份，在两次部署各自的开始与结束时间之内完成通用读取和非目标业务调用，留存时间戳。只测切换前后不能证明切换期间可用。
+
 ## 9. 在隔离环境验收
 
 使用平台分配的测试用户、独立合成记录和已批准的 MCP 客户端。由平台提供统一入口、授权方式、可见与不可见记录的 UUID，以及未授权对照身份。不要把令牌粘贴给模型。下面是已完成 MCP 初始化后的一次工具调用示例。请用现场的可见测试行替换示例 UUID。
@@ -546,4 +607,4 @@ SDK 与检查器版本 / 包锁摘要 / 能力映射 / 快照 SHA-256
 回退目标及回执 / 退出与残留检查 / 阻塞项 / 最终签收意见
 ```
 
-下列链接供项目文档站内查阅，独立交付包可跳过。参见 [F4 实施与验收](业务MCP定开框架-F4实施与验收.md)、[F0～F3 实施与验收](业务MCP定开框架-F0-F3实施与验收.md) 和 [v1.1 技术方案](业务MCP定开框架与NuGet契约化改造技术方案-v1.1.md)。这些材料不属于业务仓的构建依赖。
+下列链接供项目文档站内查阅，独立交付包可跳过。参见 [F4 实施与验收](业务MCP定开框架-F4实施与验收.md)、[F0～F3 实施与验收](业务MCP定开框架-F0-F3实施与验收.md) 和 [v1.1 技术方案](业务MCP定开框架与NuGet契约化改造技术方案-v1.1.md)。另见 [Carton 跨 AI 黑盒验收](业务MCP定开接入指南-Carton黑盒验收.md)。这些材料不属于业务仓的构建依赖。
