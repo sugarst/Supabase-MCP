@@ -24,7 +24,7 @@
 | `GenericMcp.Core` | `0.4.0` | 由已批准的包依赖引入，领域规则不引用它 |
 | `GenericMcp.Business.Hosting` 双工具试点 | `1.0.0-preview.2` | 单独批准并精确锁定。其他组件沿用上述版本 |
 
-同版本的本地候选可能有不同字节。用受信交付清单逐包核对摘要。首次建仓审核并提交各项目 `packages.lock.json`，之后强制 `--locked-mode`。如收到配套的 `Business-MCP-F4-Guide.zip`，先核对交付方另行提供的压缩包摘要。解压后进入含 `feed/` 的 `guide-kit/`，按 `SHA256SUMS.txt` 核验各文件。没有独立的摘要来源时，不能用包内清单自证可信。双工具示例 `Partner-F4.zip` 另行解压。此包不含第三方依赖缓存。如仅获得 Partner 复验包，可按第 6 节复测双工具，包内不含建仓模板和 CLI。
+同版本的本地候选可能有不同字节。用受信交付清单逐包核对摘要。首次建仓审核并提交各项目 `packages.lock.json`，之后强制 `--locked-mode`。如收到配套的 `Business-MCP-F4-Guide-v3.zip`，先核对交付方另行提供的压缩包摘要。解压后进入含 `feed/` 的 `guide-kit/`，按 `SHA256SUMS.txt` 核验各文件。没有独立的摘要来源时，不能用包内清单自证可信。双工具示例 `Partner-F4.zip` 另行解压。此包不含第三方依赖缓存。如仅获得 Partner 复验包，可按第 6 节复测双工具，包内不含建仓模板和 CLI。
 
 ## 2. 给任何 AI 的统一任务约定
 
@@ -495,6 +495,80 @@ if ((Get-FileHash partner.json).Hash -ne (Get-FileHash "$env:MCP_CATALOG_OUTPUT/
 - 配置证书、换票客户端、服务证明、逐工具审计凭据、网络和运行预算。业务方只交付逻辑名称和用途。应用提供内部 `/healthz` 与 `/mcp`，不能自行开放公网监听。用户通过批准的统一入口授权。
 - 将业务提交、包锁、镜像与测试证据绑定到同一审批。反馈受审计划摘要、版本、目标环境、实测结果以及需要重新授权的范围。
 
+### 7.1 交付机器可读的验收契约
+
+F4 隔离环境已提供通用入口。新增业务只交数据。平台按数据生成隔离登记和工具探针，**无需修改平台验收脚本、底座代码或公共目录**。下文以分配额度服务 Ration 为例。它判断申请领用件数是否超过可见库存的一定比例。初始上限为 50%，规则变更后为 40%。现场合成库存为 2，申请 1 件，应先允许、再拒绝、回退后重新允许。
+
+将下面的文件放在一个新建的交付目录中。这个目录仅供自动验收，与上面的工单附件分开存放。文件均为 UTF-8 无 BOM、普通文件、各不超过 1 MiB。不能含重复键、链接、子目录、脚本或其他附件。
+
+| 文件 | 谁出具 | 内容 |
+|---|---|---|
+| `acceptance.json` | 业务和平台复核 | 按下面的格式声明工具、测试输入、预期和批准的三个目录版本 |
+| `sdk.json` | 独立 CI | `MCP_CATALOG_OUTPUT/<service>.json` 原始字节，仅改文件名 |
+| `a.json` | 受信镜像构建方 | 基线 A 的提交、不可变镜像、包锁、快照及实际入镜文件清单 |
+| `b.json` | 同上，仅 R | 与 A 同格式，必须是新的提交和镜像摘要 |
+| `task.json` | 任务系统，仅 R | 本轮批准的单工具任务原始字节，参见 4.1 |
+| `verify.json` | 独立 CI，仅 R | `mcpbiz verify` 对 B 的原始成功报告，严格执行 5.1 的退出码检查 |
+
+```json
+{
+  "version": 1,
+  "service": "ration",
+  "scope": "ration.check",
+  "isolation": "read-v1",
+  "revisions": [
+    1,
+    12,
+    19
+  ],
+  "tools": [
+    {
+      "name": "allow_pick",
+      "from": "itemId",
+      "target": "get_stock_items",
+      "arguments": {
+        "units": 1
+      },
+      "expected": "within_cap",
+      "missing": "not_visible"
+    }
+  ],
+  "rule": {
+    "expected": "over_cap"
+  }
+}
+```
+
+- `revisions` 由平台指定，固定为“接入前、接入、退出”三个递增整数，首项为 1，后两项不必连续。R 发布、回退在同一接入版本和 epoch 内完成。
+- 每个工具提供本地名、来源 UUID 字段和唯一数据目标。`arguments` 只填其他必填的正整数业务参数，名称必须和 SDK 一致。没有其他参数时写 `{}`。不提供真实行 ID。平台按 `get_stock_items` 或 `get_orders` 选择合成行，自动注入 UUID，再以不存在的 UUID 核对 `missing`。结果码用小写字母开头，后接小写字母、数字或下划线。
+- `expected` 是 A 在现场数据上的预期。`rule.expected` 必须能区别 A 和 B，且与不存在的结果不同。固定 SDK 样例另选两版结果相同的记录。不能从候选运行结果自动填充预期。
+- 仅接入和退出时使用 `"rule": null`，只交前三个文件。允许一个或两个工具，各自填写一组输入输出。双工具会分别签发只选该工具的 PAT 并交叉拒绝。现有 `mcpbiz` 不支持的双工具 R 任务应在接入前阻断。进入完整规则演练必须提交全部六份文件。
+- 新数据目标、字符串或复杂业务参数、写操作和超出两个工具的服务暂不在此隔离配置范围内。走独立的能力或平台演进申请。不要通过自定义脚本、SQL、地址、令牌、任意镜像路径或测试开关绕过入口。
+
+### 7.2 从构建证明装配 A 和 B
+
+两份证明的键必须恰好为 `commit`、`image`、`lock`、`snapshot` 和 `files`。下例供受保护构建任务使用。`$image` 是仓库回读的 `<registry>/<path>:<tag>@sha256:<digest>`，`$hostLock` 指向当前业务 Host 的 `packages.lock.json`，`$sdkFile` 指向这次复验的原始快照，`$payload` 是实际打入应用层的平铺文件目录，`$delivery` 为交付目录，`$slot` 为 `a` 或 `b`。在对应业务提交的仓根执行。
+
+```powershell
+if ($slot -cnotin 'a','b' -or (git status --porcelain --untracked-files=all)) { throw '要求干净提交和有效版本' }
+$files = [ordered]@{}
+foreach ($f in Get-ChildItem -LiteralPath $payload -Force | Sort-Object Name) {
+    if ($f.PSIsContainer -or $f.LinkType) { throw '只接受平铺常规文件' }
+    $files[$f.Name] = 'sha256:' + (Get-FileHash -LiteralPath $f.FullName).Hash.ToLowerInvariant()
+}
+[ordered]@{
+    commit = git rev-parse HEAD
+    image = $image
+    lock = (Get-FileHash -LiteralPath $hostLock).Hash.ToLowerInvariant()
+    snapshot = (Get-FileHash -LiteralPath $sdkFile).Hash.ToLowerInvariant()
+    files = $files
+} | ConvertTo-Json -Depth 4 | Set-Content "$delivery/$slot.json" -Encoding utf8NoBOM
+```
+
+`files` 必须包含一个 `<项目>.Domain.dll` 及同前缀的 `<项目>.Host.dll`，逐文件记录 `sha256:` 开头的小写摘要。A、B 文件集合相同，只能改变领域程序集。其他两个摘要字段用 64 位小写十六进制，不带前缀。镜像构建方还须独立核验基础层、运行入口、制品来源和实际推送内容。校验程序核对受信证明之间的一致性，无法替代签名和审批。
+
+交付完成后，业务团队只需接收批准摘要、隔离运行回执及退出证明。平台操作见 [通用自动化验收手册](业务MCP契约驱动自动化验收.md)。外发演练包中的业务指南可单独使用，不需要平台工具源码。
+
 ### 资源预算是准入条件
 
 当前 `read-v1` 的每服务常规副本为 1，滚动时最多增加 1。每 Pod 并发 1、每用户每分钟 12 次，业务主容器上限 1 CPU 和 512 MiB。全部工具共享预算。边车委托读取并发 1，连接超时 2 秒、读取空闲超时 8 秒，禁用代理重试。
@@ -524,7 +598,7 @@ if ((Get-FileHash partner.json).Hash -ne (Get-FileHash "$env:MCP_CATALOG_OUTPUT/
 请平台在隔离环境确认下面四点。任何一项缺失都要写入工单，业务方不自行修补底座。
 
 1. 试点空间有独立名称与 UID，平台持有已批准的镜像锁、拉取身份和测试数据安装包。先离线核对所需 SQL、身份夹具、基础配置和依赖是否齐备。半初始化的空间不能充当干净起点。
-2. 已按实际服务名、工具数、scope、结果白名单、审计映射和测试记录参数化验收脚本。比较**完整服务集合**，工具清单按规范排序。不能照抄双工具示例的数组顺序、工具数、撤出清单或 revision。
+2. 使用第 7 节的机器可读交付目录运行通用流程。检查回执中的服务集合、工具清单、审计映射、目录前序和撤出清单，禁止为新业务复制、渲染或修改脚本。
 3. 登记前预留滚动容量。平台在 R 起点冻结共享资源、真实运行镜像、非目标 Pod UID、重启数、部署规格、授权和目录。资源配额若需调整，必须在基线采集前另行审批，不能在 R 切换中调整。
 4. 准备一条能区分 A 与 B 的现场记录。先证明同一用户能按授权看到该记录。用只选目标工具的同一枚有效 PAT 重复调用，记录 A、B、回退 A 的预期和实测。另用有权的对照身份，在两次部署各自的开始与结束时间之内完成通用读取和非目标业务调用，留存时间戳。只测切换前后不能证明切换期间可用。
 
@@ -607,4 +681,4 @@ SDK 与检查器版本 / 包锁摘要 / 能力映射 / 快照 SHA-256
 回退目标及回执 / 退出与残留检查 / 阻塞项 / 最终签收意见
 ```
 
-下列链接供项目文档站内查阅，独立交付包可跳过。参见 [F4 实施与验收](业务MCP定开框架-F4实施与验收.md)、[F0～F3 实施与验收](业务MCP定开框架-F0-F3实施与验收.md) 和 [v1.1 技术方案](业务MCP定开框架与NuGet契约化改造技术方案-v1.1.md)。另见 [Carton 跨 AI 黑盒验收](业务MCP定开接入指南-Carton黑盒验收.md)。这些材料不属于业务仓的构建依赖。
+下列链接供项目文档站内查阅，独立交付包可跳过。参见 [F4 实施与验收](业务MCP定开框架-F4实施与验收.md)、[F0～F3 实施与验收](业务MCP定开框架-F0-F3实施与验收.md) 和 [v1.1 技术方案](业务MCP定开框架与NuGet契约化改造技术方案-v1.1.md)。另见 [Carton 跨 AI 黑盒验收](业务MCP定开接入指南-Carton黑盒验收.md) 和 [Ration 契约自动化验收](业务MCP契约驱动自动化验收-Ration报告.md)。这些材料不属于业务仓的构建依赖。
