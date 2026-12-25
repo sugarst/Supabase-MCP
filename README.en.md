@@ -23,7 +23,7 @@ dotnet restore GenericMcp.slnx --locked-mode
 dotnet test GenericMcp.slnx -c Release --no-restore
 ```
 
-The phase two candidate uses .NET 10 delegation and PostgreSQL for shared identity state. See the [isolated k3s walkthrough](docs/第二阶段增强-k3s隔离验证与交付.md) and [functional acceptance report](docs/第二阶段增强-功能闭环验收.md). Read-only access and optional writes were tested separately with synthetic accounts. The live endpoint, HS256 and read-only defaults are unchanged. The [30-minute report](docs/第二阶段增强-30分钟压测报告.md) covers an earlier build. Performance and soak tests were excluded from this run.
+The development k3s gateway now uses .NET 10 delegation with PostgreSQL-backed sessions. Sign in to `mcp-pilot` using the `desktop` client and PKCE S256. Link your Supabase account via `POST /pilot/link` and use the same access token for `/mcp`. The development gateway supports token rotation for the same Keycloak session with a 30-minute idle timeout and an eight-hour binding limit. The optional local WorkBuddy connector renews tokens on demand. The `master` realm is for platform administration. See the [access and login guide](docs/access.md), [isolated k3s walkthrough](docs/第二阶段增强-k3s隔离验证与交付.md) and [functional acceptance report](docs/第二阶段增强-功能闭环验收.md). The live gateway remains read-only. The [30-minute report](docs/第二阶段增强-30分钟压测报告.md) covers an earlier build.
 
 ## Connect a Supabase project
 
@@ -35,6 +35,6 @@ The phase two candidate uses .NET 10 delegation and PostgreSQL for shared identi
 
 The direct host and the experimental gateway are separate deployment profiles. The [k3s templates](deploy/k3s/README.md) contain placeholders and enable role-controlled extensions. Review every value before deploying. Writing requires explicit confirmation and database policies. Never retry an uncertain write automatically.
 
-The [order sample](samples/OrderMcp) consumes GenericMcp.Core as a package. The main solution does not run its tests. Follow the [two-solution build](docs/第二阶段-隔离原型与验收.md) and [gateway lab](docs/第二阶段-P1工程治理与隔离验收.md) instructions. The lab uses a privileged disposable node. The [target k3s deployment](docs/第二阶段-k3s灰度验收.md) now serves the read-only gateway at `/mcp` only. Clients need Keycloak authentication and Supabase account linking. Desktop-client acceptance remains pending.
+The [order sample](samples/OrderMcp) consumes GenericMcp.Core as a package. The main solution does not run its tests. Follow the [two-solution build](docs/第二阶段-隔离原型与验收.md) and [gateway lab](docs/第二阶段-P1工程治理与隔离验收.md) instructions. The lab uses a privileged disposable node. The [target k3s deployment](docs/access.md) now serves the read-only gateway at `/mcp` only. Clients need Keycloak authentication and Supabase account linking. Desktop-client acceptance remains pending.
 
 The optional documentation site builds locally with `npm --prefix site ci` and `npm --prefix site test`. See [third-party notices](THIRD_PARTY_NOTICES.md) before redistributing builds.

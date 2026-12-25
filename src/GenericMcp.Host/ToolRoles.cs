@@ -1,5 +1,6 @@
 using GenericMcp.Core;
 using GenericMcp.Core.Auth;
+using GenericMcp.Tools;
 using Microsoft.Extensions.Options;
 using Npgsql;
 
@@ -84,5 +85,29 @@ internal static class ToolAuthorization
             "auth_list_users" => admin && features.CanListUsers(principal),
             _ => false
         };
+    }
+}
+
+// Project the same registered tools and authorization rules as tools/list. Never infer
+// a capability from a table flag alone, or from a method that was not generated.
+internal sealed class CatalogPermissions(IServiceProvider services, FeatureOptions features,
+    IReadOnlyDictionary<string, (string Name, bool Write)> tables) : ITablePermissions
+{
+    public async Task<TablePermissions> ResolveAsync(TableInfo table, AuthenticatedPrincipal principal, CancellationToken ct)
+    {
+        var roles = features.Extended && features.Crud.Write && table.AllowWrite
+            ? await ToolAuthorization.ResolveAsync(services, principal, ct)
+            : ToolRoles.Reader;
+
+        bool Allowed(string name, bool write) =>
+            tables.TryGetValue(name, out var tool) && tool.Name == table.Name && tool.Write == write &&
+            (!write || (features.Crud.Write && table.AllowWrite)) &&
+            ToolAuthorization.Allows(name, roles, features, principal, tables);
+
+        return new(table.AllowWrite,
+            tables.Keys.Any(name => Allowed(name, false)),
+            Allowed("insert_" + table.Name, true),
+            Allowed("update_" + table.Name, true),
+            Allowed("delete_" + table.Name, true));
     }
 }

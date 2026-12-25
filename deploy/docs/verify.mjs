@@ -16,7 +16,10 @@ globalThis.fetch = async input => {
       const chunks = [];
       res.on('data', chunk => chunks.push(chunk));
       res.on('error', reject);
-      res.on('end', () => resolve(new Response(Buffer.concat(chunks), { status: res.statusCode })));
+      res.on('end', () => {
+        const body = chunks.length ? Buffer.concat(chunks) : null;
+        resolve(new Response(body, { status: res.statusCode }));
+      });
     });
     req.setTimeout(10000, () => req.destroy(new Error('Gateway timeout')));
     req.on('error', reject);
@@ -26,13 +29,14 @@ globalThis.fetch = async input => {
 // Gateway configuration can propagate after the workload becomes ready.
 const local = file => readFileSync(new URL('../../site/dist-gateway/' + file, import.meta.url));
 for (let retry = 0; ; retry++) {
-  const home = await fetch('/docs/');
-  if (home.ok && local('index.html').equals(Buffer.from(await home.arrayBuffer()))) break;
-  assert(retry < 15, 'Published homepage differs from candidate');
+  const matches = await Promise.all(['index.html', 'pagefind/pagefind-entry.json'].map(async file => {
+    const response = await fetch(file === 'index.html' ? '/docs/' : '/docs/' + file);
+    return response.ok && local(file).equals(Buffer.from(await response.arrayBuffer()));
+  }));
+  if (matches.every(Boolean)) break;
+  assert(retry < 15, 'Published homepage or search index differs from candidate');
   await delay(2000);
 }
-const meta = await fetch('/docs/pagefind/pagefind-entry.json');
-assert(local('pagefind/pagefind-entry.json').equals(Buffer.from(await meta.arrayBuffer())));
 const pages = globSync('**/index.html', { cwd: new URL('../../site/dist-gateway/', import.meta.url) });
 for (const file of pages) {
   const path = file.replaceAll('\\', '/');
@@ -43,7 +47,7 @@ for (const file of pages) {
 console.log('Matched', pages.length, 'published pages to the candidate.');
 const index = createInstance({ basePath: origin + '/docs/pagefind/', baseUrl: '/docs/' });
 await index.init();
-for (const term of ['身份委托', '新增暴露表', 'get_orders']) {
+for (const term of ['Keycloak', 'reverify', '身份委托', '新增暴露表', 'get_orders']) {
   const { results } = await index.search(term);
   const { url } = await results[0].data();
   const path = new URL(url, origin).pathname;
@@ -51,7 +55,7 @@ for (const term of ['身份委托', '新增暴露表', 'get_orders']) {
   assert.equal((await fetch(path)).status, 200, path);
   console.log(term, decodeURI(path));
 }
-for (const [path, status] of [['/healthz', 200], ['/mcp', 401], ['/extended/mcp', 404]]) {
+for (const [path, status] of [['/healthz', 204], ['/mcp', 401], ['/pilot/mcp', 404], ['/extended/mcp', 404]]) {
   assert.equal((await fetch(path)).status, status, path);
 }
 console.log('Verified', origin + '/docs/', 'and original MCP routes.');

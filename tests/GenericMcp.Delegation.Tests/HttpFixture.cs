@@ -40,14 +40,14 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     internal Func<CancellationToken, Task>? OnForward;
     internal HttpClient Client { get; private set; } = null!;
 
-    private HttpFixture()
+    private HttpFixture(bool renew)
     {
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.UseUrls("http://127.0.0.1:0").ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 65536);
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["ISSUER"] = Issuer, ["RESOURCE"] = Gateway, ["GATEWAY"] = Gateway,
+            ["RENEW_SESSIONS"] = renew.ToString(), ["ISSUER"] = Issuer, ["RESOURCE"] = Gateway, ["GATEWAY"] = Gateway,
             ["GENERIC"] = "https://generic.invalid/mcp", ["AUTH_URL"] = "https://auth.invalid",
             ["WEB_CLIENT"] = "desktop", ["EXCHANGE_CLIENT"] = "exchange", ["WORKLOAD_KEY"] = proof,
             ["ANON_KEY"] = Key(), ["EXCHANGE_SECRET"] = Key(), ["SEAL_KEY"] = Key(), ["ENABLE_MRTR"] = "true",
@@ -62,9 +62,9 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
         app.Run(DelegationEndpoint.Create(app));
     }
 
-    internal static async Task<HttpFixture> Start()
+    internal static async Task<HttpFixture> Start(bool renew = false)
     {
-        var f = new HttpFixture();
+        var f = new HttpFixture(renew);
         await f.app.StartAsync(Ct);
         f.Client = new HttpClient(new HttpClientHandler { UseProxy = false })
             { BaseAddress = new Uri(f.app.Urls.Single()), Timeout = TimeSpan.FromSeconds(10) };
@@ -90,7 +90,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
             case Issuer + "/protocol/openid-connect/token/introspect":
                 var token = QueryHelpers.ParseQuery(await req.Content!.ReadAsStringAsync(ct))["token"].ToString();
                 return Json(new { active = Active && token != "invalid", iss = Issuer, azp = "desktop",
-                    aud = new[] { Gateway, "exchange" }, sub = token == "alice" ? Subject : "other", sid = Sid,
+                    aud = new[] { Gateway, "exchange" }, sub = token is "alice" or "refreshed" ? Subject : "other", sid = Sid,
                     exp = Expired ? now - 1 : now + 300, scope = Scope, pilot = "enabled", writer = Writer ? "enabled" : "" });
             case Issuer + "/protocol/openid-connect/token":
                 var claims = new { iss = Issuer, azp = "exchange", aud = "order-mcp", sub = Subject,
@@ -99,10 +99,10 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
             case "https://auth.invalid/token?grant_type=password":
                 if (await req.Content!.ReadFromJsonAsync<Proof>(ct) != LinkBody)
                     return new HttpResponseMessage(HttpStatusCode.BadRequest);
-                return Json(new { access_token = "data-only", expires_at = now + 300 });
+                return Json(new { access_token = "data-only", expires_at = now + 300, refresh_token = Key() });
             case "https://auth.invalid/user" when req.Headers.Authorization?.Parameter == "data-only":
                 return Json(new { role = "authenticated", id = "account", app_metadata = new { tenant_id = Tenant } });
-            case Gateway when req.Headers.Authorization?.Parameter == "alice":
+            case Gateway when req.Headers.Authorization?.Parameter is "alice" or "refreshed":
                 Interlocked.Increment(ref Forwarded);
                 if (OnForward != null) await OnForward(ct);
                 if (req.Headers.TryGetValues("X-Generic-Grant", out var values))
@@ -124,7 +124,8 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
         }
     }
 
-    internal Task<string> Redeem(object call, string peer = "order", string? key = null, string? subject = null)
+    internal bool? LastReadOnly { get; private set; }
+    internal async Task<string> Redeem(object call, string peer = "order", string? key = null, string? subject = null)
     {
         var req = new DefaultHttpContext().Request;
         req.Path = peer == "gateway" ? "/generic" : "/mcp";
@@ -135,7 +136,9 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
             req.Headers["X-Order-Subject"] = subject ?? Subject;
             req.Headers["X-Order-Workload"] = key ?? proof;
         }
-        return app.Services.GetRequiredService<Delegation>().Redeem(req, JsonSerializer.SerializeToElement(call), peer, Ct);
+        var data = await app.Services.GetRequiredService<Delegation>().Redeem(req, JsonSerializer.SerializeToElement(call), peer, Ct);
+        LastReadOnly = data.ReadOnly;
+        return data.Access;
     }
 
     // Keep only the rows touched by these single-login tests. Unknown operations must fail.

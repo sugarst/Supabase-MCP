@@ -22,7 +22,7 @@ configMapGenerator:
       - GATEWAY=https://gateway:8443/mcp
       - GENERIC=https://generic:8443/mcp
       - ENABLE_MRTR=false
-      - RENEW_SESSIONS=false
+      - RENEW_SESSIONS=true
       - PERMITS_PER_MINUTE=60
     files:
       - RULES=rules.json

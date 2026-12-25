@@ -54,6 +54,7 @@ internal static class McpEndpoints
                 Add(typeof(SupabaseTools).GetMethod(nameof(SupabaseTools.AuthListUsers))!);
         }
 
+        services.AddScoped<ITablePermissions>(sp => new CatalogPermissions(sp, features, tables));
         services.AddMcpServer()
             .WithHttpTransport(options => options.Stateless = true)
             .WithTools<DiscoveryTools>()
