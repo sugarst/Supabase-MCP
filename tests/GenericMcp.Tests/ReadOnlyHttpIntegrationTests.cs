@@ -18,6 +18,85 @@ namespace GenericMcp.Tests;
 
 public sealed class ReadOnlyHttpIntegrationTests
 {
+    // Exercise production registration, HTTP filters and serialization with a synthetic data source.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CatalogSnapshotOfReadTools(bool extended)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var features = new FeatureOptions { Extended = extended };
+        var row = new GenericMcp.Tools.Generated.Models.OrdersRow
+        {
+            Id = Guid.Parse("11111111-1111-4111-8111-111111111111"),
+            UserId = Guid.Parse("22222222-2222-4222-8222-222222222222"),
+            TenantId = "fixture", CreatedAt = DateTime.UnixEpoch, Amount = 12.50m, Status = "paid"
+        };
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddScoped<ICurrentPrincipalAccessor, HttpCurrentPrincipalAccessor>();
+        builder.Services.AddSingleton<IAuthProvider, TestAuth>();
+        builder.Services.AddSingleton<IToolRoleStore>(new TestRoles());
+        builder.Services.AddSingleton<ISchemaIntrospector>(new ToggleSchema { Writable = true, Sample = true });
+        var gateway = new GeneratedToolsTests.FakeTables { Row = row, CountResult = 1 };
+        builder.Services.AddSingleton<IPostgrestTableGateway>(gateway);
+        builder.Services.AddSingleton(Options.Create(features));
+        builder.Services.AddSingleton(Options.Create(new RateLimitOptions()));
+        builder.Services.AddSingleton<IAuditSink, LoggingAuditSink>();
+        builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
+        builder.Services.AddSingleton<ToolGuard>();
+        builder.Services.AddToolCatalog(features);
+        await using var app = builder.Build();
+        app.MapAuthenticatedMcp();
+        await app.StartAsync(ct);
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        http.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/event-stream");
+        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "user");
+        using var response = await RequestAsync(http, "tools/list", ct);
+        using var document = await ParseAsync(response, ct);
+        var tools = document.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
+            .OrderBy(t => t.GetProperty("name").GetString(), StringComparer.Ordinal).ToArray();
+        var inputs = new SortedDictionary<string, object>(StringComparer.Ordinal)
+        {
+            ["list_tables"] = new { }, ["list_views"] = new { }, ["describe_table"] = new { tableName = "orders" },
+            ["list_orders"] = new { }, ["get_orders"] = new { id = row.Id },
+            ["count_orders"] = new { }, ["export_orders_csv"] = new { }
+        };
+        Assert.Equal(inputs.Keys, tools.Select(t => t.GetProperty("name").GetString()));
+        var samples = new Dictionary<string, object>();
+        foreach (var (name, arguments) in inputs)
+        {
+            using var call = await RequestAsync(http, "tools/call", ct, new { name, arguments });
+            using var result = await ParseAsync(call, ct);
+            Assert.False(IsError(result.RootElement), name);
+            var block = Assert.Single(result.RootElement.GetProperty("result").GetProperty("content").EnumerateArray());
+            Assert.Equal("text", block.GetProperty("type").GetString());
+            var text = block.GetProperty("text").GetString()!;
+            object[] rejectedArguments = name switch
+            {
+                "list_orders" => [new { limit = 0 }, new { limit = 1001 }, new { offset = -1 }],
+                "export_orders_csv" => [new { limit = 0 }, new { limit = 1001 }],
+                _ => []
+            };
+            var reads = gateway.ReadCalls;
+            foreach (var invalid in rejectedArguments)
+            {
+                using var denied = await RequestAsync(http, "tools/call", ct, new { name, arguments = invalid });
+                using var error = await ParseAsync(denied, ct);
+                Assert.True(IsError(error.RootElement), name);
+                Assert.Equal(reads, gateway.ReadCalls);
+            }
+            samples.Add(name, new { arguments, text, rejectedArguments });
+        }
+        if (Environment.GetEnvironmentVariable("MCP_CATALOG_OUTPUT") is { Length: > 0 } output)
+        {
+            Directory.CreateDirectory(output);
+            await File.WriteAllTextAsync(Path.Combine(output, extended ? "generic-extended.json" : "generic.json"),
+                JsonSerializer.Serialize(new { tools, samples }), ct);
+        }
+    }
+
     [Theory]
     [InlineData("review", "schema", true)]
     [InlineData("generic", "schema", false)]
@@ -246,15 +325,23 @@ public sealed class ReadOnlyHttpIntegrationTests
     {
         public bool Exposed { get; set; } = true;
         public bool Writable { get; set; }
+        public bool Sample { get; init; }
+        private ColumnInfo[] Columns => !Sample ? [] :
+        [
+            new("id", "uuid", false, true, null), new("user_id", "uuid", false, false, null),
+            new("tenant_id", "text", true, false, null), new("status", "text", false, false, null),
+            new("amount", "numeric", false, false, null),
+            new("created_at", "timestamp with time zone", false, false, null)
+        ];
 
         public Task<IReadOnlyList<TableInfo>> ListTablesAsync(CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<TableInfo>>(Exposed ? [new("public", "orders", null, [], Writable)] : []);
+            Task.FromResult<IReadOnlyList<TableInfo>>(Exposed ? [new("public", "orders", null, Columns, Writable)] : []);
 
         public Task<TableInfo?> DescribeTableAsync(string tableName, CancellationToken ct = default) =>
-            Task.FromResult<TableInfo?>(Exposed && tableName == "orders" ? new("public", "orders", null, [], Writable) : null);
+            Task.FromResult<TableInfo?>(Exposed && tableName == "orders" ? new("public", "orders", null, Columns, Writable) : null);
 
         public Task<IReadOnlyList<string>> ListViewsAsync(CancellationToken ct = default) =>
-            Task.FromResult<IReadOnlyList<string>>([]);
+            Task.FromResult<IReadOnlyList<string>>(Sample ? ["fixture_view"] : []);
     }
 
     private const string DirectoryId = "11111111-1111-1111-1111-111111111111";

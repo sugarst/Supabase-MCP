@@ -23,6 +23,8 @@ jobs:
   verify:
     name: verify
     runs-on: ubuntu-24.04
+    env:
+      MCP_CATALOG_OUTPUT: ${{ github.workspace }}/artifacts/catalog
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -48,6 +50,11 @@ jobs:
           dotnet test samples/OrderMcp/OrderMcp.slnx -c Release --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
           python3 tools/licenses.py > "$RUNNER_TEMP/licenses.csv"
           diff -u third-party.csv "$RUNNER_TEMP/licenses.csv"
+      - name: Compare the frozen MCP catalog with SDK and deployment contracts
+        run: |
+          npm --prefix tools/GenericMcp.Catalog ci --ignore-scripts --no-fund --no-audit
+          node tools/GenericMcp.Catalog/check.mjs
+          node --test tools/GenericMcp.Catalog/catalog.test.mjs
       - name: Publish delegation and test release safeguards
         run: |
           node --test tests/k3s/gate.test.mjs tests/k3s/order-contract.test.mjs tests/k3s/workbuddy.test.mjs

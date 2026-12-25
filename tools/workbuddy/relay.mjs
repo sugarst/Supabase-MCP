@@ -8,6 +8,8 @@ import { pathToFileURL } from 'node:url';
 const reads = new Set(['generic__list_tables', 'generic__list_views', 'generic__describe_table',
   'generic__get_orders', 'generic__list_orders', 'generic__count_orders',
   'generic__export_orders_csv', 'order__check_order']);
+// Offline contract checks inspect the same set used for forwarding, never a mutable reference.
+export function readOnlyTools() { return [...reads]; }
 const random = () => randomBytes(32).toString('base64url');
 const accept = 'application/json, text/event-stream';
 const reject = status => { throw Object.assign(new Error('Request rejected'), { status }); };

@@ -75,14 +75,7 @@ builder.Services.AddHttpClient<GenericOrdersClient>(http =>
         http.DefaultRequestHeaders.Add("X-Order-Workload", workloadKey);
     })
     .ConfigurePrimaryHttpMessageHandler(WorkloadHandler);
-builder.Services.AddMcpServer().WithHttpTransport(o => o.Stateless = true)
-    .WithTools<OrderTools>()
-    .WithRequestFilters(f => f.AddCallToolFilter(next => (context, ct) =>
-    {
-        if (context.Params.Arguments?.Keys.Any(k => k is not ("orderId" or "expectedAmount" or "expectedStatus")) == true)
-            throw new McpProtocolException("Unexpected comparison field.", McpErrorCode.InvalidParams);
-        return next(context, ct);
-    }));
+OrderCatalog.Register(builder.Services);
 var app = builder.Build();
 app.Use(async (context, next) =>
 {
@@ -131,5 +124,20 @@ internal sealed class OrderTools(IHttpContextAccessor http, GenericOrdersClient 
             return JsonSerializer.Serialize(new { result = result.Result, differences = result.Differences,
                 @checked = result.Checked, traceId = Activity.Current?.TraceId.ToString() });
         }, ct);
+    }
+}
+
+internal static class OrderCatalog
+{
+    internal static void Register(IServiceCollection services)
+    {
+        services.AddMcpServer().WithHttpTransport(o => o.Stateless = true)
+            .WithTools<OrderTools>()
+            .WithRequestFilters(f => f.AddCallToolFilter(next => (context, ct) =>
+            {
+                if (context.Params.Arguments?.Keys.Any(k => k is not ("orderId" or "expectedAmount" or "expectedStatus")) == true)
+                    throw new McpProtocolException("Unexpected comparison field.", McpErrorCode.InvalidParams);
+                return next(context, ct);
+            }));
     }
 }

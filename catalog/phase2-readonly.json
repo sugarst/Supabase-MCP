@@ -1,0 +1,468 @@
+{
+  "$schema": "./registry.schema.json",
+  "profile": "phase2-readonly-v1",
+  "entryScope": "generic.read",
+  "services": {
+    "generic": {
+      "path": "/generic",
+      "forwardHeaders": [
+        {
+          "name": "X-Generic-Grant"
+        }
+      ],
+      "gatewayScope": "generic.read",
+      "requiredClaims": {}
+    },
+    "order": {
+      "path": "/mcp",
+      "forwardHeaders": [
+        {
+          "name": "X-Order-Token",
+          "backendHeader": "Authorization"
+        }
+      ],
+      "gatewayScope": "order.check",
+      "requiredClaims": {
+        "pilot": "enabled"
+      },
+      "audience": "order-mcp",
+      "auditPath": "/internal/order-audit"
+    }
+  },
+  "tools": [
+    {
+      "publicName": "generic__count_orders",
+      "service": "generic",
+      "contractVersion": 1,
+      "operation": "row.count",
+      "resource": "public.orders",
+      "retryOnSession404": true,
+      "sdk": {
+        "name": "count_orders",
+        "description": "统计 orders 表当前用户可见的记录数（受 RLS 约束）。订单表：记录客户下单信息",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "resultEncoding": "json-text",
+      "sample": {
+        "arguments": {},
+        "result": {
+          "count": 1
+        }
+      },
+      "rejectedArguments": []
+    },
+    {
+      "publicName": "generic__describe_table",
+      "service": "generic",
+      "contractVersion": 1,
+      "operation": "metadata",
+      "resource": "public",
+      "retryOnSession404": true,
+      "sdk": {
+        "name": "describe_table",
+        "description": "查看字段、类型、注释、主键和当前身份的工具权限。TableAllowWrite 仅表示表配置，CanRead/CanInsert/CanUpdate/CanDelete 表示可用工具，行级访问仍受 RLS 和写入确认约束。未暴露的表返回 null。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "tableName": {
+              "description": "表名，不含 schema 前缀",
+              "type": "string"
+            }
+          },
+          "required": [
+            "tableName"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "resultEncoding": "json-text",
+      "sample": {
+        "arguments": {
+          "tableName": "orders"
+        },
+        "result": {
+          "Schema": "public",
+          "Name": "orders",
+          "Comment": null,
+          "Columns": [
+            {
+              "Name": "id",
+              "DataType": "uuid",
+              "IsNullable": false,
+              "IsPrimaryKey": true,
+              "Comment": null
+            },
+            {
+              "Name": "user_id",
+              "DataType": "uuid",
+              "IsNullable": false,
+              "IsPrimaryKey": false,
+              "Comment": null
+            },
+            {
+              "Name": "tenant_id",
+              "DataType": "text",
+              "IsNullable": true,
+              "IsPrimaryKey": false,
+              "Comment": null
+            },
+            {
+              "Name": "status",
+              "DataType": "text",
+              "IsNullable": false,
+              "IsPrimaryKey": false,
+              "Comment": null
+            },
+            {
+              "Name": "amount",
+              "DataType": "numeric",
+              "IsNullable": false,
+              "IsPrimaryKey": false,
+              "Comment": null
+            },
+            {
+              "Name": "created_at",
+              "DataType": "timestamp with time zone",
+              "IsNullable": false,
+              "IsPrimaryKey": false,
+              "Comment": null
+            }
+          ],
+          "Permissions": {
+            "TableAllowWrite": true,
+            "CanRead": true,
+            "CanInsert": false,
+            "CanUpdate": false,
+            "CanDelete": false
+          }
+        }
+      },
+      "rejectedArguments": []
+    },
+    {
+      "publicName": "generic__export_orders_csv",
+      "service": "generic",
+      "contractVersion": 1,
+      "operation": "row.export",
+      "resource": "public.orders",
+      "retryOnSession404": true,
+      "sdk": {
+        "name": "export_orders_csv",
+        "description": "把 orders 表导出为 CSV 文本（受 RLS 约束）。订单表：记录客户下单信息",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "default": 1000
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "resultEncoding": "csv-text",
+      "sample": {
+        "arguments": {},
+        "result": "id,user_id,tenant_id,status,amount,created_at\r\n11111111-1111-4111-8111-111111111111,22222222-2222-4222-8222-222222222222,fixture,paid,12.50,1970-01-01T00:00:00.0000000Z\r\n"
+      },
+      "rejectedArguments": [
+        {
+          "limit": 0
+        },
+        {
+          "limit": 1001
+        }
+      ]
+    },
+    {
+      "publicName": "generic__get_orders",
+      "service": "generic",
+      "contractVersion": 1,
+      "operation": "row.get",
+      "resource": "public.orders",
+      "retryOnSession404": true,
+      "sdk": {
+        "name": "get_orders",
+        "description": "按主键 id 获取 orders 表单条记录（受 RLS 约束）。订单表：记录客户下单信息",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "resultEncoding": "json-text",
+      "sample": {
+        "arguments": {
+          "id": "11111111-1111-4111-8111-111111111111"
+        },
+        "result": {
+          "id": "11111111-1111-4111-8111-111111111111",
+          "user_id": "22222222-2222-4222-8222-222222222222",
+          "tenant_id": "fixture",
+          "status": "paid",
+          "amount": 12.5,
+          "created_at": "1970-01-01T00:00:00Z"
+        }
+      },
+      "rejectedArguments": []
+    },
+    {
+      "publicName": "generic__list_orders",
+      "service": "generic",
+      "contractVersion": 1,
+      "operation": "row.list",
+      "resource": "public.orders",
+      "retryOnSession404": true,
+      "sdk": {
+        "name": "list_orders",
+        "description": "列出 orders 表记录（受 RLS 约束）。订单表：记录客户下单信息",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "limit": {
+              "type": "integer",
+              "default": 20
+            },
+            "offset": {
+              "type": "integer",
+              "default": 0
+            },
+            "id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid",
+              "default": null
+            },
+            "userId": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid",
+              "default": null
+            },
+            "tenantId": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "status": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "amount": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "default": null
+            },
+            "createdAt": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time",
+              "default": null
+            }
+          }
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "resultEncoding": "json-text",
+      "sample": {
+        "arguments": {},
+        "result": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "user_id": "22222222-2222-4222-8222-222222222222",
+            "tenant_id": "fixture",
+            "status": "paid",
+            "amount": 12.5,
+            "created_at": "1970-01-01T00:00:00Z"
+          }
+        ]
+      },
+      "rejectedArguments": [
+        {
+          "limit": 0
+        },
+        {
+          "limit": 1001
+        },
+        {
+          "offset": -1
+        }
+      ]
+    },
+    {
+      "publicName": "generic__list_tables",
+      "service": "generic",
+      "contractVersion": 1,
+      "operation": "metadata",
+      "resource": "public",
+      "retryOnSession404": true,
+      "sdk": {
+        "name": "list_tables",
+        "description": "列出当前允许暴露的数据库表及其注释。仅返回白名单（mcp_exposed_tables）内的表。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "resultEncoding": "json-text",
+      "sample": {
+        "arguments": {},
+        "result": [
+          {
+            "Schema": "public",
+            "Name": "orders",
+            "Comment": null,
+            "ColumnCount": 6
+          }
+        ]
+      },
+      "rejectedArguments": []
+    },
+    {
+      "publicName": "generic__list_views",
+      "service": "generic",
+      "contractVersion": 1,
+      "operation": "metadata",
+      "resource": "public",
+      "retryOnSession404": true,
+      "sdk": {
+        "name": "list_views",
+        "description": "列出白名单内允许暴露的视图。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {}
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "resultEncoding": "json-text",
+      "sample": {
+        "arguments": {},
+        "result": [
+          "fixture_view"
+        ]
+      },
+      "rejectedArguments": []
+    },
+    {
+      "publicName": "order__check_order",
+      "service": "order",
+      "contractVersion": 1,
+      "operation": "business.read",
+      "resource": "public.orders",
+      "retryOnSession404": true,
+      "delegation": {
+        "target": "get_orders",
+        "from": "orderId",
+        "to": "id",
+        "maxUses": 1
+      },
+      "sdk": {
+        "name": "check_order",
+        "description": "核对本人一笔订单的金额和状态。至少给出一个预期值，金额为十进制字符串。",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "orderId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "expectedAmount": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            },
+            "expectedStatus": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "default": null
+            }
+          },
+          "required": [
+            "orderId"
+          ]
+        },
+        "annotations": {
+          "readOnlyHint": true
+        }
+      },
+      "resultEncoding": "json-text",
+      "sample": {
+        "arguments": {
+          "orderId": "11111111-1111-4111-8111-111111111111",
+          "expectedAmount": "12.50",
+          "expectedStatus": "paid"
+        },
+        "result": {
+          "result": "match",
+          "differences": [],
+          "checked": [
+            "amount",
+            "status"
+          ],
+          "traceId": "<traceId>"
+        }
+      },
+      "rejectedArguments": [
+        {
+          "orderId": "11111111-1111-4111-8111-111111111111"
+        },
+        {
+          "orderId": "11111111-1111-4111-8111-111111111111",
+          "expectedAmount": "1.001"
+        },
+        {
+          "orderId": "11111111-1111-4111-8111-111111111111",
+          "expectedStatus": "unknown"
+        },
+        {
+          "orderId": "00000000-0000-0000-0000-000000000000",
+          "expectedStatus": "paid"
+        }
+      ]
+    }
+  ]
+}

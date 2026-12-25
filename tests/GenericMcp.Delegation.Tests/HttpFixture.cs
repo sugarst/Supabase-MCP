@@ -33,6 +33,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     internal string Sid = "login";
     internal string Scope = "generic.read order.check generic.write";
     internal bool Writer;
+    internal bool Pilot = true;
     internal bool Active = true;
     internal bool Expired;
     internal string? Reference;
@@ -51,7 +52,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
             ["GENERIC"] = "https://generic.invalid/mcp", ["AUTH_URL"] = "https://auth.invalid",
             ["WEB_CLIENT"] = "desktop", ["EXCHANGE_CLIENT"] = "exchange", ["WORKLOAD_KEY"] = proof,
             ["ANON_KEY"] = Key(), ["EXCHANGE_SECRET"] = Key(), ["SEAL_KEY"] = Key(), ["ENABLE_MRTR"] = "true",
-            ["RULES"] = """[{"service":"order","audience":"order-mcp","scope":"order.check","tool":"order__check_order","from":"orderId","target":"get_orders"}]"""
+            ["RULES"] = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "phase2-rules.json"))
         }).Build();
         var cfg = new Settings(config);
         cfg.Validate();
@@ -91,7 +92,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                 var token = QueryHelpers.ParseQuery(await req.Content!.ReadAsStringAsync(ct))["token"].ToString();
                 return Json(new { active = Active && token != "invalid", iss = Issuer, azp = "desktop",
                     aud = new[] { Gateway, "exchange" }, sub = token is "alice" or "refreshed" ? Subject : "other", sid = Sid,
-                    exp = Expired ? now - 1 : now + 300, scope = Scope, pilot = "enabled", writer = Writer ? "enabled" : "" });
+                    exp = Expired ? now - 1 : now + 300, scope = Scope, pilot = Pilot ? "enabled" : "", writer = Writer ? "enabled" : "" });
             case Issuer + "/protocol/openid-connect/token":
                 var claims = new { iss = Issuer, azp = "exchange", aud = "order-mcp", sub = Subject,
                     scope = "order.check", exp = now + 50, jti = Key() };
