@@ -448,7 +448,7 @@ def run_client(values, baseline, *, profile='m0', steps=STEPS, handle=control, s
                 proc.kill()
 
 
-def runtime_images():
+def runtime_images(expected=None):
     # Compare running pods to the lock, including both delegation replicas.
     rows = json.loads(lab.k("get", "pods", "-o", "json"))["items"]
     observed = {}
@@ -465,7 +465,7 @@ def runtime_images():
             assert c["ready"] and c["imageID"].endswith(lab.images[key].split("@")[1]), key
             observed[key] = lab.images[key].split("@")[1]
         replicas[name] = replicas.get(name, 0) + 1
-    assert set(observed) == IMAGES and replicas.get("delegation") == 2
+    assert set(observed) == (IMAGES if expected is None else expected) and replicas.get("delegation") == 2
     return observed
 
 

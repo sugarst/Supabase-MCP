@@ -95,12 +95,12 @@ def control(stage, traces, context):
         assert lab.sql("select count(*) from mcp_identity.sessions") == "1"
 
 
-def replicas(digest):
+def replicas(digest, *, immutable=False):
     pods = json.loads(lab.k("get", "pods", "-l", "app=delegation", "-o", "json"))["items"]
     pods = [pod for pod in pods if not pod["metadata"].get("deletionTimestamp")]
     assert len(pods) == 2
     for pod in pods:
-        if lab.ns.startswith("mcp-verify-m3-"):
+        if immutable or lab.ns.startswith("mcp-verify-m3-"):
             assert not pod["spec"].get("initContainers")
             assert any(c["name"] == "delegation" and c["ready"] and c["imageID"].endswith(digest)
                        for c in pod["status"]["containerStatuses"])

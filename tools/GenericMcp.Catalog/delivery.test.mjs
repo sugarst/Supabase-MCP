@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtempSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {tmpdir} from 'node:os';
+import {mkdtempSync,writeFileSync,unlinkSync,rmSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {inputs,inventoryOnly,releases,writeBundle} from './business.mjs';
-import {activation,planDelivery,difference} from './delivery.mjs';
+import {activation,planDelivery,difference,verified} from './delivery.mjs';
 import {output} from './sources.mjs';
 import {implementation} from './implementation.mjs';
 
@@ -136,4 +138,44 @@ test('verified archives retain approved implementations without resurrecting ret
   }
   assert.throws(()=>implementation({directory:fixtures.business[0].request.directory,
     manifest:hash('untrusted')},previous),/trusted digest/);
+});
+
+test('unpacked WorkBuddy default and discovery clients run without a checkout', t=>{
+  const {files}=fixtures.business[1];
+  const dir=mkdtempSync(resolve(tmpdir(),'mcp-delivery-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  writeBundle(dir,files);
+  const expected=hash(files['manifest.json']);
+  verified(dir,expected);
+  const script=`
+    import assert from 'node:assert/strict';
+    import {createBridge,clientPolicy} from './relay.mjs';
+    const origin='https://example.invalid',issuer=origin+'/realms/mcp-pilot',resource=origin+'/mcp';
+    const policy=clientPolicy();
+    assert.equal(policy.tools.length,13);
+    for (const mode of [null,resource]) {
+      const app=createBridge({origin,resource:mode,tokens:{access_token:'synthetic',refresh_token:'test',expires_in:600}});
+      await new Promise(done=>app.server.listen(0,'127.0.0.1',done));
+      assert(app.server.listening);
+      await new Promise(done=>app.server.close(done));
+    }
+    globalThis.fetch=async url=>{
+      if (url===resource) return new Response(null,{status:401});
+      if (url===origin+'/.well-known/oauth-protected-resource/mcp')
+        return Response.json({resource,authorization_servers:[issuer],scopes_supported:['generic.read',...policy.scopes]});
+      assert.equal(url,origin+'/.well-known/oauth-authorization-server/realms/mcp-pilot');
+      return Response.json({issuer,authorization_endpoint:issuer+'/protocol/openid-connect/auth',
+        token_endpoint:issuer+'/protocol/openid-connect/token',code_challenge_methods_supported:['S256'],response_types_supported:['code']});
+    };
+    process.argv=['node','discover.mjs',resource,issuer];
+    await import('./discover.mjs');
+  `;
+  const result=JSON.parse(execFileSync(process.execPath,['--input-type=module','-e',script],
+    {cwd:dir,encoding:'utf8',timeout:15000}));
+  assert.equal(result.resource,'https://example.invalid/mcp');
+  for (const file of ['discover.mjs','oauth.mjs','relay.mjs','Start-WorkBuddy.ps1','workbuddy.json']) {
+    unlinkSync(resolve(dir,file));
+    assert.throws(()=>verified(dir,expected),/unexpected release files/);
+    writeFileSync(resolve(dir,file),files[file],{flag:'wx'});
+  }
 });

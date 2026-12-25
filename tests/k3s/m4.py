@@ -36,10 +36,14 @@ def realm(config):
     config["clients"].append(native)
 
 
-def configure(items):
+def configure(items, *, immutable=False):
     assert lab.ns.startswith("mcp-verify-m4-")
     m3.configure(items)
-    app = m1.overlay(items)
+    if immutable:
+        app, = [c for o in items if o["kind"] == "Deployment"
+                for c in o["spec"]["template"]["spec"]["containers"] if c["name"] == "delegation"]
+    else:
+        app = m1.overlay(items)
     private = rsa.generate_private_key(public_exponent=65537, key_size=3072)
     lab.secret("internal-signing", {"GATEWAY_SIGNING_PEM": private.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()})
@@ -72,14 +76,14 @@ def client_source():
             native + read("tests/k3s/m4-client.mjs"))
 
 
-def verify():
+def verify(*, immutable=False):
     assert lab.ns.startswith("mcp-verify-m4-")
     evidence = OUT / "native.json"
     evidence.write_text('{"status":"pending"}')
-    images = m0.runtime_images()
-    digest = m1.assembly_digest()
+    images = m0.runtime_images(m0.IMAGES | {"inventory"} if immutable else None)
+    digest = images["delegation"] if immutable else m1.assembly_digest()
     gateway_trust()
-    m2.replicas(digest)
+    m2.replicas(digest, immutable=immutable)
     quiet = int(lab.sql("""select greatest(0,ceil(62-extract(epoch from
         (clock_timestamp()-max(received_at)))))::integer from mcp_private.audit_events"""))
     assert 0 <= quiet <= 62
@@ -91,7 +95,7 @@ def verify():
     assert result == dict(anonymous=401, restricted=7, insufficientScope=403, full=8, expired=401, renewed=200,
                           sessionEnded=403, loggedOut=401, rls=True, cancelled=True)
     print("PASS M4 OAuth", result)
-    result.update(namespace=lab.ns, runtimeImages=images, assemblySha256=digest, businessTraces=4)
+    result.update(namespace=lab.ns, runtimeImages=images, assemblySha256=None if immutable else digest, businessTraces=4)
     evidence.write_text(json.dumps(result, indent=2), encoding="utf-8")
 
 

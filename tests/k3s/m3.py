@@ -71,7 +71,7 @@ def configure(items):
                     c["envFrom"].append(dict(secretRef=dict(name=secret)))
 
 
-def browser():
+def browser(*, stock=None):
     # Only loopback listeners, synthetic credentials on stdin and pins for the two disposable leaves.
     from contextlib import ExitStack
     from cryptography import x509
@@ -80,7 +80,7 @@ def browser():
     import hashlib
     import re
     assert lab.ns.startswith(("mcp-verify-m3-", "mcp-verify-m4-"))
-    images = m0.runtime_images()
+    images = m0.runtime_images(m0.IMAGES | {"inventory"} if stock else None)
     # Both suites use the same synthetic actor. Preserve the real production quota.
     quiet = int(lab.sql("""select greatest(0,ceil(62-extract(epoch from
         (clock_timestamp()-max(received_at)))))::integer from mcp_private.audit_events"""))
@@ -109,10 +109,13 @@ def browser():
             raw = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
             return base64.b64encode(hashlib.sha256(raw).digest()).decode()
 
-        pods = m2.replicas(m1.assembly_digest() if lab.ns.startswith("mcp-verify-m4-") else images["delegation"])
+        if stock:
+            pods = m2.replicas(images["delegation"], immutable=True)
+        else:
+            pods = m2.replicas(m1.assembly_digest() if lab.ns.startswith("mcp-verify-m4-") else images["delegation"])
         data = dict(password=lab.read_secret("bootstrap")["admin"], api=forward("deploy/api", 8443),
                     portals=[forward("pod/" + pod["metadata"]["name"], 8081) for pod in pods],
-                    pins=[pin("api"), pin("delegation")])
+                    pins=[pin("api"), pin("delegation")], stock=stock)
         result = subprocess.run(["node", "tests/k3s/m3-browser.mjs"], input=json.dumps(data),
                                 text=True, stdout=subprocess.PIPE, timeout=220, check=True)
         metrics = json.loads(result.stdout)
@@ -125,7 +128,9 @@ def browser():
             from mcp_identity.personal_events where seq>{baseline}
             and action in ('consent','pat_mint','pat_replace','renew','revoke','revoke_all')""") == "t"
         metrics.update(namespace=lab.ns, runtimeImages=images)
-        if lab.ns.startswith("mcp-verify-m4-"):
+        if stock:
+            assert metrics["stockCheck"] and metrics["stockRead"] == metrics["stockExport"] == 403
+        elif lab.ns.startswith("mcp-verify-m4-"):
             metrics["assemblySha256"] = m1.assembly_digest()
         evidence.write_text(json.dumps(metrics, indent=2))
         print("PASS browser, both replicas, one-time display, real MCP, lifecycle and audit")

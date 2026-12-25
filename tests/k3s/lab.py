@@ -128,10 +128,13 @@ def start():
                      {"to":[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"kube-system"}},
                        "podSelector":{"matchLabels":{"k8s-app":"kube-dns"}}}],
                       "ports":[{"protocol":p,"port":53} for p in ["TCP","UDP"]]}]))
-def provision(configure_realm=None):
+def provision(configure_realm=None, *, certificates=None):
     if k("get","secret","bootstrap","--ignore-not-found","-o","name"):
         raise SystemExit("Refusing to regenerate an active lab's credentials")
-    pki()
+    if certificates is None:
+        pki()
+    else:
+        pki(certificates)
     s={name:secrets.token_hex(32) for name in "admin pg hs exchange workload audit correlation runtime seal authdb gateway read auditdb".split()}
     secret("bootstrap",s)
     db=container("db","db",["sh","-ec",'''export PATH=/usr/lib/postgresql/17/bin:/usr/lib/postgresql/15/bin:$PATH

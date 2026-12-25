@@ -114,10 +114,19 @@ async function main() {
   const mint = async label => {
     await click('[data-page=create]');
     await visible('#options input');
-    assert.equal(await page.locator('#options input').count(),8);
+    if (input.stock) {
+      const pairs = await page.locator('#options input').evaluateAll(xs=>xs.map(x=>x.name+'@'+x.value).sort());
+      const expected = ['order__check_order@public.orders','inventory__check_stock@public.stock_items',
+        'generic__export_orders_csv@public.orders'];
+      for (const table of ['orders','stock_items']) {
+        for (const op of ['count_'+table,'get_'+table,'list_'+table,'list_tables','describe_table','list_views'])
+          expected.push('generic__'+op+'@public.'+table);
+      }
+      assert.deepEqual(pairs,expected.sort());
+    } else assert.equal(await page.locator('#options input').count(),8);
     assert(await page.isDisabled('#issue'));
     await page.fill('#mint input[name=name]',label);
-    for (const name of ['generic__list_orders','order__check_order'])
+    for (const name of (input.stock?['inventory__check_stock','order__check_order']:['generic__list_orders','order__check_order']))
       await page.check('#options input[name="' + name + '"]');
     await click('#issue');
     return getValue();
@@ -145,6 +154,31 @@ async function main() {
   statuses.push('tools='+(count?.[1] ?? 'error'));
   assert.equal(count?.[1],'2');
   metrics.tools = 2;
+  if (input.stock) {
+    stage = 'stock scope';
+    const result = await page.evaluate(async ({token,itemId})=>{
+      const headers={authorization:'Bearer '+token,accept:'application/json, text/event-stream',
+        'content-type':'application/json','mcp-protocol-version':'2025-11-25'};
+      let id=0;
+      const send=(method,params)=>fetch('/mcp',{method:'POST',credentials:'omit',headers,
+        body:JSON.stringify({jsonrpc:'2.0',id:method.startsWith('notifications/')?undefined:++id,method,params})});
+      const init=await send('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'stock',version:'1'}});
+      headers['mcp-session-id']=init.headers.get('mcp-session-id');
+      await init.text();
+      await send('notifications/initialized',{});
+      const call=(name,args)=>send('tools/call',{name,arguments:args});
+      const check=await call('inventory__check_stock',{itemId,quantity:2});
+      const raw=await check.text();
+      const rpc=JSON.parse(raw.startsWith('{')?raw:raw.split('\n').find(l=>l.startsWith('data:')).slice(5));
+      const stockCheck=JSON.parse(rpc.result.content[0].text).result==='sufficient';
+      const stockRead=(await call('generic__get_stock_items',{id:itemId})).status;
+      const stockExport=(await call('generic__export_stock_items_csv',{})).status;
+      await fetch('/mcp',{method:'DELETE',headers,credentials:'omit'});
+      return {stockCheck,stockRead,stockExport};
+    },{token:first,itemId:input.stock});
+    assert.deepEqual(result,{stockCheck:true,stockRead:403,stockExport:403});
+    Object.assign(metrics,result);
+  }
   stage = 'secret clearing';
   await close();
   stage = 'rotation';

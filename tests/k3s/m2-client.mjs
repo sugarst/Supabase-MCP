@@ -32,7 +32,7 @@ async function success(r, expected, stage) {
     return expected === 204 ? null : r.json();
 }
 
-async function consent(owner) {
+async function consent(owner, expectedTools=8) {
     const {url} = await success(await api(owner,'authorization/start',{}),200,'start');
     const uri = new URL(url);
     requireOk(uri.origin === 'https://api' && uri.pathname.endsWith('/openid-connect/auth') &&
@@ -53,7 +53,7 @@ async function consent(owner) {
         state === uri.searchParams.get('state') && code && result.searchParams.get('iss') === issuer,'pkce');
     const args = {code,state,...userA};
     const grant = await success(await api(owner,'authorization/complete',args),201,'consent');
-    requireOk(grant.tools.length === 8,'consent-scope');
+    requireOk(grant.tools.length === expectedTools,'consent-scope-'+grant.tools.length);
     return (await api(owner,'authorization/complete',args)).status;
 }
 
