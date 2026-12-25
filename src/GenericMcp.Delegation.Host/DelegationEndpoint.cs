@@ -45,6 +45,7 @@ internal static class DelegationEndpoint
         var service = app.Services.GetRequiredService<Delegation>();
         var auth = app.Services.GetRequiredService<Identity>();
         var http = app.Services.GetRequiredService<IHttpClientFactory>();
+        var signer = cfg.SignGateway ? app.Services.GetRequiredService<GatewayTokens>() : null;
         return async context =>
         {
             var begin = Stopwatch.GetTimestamp();
@@ -73,6 +74,16 @@ internal static class DelegationEndpoint
                     res.StatusCode = 204;
                     return;
                 }
+                if (cfg.Discovery && !redeem && req.Path.Value == OAuthDiscovery.Path)
+                {
+                    Require(req.Method == "GET", 405);
+                    Require(!req.QueryString.HasValue, 404);
+                    await OAuthDiscovery.Metadata(res, cfg, ct);
+                    return;
+                }
+                if (cfg.Discovery && !redeem && req.Path.Value == "/mcp" && !req.QueryString.HasValue &&
+                    req.Method is "GET" or "POST" or "DELETE")
+                    Require(req.Headers.Authorization.Count > 0, 401);
                 if (portal)
                 {
                     await app.Services.GetRequiredService<DeveloperPortal>().Handle(context, ct);
@@ -129,7 +140,7 @@ internal static class DelegationEndpoint
                 {
                     var header = req.Headers.Authorization.ToString();
                     Require(req.Headers.Authorization.Count == 1 && !header.Contains(',') &&
-                        header.StartsWith("Bearer ", StringComparison.Ordinal), 401);
+                        header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase), 401);
                     var token = header[7..];
                     Login user;
                     if (token.StartsWith("mcp_pat_", StringComparison.OrdinalIgnoreCase))
@@ -157,7 +168,7 @@ internal static class DelegationEndpoint
                     else
                     {
                         Require(!handle.StartsWith(PersonalRuntime.Prefix, StringComparison.Ordinal), 404);
-                        user = await auth.Inspect(token, ct);
+                        user = await auth.Inspect(token, ct, management: control);
                     }
                     if (control)
                     {
@@ -204,20 +215,23 @@ internal static class DelegationEndpoint
                             Require(user.Exp > auth.Now && (await store.Get(user, cancel)).Id == session.Id);
                         };
                     }
-                    message.Headers.Authorization = new("Bearer", token);
                     if (personal == null)
                         foreach (var key in new[] { "mcp-session-id", "last-event-id" })
                             if (req.Headers.TryGetValue(key, out var values)) message.Headers.TryAddWithoutValidation(key, values.ToArray());
                     if (req.Method == "POST")
                         decision = await service.Issue(req, message, body, user, token, session, data, accountId, ct);
+                    message.Headers.Authorization = new("Bearer", signer == null ? token : signer.Issue(user, decision, auth.Now));
                 }
                 using var timing = new Instrumentation.Timing(redeem ? "generic" : "gateway");
                 using var client = http.CreateClient("upstream");
                 using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
+                if (signer != null && !redeem && response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                    throw new Rejected(502);
                 res.StatusCode = (int)response.StatusCode;
                 res.ContentType = response.Content.Headers.ContentType?.ToString();
                 foreach (var key in new[] { "mcp-session-id", "mcp-protocol-version", "www-authenticate", "retry-after", "cache-control" })
-                    if ((personal == null || key != "mcp-session-id") && response.Headers.TryGetValues(key, out var v))
+                    if ((personal == null || key != "mcp-session-id") && (signer == null || key != "www-authenticate")
+                        && response.Headers.TryGetValues(key, out var v))
                         res.Headers[key] = v.ToArray();
                 if (personal != null)
                 {
@@ -267,6 +281,8 @@ internal static class DelegationEndpoint
                     res.Clear();
                     if (portal) DeveloperPortal.Headers(res);
                     res.StatusCode = status;
+                    if (cfg.Discovery && !redeem && req.Path.Value == "/mcp")
+                        OAuthDiscovery.Challenge(res, cfg, (error as Rejected)?.RequiredScope, req.Headers.Authorization.Count > 0);
                 }
                 app.Logger.LogWarning("Delegation {Operation} rejected {Status} ({Category})",
                     operation, status, error.GetType().Name);

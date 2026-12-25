@@ -14,6 +14,18 @@
 
 仅在管理员已启用[开发者门户](MCP-统一认证-M3-开发者门户.md)的环境中，访问同源 `/console/`，使用业务账号登录并验证自己的 Supabase 身份。授权后勾选工具，创建个人访问令牌（PAT）。在 WorkBuddy 的 Bearer 栏仅粘贴令牌原文。轮换后替换旧值并重新连接。当前公开入口沿用下方 OAuth 方式，隔离验证不会自动开放门户。
 
+## OAuth 自动发现试点
+
+管理员已开启 [M4 自动发现](MCP-统一认证-M4-OAuth自动发现与客户端接入.md)时，支持原生 OAuth 的客户端可填写同一 `/mcp` 地址，使用管理员预登记的客户端编号和回调地址。发现地址来自匿名请求返回的 401。核对授权域与 HTTPS 站点后再登录。新客户端仍须验证本人 Supabase 身份。
+
+WorkBuddy 通过本机代理使用该模式时，在仓库根目录运行以下命令。默认登录脚本仍适用于尚未开启 M4 的环境。
+
+```powershell
+pwsh -NoProfile -File .\tools\workbuddy\Start-WorkBuddy.ps1 -Origin https://mcp.example.invalid:30443 -AutoDiscover
+```
+
+浏览器跳转到 `127.0.0.1:18763` 时保持终端打开。取消、超时或回调失败后，请从脚本发起全新登录。不要复制回调链接。看到 `insufficient_scope` 时核对所申请的工具权限，普通 403 需检查数据绑定与授权。PAT 直连无需启动代理。
+
 ## WorkBuddy 自动续期
 
 请使用同一可信版本的本机脚本与[客户端清单](../catalog/releases/phase2-readonly-v1/workbuddy.json)。保留仓库目录结构和同目录下的 `manifest.json`。脚本会校验两者的摘要，文件缺失或不匹配时请重新取得完整发布包。
@@ -115,7 +127,7 @@ Content-Type: application/json
 
 - **浏览器显示 127.0.0.1 拒绝连接**　`18763` 只在本次授权期间接收浏览器回调，`18764` 是本机 MCP 连接端口。关闭旧回调页，在浏览器所在电脑重新启动登录工具，保持终端打开并在 10 分钟内登录。不要分享带授权码的回调链接。
 
-- **401 或 403**　先检查 Bearer 格式、到期时间和绑定。令牌应由上表的签发者颁发，客户端为 `desktop`，受众包括完整 MCP 地址及 `exchange`。确认 `generic.read` 有效。仅第八个工具缺失时检查订单作用域和用户属性，重新登录并刷新目录。
+- **401 或 403**　先检查 Bearer 格式、到期时间和绑定。令牌应由上表的签发者颁发，客户端为 `desktop` 或 M4 另行批准的原生客户端，受众包括完整 MCP 地址及 `exchange`。确认 `generic.read` 有效。仅第八个工具缺失时检查订单作用域和用户属性，重新登录并刷新目录。
 - **404**　使用 `/mcp`。历史路径 `/pilot/mcp`、`/extended/mcp` 已关闭。`GET /healthz` 正常返回 204，只验证入口可达。
 - **管理后台出现 “Timeout when waiting for 3rd party check iframe message.”**　先检查地址。直接打开端口转发的 `127.0.0.1` 可能只加载了后台外壳，随后浏览器按 Keycloak 配置的集群域名请求 iframe。若两处地址不同或域名不可达，按下一节处理。此错误本身无法判断密码是否正确。
 

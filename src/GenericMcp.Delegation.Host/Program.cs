@@ -41,6 +41,7 @@ if (cfg.Guarded)
     builder.Services.AddHostedService(sp => sp.GetRequiredService<IdentityGuard>());
 }
 builder.Services.AddSingleton<Identity>();
+if (cfg.SignGateway) builder.Services.AddSingleton<GatewayTokens>();
 if (cfg.Portal)
 {
     builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);

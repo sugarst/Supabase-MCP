@@ -1,7 +1,7 @@
 #requires -Version 7.4
 # Browser-based PKCE. Login credentials and rotating tokens never enter process arguments.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Origin)
+param([Parameter(Mandatory)][string]$Origin, [switch]$AutoDiscover)
 
 $ErrorActionPreference='Stop'
 if ($Origin -cnotmatch '^https://[a-zA-Z0-9.-]+(:[0-9]+)?$' -or ([uri]$Origin).Authority -ne $Origin.Substring(8)) {
@@ -18,9 +18,17 @@ $web = @{NoProxy=$true; MaximumRedirection=0; TimeoutSec=20; ErrorAction='Stop'}
 function ConvertTo-McpBase64Url([byte[]]$Bytes) {
     [Convert]::ToBase64String($Bytes).TrimEnd('=').Replace('+','-').Replace('/','_')
 }
-$discovery = Invoke-RestMethod @web -Uri "$issuer/.well-known/openid-configuration"
+$resource = $null
+if ($AutoDiscover) {
+    $resource = "$origin/mcp"
+    $metadata = & $node --use-system-ca (Join-Path $PSScriptRoot 'discover.mjs') $resource $issuer
+    if ($LASTEXITCODE -ne 0) { throw '无法确认 MCP 自动发现配置，请核对入口和证书。' }
+    $discovery = $metadata | ConvertFrom-Json
+} else {
+    $discovery = Invoke-RestMethod @web -Uri "$issuer/.well-known/openid-configuration"
+}
 if ($discovery.issuer -cne $issuer -or $discovery.authorization_endpoint -cne "$oidc/auth" -or
-    $discovery.token_endpoint -cne "$oidc/token" -or 'S256' -notin $discovery.code_challenge_methods_supported) {
+    $discovery.token_endpoint -cne "$oidc/token" -or (!$AutoDiscover -and 'S256' -cnotin $discovery.code_challenge_methods_supported)) {
     throw '身份提供方或登录端点不符合当前 MCP 配置。'
 }
 $state = ConvertTo-McpBase64Url ([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
@@ -40,6 +48,10 @@ $query['client_id']='desktop'
 $query['redirect_uri']=$redirect
 $query['response_type']='code'
 $query['scope']=$scope
+if ($AutoDiscover) {
+    $query['resource']=$resource
+    $query['scope']=$discovery.scope
+}
 $query['state']=$state
 $query['code_challenge_method']='S256'
 $query['code_challenge']=$challenge
@@ -67,7 +79,7 @@ try {
             $line = $reader.ReadLine()
             if ($line -cnotmatch '^GET /callback\?([^ ]+) HTTP/1\.[01]$') {continue}
             $params = [Web.HttpUtility]::ParseQueryString($Matches[1])
-            if ($params['state'] -cne $state -or ($params['iss'] -and $params['iss'] -cne $issuer)) {
+            if ($params['state'] -cne $state -or (($AutoDiscover -or $params['iss']) -and $params['iss'] -cne $issuer)) {
                 $bad=[Text.Encoding]::UTF8.GetBytes("HTTP/1.1 400 Bad Request`r`nContent-Type: text/plain; charset=utf-8`r`nCache-Control: no-store`r`nConnection: close`r`n`r`n该登录链接已过期或与当前请求不匹配。请使用新窗口登录。")
                 $stream.Write($bad,0,$bad.Length)
                 continue
@@ -83,12 +95,14 @@ try {
             $reply="HTTP/1.1 200 OK`r`nContent-Type: text/plain; charset=utf-8`r`nCache-Control: no-store`r`nReferrer-Policy: no-referrer`r`nConnection: close`r`n`r`n请关闭此页面，返回 PowerShell 查看登录结果。"
             $bytes = [Text.Encoding]::UTF8.GetBytes($reply)
             $stream.Write($bytes,0,$bytes.Length)
-            if (-not $code -or $params['error']) {throw '登录未授权，请联系 mcp-pilot 身份域管理员。'}
+            if ($params['error'] -ceq 'access_denied') {throw '已取消本次登录，未创建本地代理。'}
+            if (-not $code -or $params.GetValues('code').Count -ne 1 -or $params['error']) {throw '登录未授权，请联系 mcp-pilot 身份域管理员。'}
         } catch [IO.IOException] {continue} finally { $client.Dispose() }
     }
 } finally { $listener.Stop() }
 
 $fields = @{grant_type='authorization_code';client_id='desktop';redirect_uri=$redirect;code=$code;code_verifier=$verifier}
+if ($AutoDiscover) { $fields.resource=$resource }
 try {
     $response = Invoke-RestMethod @web -Uri "$oidc/token" -Method Post -ContentType 'application/x-www-form-urlencoded' -Body $fields
 } catch {throw 'Keycloak 换取访问令牌失败，请重新运行。'}
@@ -105,6 +119,8 @@ if ($init.StatusCode -eq 200 -and $init.Headers['Mcp-Session-Id']) {
     $headers['Mcp-Session-Id']=$init.Headers['Mcp-Session-Id'][0]
     $headers['MCP-Protocol-Version']='2025-06-18'
     $null=Invoke-WebRequest @web -Uri "$origin/mcp" -Method Delete -Authentication Bearer -Token $token -Headers $headers -SkipHttpErrorCheck
+} elseif ($init.StatusCode -eq 403 -and ($init.Headers['WWW-Authenticate'] -join ' ') -match 'insufficient_scope') {
+    throw '该客户端授权范围不足，请核对预登记的权限后重新登录。'
 } elseif ($init.StatusCode -eq 403) {
     $email = Read-Host "Supabase 邮箱（绑定到 $origin）"
     $password = Read-Host 'Supabase 密码' -AsSecureString
@@ -128,7 +144,7 @@ $proc.StartInfo.ArgumentList.Add('--use-system-ca')
 $proc.StartInfo.ArgumentList.Add($relay)
 try {
     $null=$proc.Start()
-    $proc.StandardInput.WriteLine((@{origin=$origin;tokens=@{access_token=$response.access_token;refresh_token=$response.refresh_token;expires_in=([int]$response.expires_in-[int]([DateTime]::UtcNow-$received).TotalSeconds)}} | ConvertTo-Json -Compress))
+    $proc.StandardInput.WriteLine((@{origin=$origin;resource=$resource;tokens=@{access_token=$response.access_token;refresh_token=$response.refresh_token;expires_in=([int]$response.expires_in-[int]([DateTime]::UtcNow-$received).TotalSeconds)}} | ConvertTo-Json -Compress))
     $proc.StandardInput.Close()
     $response=$null
     $proc.WaitForExit()

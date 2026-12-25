@@ -41,7 +41,7 @@ def assembly_digest():
     return hashlib.sha256((OUT / "adapter/GenericMcp.Delegation.Host.dll").read_bytes()).hexdigest()
 
 
-def customize(items):
+def overlay(items):
     # k3s unpacks only the digest-checked .NET publish into an emptyDir. The public
     # deployment, registry and existing lab are untouched.
     lab.out = OUT
@@ -58,6 +58,11 @@ def customize(items):
     app = next(c for c in pod["containers"] if c["name"] == "delegation")
     app["command"] = ["dotnet", "/work/GenericMcp.Delegation.Host.dll"]
     app["volumeMounts"].append(dict(mount, readOnly=True))
+    return app
+
+
+def customize(items):
+    app = overlay(items)
     app["env"] = [e for e in app["env"] if e["name"] != "WEB_CLIENT"]
     app["env"].extend(dict(name=k, value=v) for k, v in dict(WEB_CLIENT="desktop", IDENTITY_GUARD="true",
         DELEGATED_CLIENT=m0.AGENT, EVENTS_CLIENT="mcp-events").items())

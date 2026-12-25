@@ -27,7 +27,7 @@ IMAGES = {"db", "auth", "kc", "adapter", "edge", "postgrest", "router", "generic
 
 
 def attach(action, name, profile="m0"):
-    if profile not in ("m0", "m1", "m2", "m3"):
+    if profile not in ("m0", "m1", "m2", "m3", "m4"):
         raise ValueError("Unsupported lab profile")
     prefix = "mcp-verify-" + profile + "-"
     directory = Path("artifacts") / profile
@@ -143,7 +143,7 @@ def initialize(extra_routes="", migrate=lab.migrate_readonly):
     print("PASS synthetic Keycloak and GoTrue ready")
 
 
-def create_secrets():
+def create_secrets(resource="https://gateway.test/mcp"):
     s = lab.read_secret("bootstrap")
     anon = "sb_publishable_" + secrets.token_hex(24)
     lab.secret("generic-env", dict(Supabase__AnonKey=anon, Auth__Supabase__Issuer="https://api/auth/v1",
@@ -152,7 +152,7 @@ def create_secrets():
     lab.secret("rest-env", dict(PGRST_DB_URI="postgres://mcp_gateway:" + s["gateway"] +
         "@db:5432/postgres?sslmode=require", PGRST_JWT_SECRET=s["hs"]))
     lab.secret("adapter-env", dict(SEAL_KEY=s["seal"], EXCHANGE_SECRET=s["exchange"], ANON_KEY=anon,
-        IDENTITY_DB=lab.conn("lab_identity", s["runtime"]), ISSUER=ISSUER, RESOURCE="https://gateway.test/mcp",
+        IDENTITY_DB=lab.conn("lab_identity", s["runtime"]), ISSUER=ISSUER, RESOURCE=resource,
         EXCHANGE_CLIENT="exchange", AUTH_URL="https://api/auth/v1"))
     lab.secret("order-env", dict(Delegation__Issuer=ISSUER, Delegation__JwksUrl=ISSUER+"/protocol/openid-connect/certs",
                                  Delegation__ExchangeClient="exchange"))
@@ -245,13 +245,13 @@ def render(root, images, jwks, replacements=None):
     return digest, items
 
 
-def deploy(customize=None, template_images=None):
+def deploy(customize=None, template_images=None, resource="https://gateway.test/mcp"):
     wait_api()
     jwks = lab.node("console.log(JSON.stringify(await (await fetch('https://api/realms/mcp/protocol/openid-connect/certs')).json()))")
     digest, items = render(Path(os.environ["M0_RELEASE"]), template_images or lab.images, jwks,
                            lab.images if template_images else None)
     lab.sql("insert into mcp_private.audit_workloads(service,tool) values ('order','check_order') on conflict do nothing")
-    create_secrets()
+    create_secrets(resource)
     if customize:
         customize(items)
     lab.resource("ConfigMap", "catalog-approval", data={"delegationSha256": digest})

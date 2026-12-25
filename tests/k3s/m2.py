@@ -31,7 +31,7 @@ STEPS = ("issued", "expire", "sample", "scoped", "restart", "renewed", "disable"
 def sample(enable):
     # Reuse the exact WorkBuddy order series in this synthetic namespace only.
     # Preserve the ownership/tenant guards of the original four-row RLS fixture.
-    assert lab.ns.startswith(("mcp-verify-m2-", "mcp-verify-m3-"))
+    assert lab.ns.startswith(("mcp-verify-m2-", "mcp-verify-m3-", "mcp-verify-m4-"))
     if not enable:
         lab.sql("""begin;
             delete from public.orders where id::text like 'dec02401-b001-4000-8000-%'

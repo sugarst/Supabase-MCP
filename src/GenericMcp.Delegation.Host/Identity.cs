@@ -90,8 +90,8 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
         return (access, login);
     }
 
-    internal Task<Login> Inspect(string token, CancellationToken ct) =>
-        AuthenticateUser(token, AuthenticationSource.OAuth, ct);
+    internal Task<Login> Inspect(string token, CancellationToken ct, bool management = false) =>
+        AuthenticateUser(token, AuthenticationSource.OAuth, ct, management);
 
     internal async Task<Login> InspectDelegated(string token, string owner, CancellationToken ct)
     {
@@ -101,7 +101,7 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
         return login;
     }
 
-    private async Task<Login> AuthenticateUser(string token, AuthenticationSource source, CancellationToken ct)
+    private async Task<Login> AuthenticateUser(string token, AuthenticationSource source, CancellationToken ct, bool management = false)
     {
         Require(!token.StartsWith("mcp_pat_", StringComparison.OrdinalIgnoreCase), 401);
         var client = source switch
@@ -113,10 +113,20 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
         };
         Require(token.Length is > 0 and < 16384 && !token.Any(char.IsWhiteSpace), 401);
         var c = await OAuth("token/introspect", new() { ["token"] = token }, ct);
-        Require(c.Field("active").ValueKind == JsonValueKind.True && c.Need("iss") == cfg.Issuer &&
-            (c.Text("azp") ?? c.Text("client_id")) == client);
+        var discover = cfg.Discovery && source == AuthenticationSource.OAuth;
+        var invalid = discover ? 401 : 403;
+        var presenter = c.Text("azp") ?? c.Text("client_id");
+        if (discover && presenter != null && cfg.AdditionalClients.Contains(presenter))
+        {
+            Require(!management);
+            client = presenter;
+        }
+        Require(c.Field("active").ValueKind == JsonValueKind.True && c.Text("iss") == cfg.Issuer &&
+            presenter == client, invalid);
+        Require(!cfg.Discovery || c.Field("aud").ValueKind == JsonValueKind.Array, invalid);
         var aud = c.Audiences();
-        Require(aud.Contains(cfg.Resource) && aud.Contains(cfg.Exchange) && !cfg.Rules.Any(r => aud.Contains(r.Audience)));
+        Require(aud.Contains(cfg.Resource) && aud.Contains(cfg.Exchange) && !cfg.Rules.Any(r => aud.Contains(r.Audience)) &&
+            (!cfg.SignGateway || !aud.Contains(cfg.Required("GATEWAY_TOKEN_AUDIENCE"))), invalid);
         var sub = c.Need("sub");
         var principal = Vault.Key(cfg.Issuer, sub, cfg.Auth);
         var authTime = c.Field("mcp_auth_time");
@@ -126,9 +136,10 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
             Require(authTime.ValueKind == JsonValueKind.Number && authTime.TryGetInt64(out timestamp) &&
                     timestamp > 0 && timestamp <= Now + 5);
         var user = new Login(principal, Vault.Key(principal, c.Need("sid"), client, cfg.Resource,
-            cfg.Renew ? "" : Vault.Hash(token)), sub, c.Field("exp").GetInt64(), c.Need("scope"),
+            cfg.Renew ? "" : Vault.Hash(token)), sub, c.Field("exp").GetInt64(), c.Text("scope") ?? "",
             c.Text("pilot") == "enabled", c.Text("writer") == "enabled" && source == AuthenticationSource.OAuth, timestamp, source);
-        Require(user.Has("generic.read") && user.Exp > Now);
+        Require(user.Exp > Now, invalid);
+        if (!user.Has("generic.read")) throw new Rejected(403, discover ? cfg.Candidate!.EntryScope : null);
         if (cfg.Guarded)
             await (guard ?? throw new Rejected(503)).Check(user, ct);
         return user;

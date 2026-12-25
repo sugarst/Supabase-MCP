@@ -6,8 +6,9 @@ using NpgsqlTypes;
 
 namespace GenericMcp.Delegation;
 
-internal sealed class Rejected(int status = 403) : Exception
+internal sealed class Rejected(int status = 403, string? requiredScope = null) : Exception
 {
+    internal string? RequiredScope => requiredScope;
     public int Status => status;
 
     public static void Require(bool condition, int status = 403)

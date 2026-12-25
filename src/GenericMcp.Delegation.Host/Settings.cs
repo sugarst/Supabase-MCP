@@ -63,6 +63,12 @@ internal sealed class Settings(IConfiguration config)
     internal string Auth => Required("AUTH_URL");
     internal string Web => Required("WEB_CLIENT");
     internal string Exchange => Required("EXCHANGE_CLIENT");
+    internal bool Discovery => config.GetValue<bool>("OAUTH_DISCOVERY_ENABLED");
+    // Turning off public discovery must not silently switch the gateway back to external credentials.
+    internal bool SignGateway => Discovery || config["GATEWAY_SIGNING_PEM"] != null ||
+        config["GATEWAY_TOKEN_ISSUER"] != null || config["GATEWAY_TOKEN_AUDIENCE"] != null ||
+        config["GATEWAY_SIGNING_KID"] != null;
+    internal string[] AdditionalClients { get; } = config["OAUTH_ADDITIONAL_CLIENTS"]?.Split(',') ?? [];
     internal bool Writes => config.GetValue<bool>("ENABLE_MRTR");
     internal bool AcceptPat => config.GetValue<bool>("PAT_ACCEPT_ENABLED");
     internal bool IssuePat => config.GetValue<bool>("PAT_ISSUANCE_ENABLED");
@@ -97,6 +103,8 @@ internal sealed class Settings(IConfiguration config)
         if (Limit is < 1 or > 10000 || Web == Exchange) throw new InvalidOperationException("Invalid limits or client");
         var keys = new HashSet<string> { Required("EXCHANGE_SECRET"), Required("ANON_KEY"), Required("SEAL_KEY") };
         if (keys.Count != 3) throw new InvalidOperationException("Reuse of secrets");
+        if (SignGateway) OAuthDiscovery.Validate(this);
+        else if (AdditionalClients.Length != 0) throw new InvalidOperationException("Additional clients require discovery.");
         if (Personal)
         {
             if (!Guarded || !Enforce || Writes || !Renew || Agent == null ||

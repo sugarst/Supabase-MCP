@@ -33,7 +33,7 @@ def realm(config):
 
 
 def install(sql, password):
-    assert lab.ns.startswith("mcp-verify-m3-")
+    assert lab.ns.startswith(("mcp-verify-m3-", "mcp-verify-m4-"))
     assert sql("select to_regnamespace('mcp_identity') is null and to_regclass('public.orders') is null") == "t"
     script = Path("docs/migrations/platform/install.sql")
     sql(Path("tests/DatabaseChecks/provider.sql").read_text().split("create function public.verify")[0])
@@ -79,7 +79,7 @@ def browser():
     import base64
     import hashlib
     import re
-    assert lab.ns.startswith("mcp-verify-m3-")
+    assert lab.ns.startswith(("mcp-verify-m3-", "mcp-verify-m4-"))
     images = m0.runtime_images()
     # Both suites use the same synthetic actor. Preserve the real production quota.
     quiet = int(lab.sql("""select greatest(0,ceil(62-extract(epoch from
@@ -109,7 +109,7 @@ def browser():
             raw = key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
             return base64.b64encode(hashlib.sha256(raw).digest()).decode()
 
-        pods = m2.replicas(images["delegation"])
+        pods = m2.replicas(m1.assembly_digest() if lab.ns.startswith("mcp-verify-m4-") else images["delegation"])
         data = dict(password=lab.read_secret("bootstrap")["admin"], api=forward("deploy/api", 8443),
                     portals=[forward("pod/" + pod["metadata"]["name"], 8081) for pod in pods],
                     pins=[pin("api"), pin("delegation")])
@@ -125,6 +125,8 @@ def browser():
             from mcp_identity.personal_events where seq>{baseline}
             and action in ('consent','pat_mint','pat_replace','renew','revoke','revoke_all')""") == "t"
         metrics.update(namespace=lab.ns, runtimeImages=images)
+        if lab.ns.startswith("mcp-verify-m4-"):
+            metrics["assemblySha256"] = m1.assembly_digest()
         evidence.write_text(json.dumps(metrics, indent=2))
         print("PASS browser, both replicas, one-time display, real MCP, lifecycle and audit")
 
