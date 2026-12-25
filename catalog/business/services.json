@@ -7,7 +7,6 @@
   },
   "contracts": [
     {
-      "isolation": "read-v1",
       "service": "order",
       "scope": "order.check",
       "tools": [
@@ -15,7 +14,6 @@
       ]
     },
     {
-      "isolation": "read-v1",
       "service": "inventory",
       "scope": "inventory.check",
       "tools": [

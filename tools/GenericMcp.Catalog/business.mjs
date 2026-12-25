@@ -70,7 +70,13 @@ export function inventoryOnly() {
 }
 
 function withResources(registration,generic,base,audiences,direct,entryScope,tables,verified) {
-  const spec = plan.parse(registration);
+  // Keep resource approval separate from the frozen authorization and tool contracts.
+  const profiles=z.record(service,z.literal('read-v1')).parse(approved('isolation-services.json'));
+  const spec = plan.parse({...registration,contracts:registration.contracts.map(entry=>{
+    const item=contract.parse(entry);
+    assert(Object.hasOwn(profiles,item.service),'B15: unapproved workload');
+    return {...item,isolation:profiles[item.service]};
+  })});
   const snapshots = new Map();
   for (const {service:name} of spec.contracts) {
     const observed = evidence(name+'.json');

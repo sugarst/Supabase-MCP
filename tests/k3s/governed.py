@@ -17,7 +17,7 @@ import m3
 import m4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-from business_release import Ledger, deployment_spec, digest, image_patch
+from business_release import check_live, Ledger, deployment_spec, digest, image_patch
 
 OUT = m4.OUT
 ENV = "m4-isolated"
@@ -153,7 +153,7 @@ def setup():
                                      .replace("https://mcp.example.invalid/mcp","https://gateway.test/mcp"))
         elif kind == "Deployment":
             assert name in ("delegation","gateway","generic",*SERVICES)
-            if name != "order":
+            if name not in SERVICES:
                 obj["spec"]["strategy"] = {"type": "Recreate"}
             obj["spec"]["replicas"] = 2 if name == "delegation" else 1
             pod = obj["spec"]["template"]["spec"]
@@ -200,8 +200,8 @@ def run(stage):
         lab.sql("delete from mcp_identity.bindings")
         m4.verify(immutable=True)
         assert state == observe(4,read("refs.json")["a"])[0]
-    elif stage == "isolation":
-        isolation()
+    elif stage in ("isolation","isolation-inventory"):
+        isolation("order" if stage=="isolation" else "inventory")
     elif stage == "audit":
         audit()
     elif stage == "race":
@@ -227,7 +227,7 @@ def observe(revision, order_image, *, snapshot=None):
     current = check_head(release)
     refs = read("refs.json")
     lab.images.update(generic=refs["generic"],inventory=refs["inventory"],order=order_image)
-    objects = json.loads(lab.k("get","deploy,pods,cm,networkpolicy,svc,resourcequota","-o","json"))["items"]
+    objects = json.loads(lab.k("get","deploy,pods,cm,networkpolicy,svc,resourcequota,hpa","-o","json"))["items"]
     protected, pods, deployments = {}, [], {}
     state = copy.deepcopy(release["state"])
     for obj in objects:
@@ -271,6 +271,7 @@ def observe(revision, order_image, *, snapshot=None):
     for app, field in (("delegation","CATALOG_SHA256"),("generic","Catalog__DelegationSha256")):
         container, = [c for c in deployments[app]["spec"]["template"]["spec"]["containers"] if c["name"]==app]
         assert next(e["value"] for e in container["env"] if e["name"]==field) == current["active"]
+    check_live(state, objects)
     images = m0.runtime_images(m0.IMAGES | {"inventory"})
     protected["database"] = current
     protected["images"] = {k:v for k,v in images.items() if k!="order"}
@@ -303,7 +304,7 @@ def check_stock(traces,count):
         and count(*) filter(where service='inventory' and tool='check_stock')=1) a""") == str(count)
 
 
-def client(state,pods,steps,control,scenario=""):
+def client(state,pods,steps,control,scenario="",*,fault=None):
     source = (m0.BASE / "governed-client.mjs").read_text(encoding="utf8")
     if scenario:
         source = source.split("async function execute()")[0] + (m0.BASE / scenario).read_text(encoding="utf8")
@@ -314,7 +315,7 @@ def client(state,pods,steps,control,scenario=""):
     lab.sql("delete from mcp_identity.bindings")
     stock = lab.sql("select id from public.stock_items where sku='LAB'")
     values = dict(password=lab.read_secret("bootstrap")["admin"],orders=m0.orders(),stock=stock,
-                  pods=pods,policy=state["active"])
+                  pods=pods,policy=state["active"],fault=fault)
     return m0.run_client(values,{},profile="m2",steps=steps,handle=control,scenario=source)
 
 
@@ -654,53 +655,18 @@ def audit():
     print("PASS one missing durable order event matched to ingress and database receipts",evidence)
 
 
-def isolation():
-    # Temporary business-only admission control experiment. No changes to the release ledger.
-    state,target,_ = observe(4,read("refs.json")["a"])
-    assert state == read("platform.json")["after"] == Ledger(OUT/"rules.db").head()["after"]
-    spec = target["spec"]["template"]["spec"]
-    i, = [i for i,c in enumerate(spec["containers"]) if c["name"]=="order"]
-    j, = [j for j,e in enumerate(spec["containers"][i]["env"]) if e["name"]=="RateLimit__MaxConcurrent"]
-    path = f"/spec/template/spec/containers/{i}/env/{j}"
-
-    def limit(current,old,new):
-        patch = [dict(op="test",path="/metadata/"+key,value=current["metadata"][key])
-                 for key in ("uid","resourceVersion")]
-        patch += [dict(op="test",path=path+"/name",value="RateLimit__MaxConcurrent"),
-                  dict(op="test",path=path+"/value",value=old),dict(op="replace",path=path+"/value",value=new)]
-        lab.k("patch","deployment/order","--type=json","-p",json.dumps(patch))
-
-    def ready():
-        lab.k("rollout","status","deployment/order","--timeout=90s")
-        return observe(4,read("refs.json")["a"])
-
-    assert not Ledger(OUT/"rules.db").pending()
-    limit(target,"16","2")
-    try:
-        modified,live,pods = ready()
-        expected = copy.deepcopy(target["spec"])
-        expected["template"]["spec"]["containers"][i]["env"][j]["value"]="2"
-        assert live["spec"] == expected
-        result = measure(modified,live,pods)
-    finally:
-        current = json.loads(lab.k("get","deploy/order","-o","json"))
-        assert current["metadata"]["uid"] == target["metadata"]["uid"]
-        limit(current,"2","16")
-        assert ready()[0] == state
-        print("PASS original order configuration restored",flush=True)
-    (OUT/"isolation.json").write_text(json.dumps(result,indent=2))
-    m = result["metrics"]
-    print("Measured",m,flush=True)
-    assert m["readP95"] <= 500 and m["inventoryP95"] <= 2000
-    print("PASS bounded order fault under temporary limit")
-
-
-def measure(state,target,pods):
+def isolation(fault):
+    # Run the actual approved defaults. Never patch workload configuration for the test.
     from concurrent.futures import ThreadPoolExecutor
-    container, = [c for c in target["spec"]["template"]["spec"]["containers"] if c["name"]=="order"]
-    limits = container["resources"]["limits"]
-    assert limits["cpu"] and limits["memory"]
-    lock = """select exists(select 1 from pg_locks where relation='public.orders'::regclass
+    import datetime
+    assert fault in SERVICES
+    state,_,pods = observe(4,read("refs.json")["a"])
+    ledger = Ledger(OUT/"rules.db")
+    assert state == read("platform.json")["after"] == ledger.head()["after"] and not ledger.pending()
+    before = business_pods()
+    table,tool = ("orders","check_order") if fault=="order" else ("stock_items","check_stock")
+    lookup = "get_"+table
+    lock = f"""select exists(select 1 from pg_locks where relation='public.{table}'::regclass
               and mode='AccessExclusiveLock' and granted)"""
     summary = []
 
@@ -711,43 +677,48 @@ def measure(state,target,pods):
             context["start"] = lab.sql("select clock_timestamp()")
             # A bounded stall on the synthetic order relation only. Automatic transaction cleanup
             # also releases the lock if the client disconnects or the controller is interrupted.
-            context["worker"] = pool.submit(lab.sql,"""begin; set local lock_timeout='2s';
-                set local statement_timeout='26s'; lock table public.orders in access exclusive mode;
+            context["worker"] = pool.submit(lab.sql,f"""begin; set local lock_timeout='2s';
+                set local statement_timeout='26s'; lock table public.{table} in access exclusive mode;
                 select pg_sleep(22); rollback;""")
             for _ in range(10):
                 if lab.sql(lock) == "t":
                     return
                 time.sleep(0.15)
-            raise AssertionError("order stall not acquired")
+            raise AssertionError("business stall not acquired")
         elif stage == "unlock":
             assert lab.sql(lock) == "t", "controls exceeded the bounded fault window"
-            check_stock(traces,10)
+            (check_stock if fault=="order" else m0.check_audit)(traces,10)
             context["worker"].result(timeout=28)
             assert lab.sql(lock) == "f"
             start = context["start"]
-            import datetime
             since = datetime.datetime.fromisoformat(start).isoformat()
             rows = json.loads(lab.sql(f"""select json_agg(x) from (
                 select service,tool,outcome,count(*) as n,count(distinct trace_id) as traces
                 from mcp_private.audit_events where received_at>='{since}' and
-                (service='order' or tool='get_orders') group by service,tool,outcome) x""") or "[]")
-            summary.append(dict(limits=limits,events=rows))
-            print("Fault window",summary,flush=True)
-            for tool in ("get_orders","check_order"):
-                events = [row for row in rows if row["tool"]==tool]
-                assert sum(row["n"] for row in events)==(8 if tool=="check_order" else 2)
-                assert all(row["n"]==row["traces"] and row["outcome"] in ("failed","cancelled","rate_limited")
-                           for row in events)
-                if tool == "check_order":
-                    assert sum(row["n"] for row in events if row["outcome"]=="rate_limited")==6
+                (service='{fault}' or tool='{lookup}') group by service,tool,outcome) x""") or "[]")
+            summary.append(rows)
+            print("Fault window",fault,rows,flush=True)
+            expected = {(fault,tool,"rate_limited"):7,(fault,tool,"cancelled"):1,("generic",lookup,"cancelled"):1}
+            assert all(r["n"]==r["traces"] for r in rows)
+            assert {(r["service"],r["tool"],r["outcome"]):r["n"] for r in rows} == expected
+            assert lab.sql(f"""select count(*)=1 from mcp_private.audit_events a
+                join mcp_private.audit_events b using(trace_id) where a.received_at>='{since}'
+                and a.service='{fault}' and a.tool='{tool}' and a.outcome='cancelled'
+                and b.service='generic' and b.tool='{lookup}' and b.outcome='cancelled'
+                and a.call_id<>b.call_id""") == "t"
         else:
             check_business(traces,1)
 
     with ThreadPoolExecutor(max_workers=1) as pool:
-        result = client(state,pods,("lock","unlock","lock","unlock","restored"),control,"governed-isolation.mjs")
-    assert state == observe(4,read("refs.json")["a"])[0]
-    result.update(namespace=lab.ns,summary=summary)
-    return result
+        result = client(state,pods,("lock","unlock","lock","unlock","restored"),control,"governed-isolation.mjs",fault=fault)
+    assert state == observe(4,read("refs.json")["a"])[0] == ledger.head()["after"]
+    assert before == business_pods() and not ledger.pending()
+    result.update(namespace=lab.ns,summary=summary,policy=state["isolation"],fault=fault,
+                  platform=state["platform"],businessPods=before,
+                  runtimeImages=m0.runtime_images(m0.IMAGES | {"inventory"}))
+    filename = "isolation" if fault=="order" else "isolation-inventory"
+    (OUT/(filename+".json")).write_text(json.dumps(result,indent=2))
+    print("PASS default isolation",fault,result["metrics"],flush=True)
 
 
 def main():

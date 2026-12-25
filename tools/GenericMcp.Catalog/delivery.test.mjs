@@ -101,6 +101,9 @@ test('stale approval, unclean build, forged record, reused reference and unmanag
   assert.throws(()=>activation({...plan,dirty:true},approval));
   assert.throws(()=>activation(planDelivery({...two.request,environment:'other'},images,commit),approval));
   assert.throws(()=>planDelivery({...two.request,visibility:{unmanaged:true}},images,commit));
+  const drift=structuredClone(plan);
+  drift.isolation.policy.pool=4;
+  assert.throws(()=>activation(drift,approval),/B15/);
   plan.record.environment='other';
   assert.throws(()=>activation(plan,approval));
 });

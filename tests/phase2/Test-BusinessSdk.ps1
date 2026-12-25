@@ -66,6 +66,11 @@ try {
     $original.Replace('available >= required','System.IO.File.Exists("unauthorized")') | Set-Content $file
     git commit -qam external
     Test-TaskResult 2 'AI003'
+    foreach ($body in '{ while (true) { } }','{ for (;;) { } }','=> Sufficient(available, required);') {
+        $original.Replace('=> available >= required;', $body) | Set-Content $file
+        git commit -qam resource-boundary
+        Test-TaskResult 2 'AI003'
+    }
     $original.Replace('available >= required','available > required') | Set-Content $file
     git commit -qam drift
     Test-TaskResult 2 'AI006|AI004'
@@ -74,7 +79,7 @@ try {
     Test-TaskResult 2 'AI006|AI004'
     # Each case starts from the independently approved change. No carry-over between rejections.
     foreach ($path in 'Warehouse.Host/Program.cs','Directory.Packages.props','src/Framework.cs',
-                       'catalog/services.json','tools/verifier.cs','Warehouse.Tests/CatalogTests.cs') {
+                       'catalog/services.json','catalog/business/isolation.v1.json','SPEC.md','tools/verifier.cs','Warehouse.Tests/CatalogTests.cs') {
         git switch --detach --quiet $equivalent
         if ($path -eq 'Warehouse.Tests/CatalogTests.cs') {
             git rm -q -- $path

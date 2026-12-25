@@ -20,6 +20,31 @@ public sealed class RuleAnalyzer : DiagnosticAnalyzer
         context.RegisterCompilationStartAction(start =>
         {
             if (start.Compilation.AssemblyName?.EndsWith(".Domain", StringComparison.Ordinal) != true) return;
+            // read-v1 scalar rules run in the host process. Reject obvious unbounded work
+            // before executing candidate tests. Deployment limits remain mandatory.
+            start.RegisterSyntaxNodeAction(c =>
+            {
+                if (c.Node is InvocationExpressionSyntax invocation)
+                {
+                    var target = c.SemanticModel.GetSymbolInfo(invocation, c.CancellationToken).Symbol as IMethodSymbol;
+                    var caller = c.SemanticModel.GetEnclosingSymbol(invocation.SpanStart, c.CancellationToken) as IMethodSymbol;
+                    if (target is null || caller is null ||
+                        !SymbolEqualityComparer.Default.Equals(target.OriginalDefinition, caller.OriginalDefinition)) return;
+                }
+                else
+                {
+                    var condition = c.Node switch
+                    {
+                        WhileStatementSyntax loop => loop.Condition,
+                        DoStatementSyntax loop => loop.Condition,
+                        ForStatementSyntax loop => loop.Condition,
+                        _ => null
+                    };
+                    if (condition != null &&
+                        c.SemanticModel.GetConstantValue(condition, c.CancellationToken) is not { HasValue: true, Value: true }) return;
+                }
+                c.ReportDiagnostic(Diagnostic.Create(Rule, c.Node.GetLocation(), "B15 unbounded loop or direct recursion"));
+            }, SyntaxKind.ForStatement, SyntaxKind.WhileStatement, SyntaxKind.DoStatement, SyntaxKind.InvocationExpression);
             start.RegisterSyntaxNodeAction(c =>
             {
                 if (c.Node is not SimpleNameSyntax name)

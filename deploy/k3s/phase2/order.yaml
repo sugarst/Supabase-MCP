@@ -82,4 +82,3 @@ spec:
               - {key: Audit__OrderIngressKey, path: Audit__OrderIngressKey}
         - name: edge
           configMap: {name: order-edge}
-

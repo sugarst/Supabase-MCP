@@ -7,7 +7,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
-from business_release import Ledger, digest, deployment_spec
+from business_release import Ledger, digest, deployment_spec, check_live
 
 
 def render(request, approved=None):
@@ -18,7 +18,9 @@ def render(request, approved=None):
         path = work / "approved.json"
         path.write_text(json.dumps(approved), encoding="utf8")
         command.append(str(path))
-    return json.loads(subprocess.check_output(command))
+    result = json.loads(subprocess.check_output(command))
+    check_live(result["state"],result["objects"])
+    return result
 
 
 def apply(plan):

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
-from business_release import digest
+from business_release import digest, check_state
 
 
 def load(file):
@@ -18,7 +18,28 @@ def sha(file):
     return hashlib.sha256(file.read_bytes()).hexdigest()
 
 
-def verify(root, builds, feed):
+def verify_fault(record,fault,platform,images):
+    assert record["recovery"]=="verified" and record["fault"]==fault
+    assert record["platform"]==platform["after"]["platform"]
+    assert record["policy"]==platform["after"]["isolation"] and record["runtimeImages"]==images
+    assert record["businessPods"]==platform["businessPods"]
+    tool,lookup = ("check_order","get_orders") if fault=="order" else ("check_stock","get_stock_items")
+    metrics = record["metrics"]
+    assert len(record["summary"])==2 and len(metrics["burst"])==16
+    for i,wave in enumerate(record["summary"]):
+        samples = metrics["burst"][8*i:8*i+8]
+        assert sum(s["outcome"]=="aborted" for s in samples)==1-i
+        assert all(s["outcome"]=="aborted" or s["outcome"].startswith("error-") for s in samples)
+        assert len(wave)==3 and all(e["n"]==e["traces"] for e in wave)
+        assert {(e["service"],e["tool"],e["outcome"]):e["n"] for e in wave}=={
+            (fault,tool,"rate_limited"):7,(fault,tool,"cancelled"):1,("generic",lookup,"cancelled"):1}
+    assert metrics["burst"][8]["ms"]>=4000
+    for name,p95,budget in (("samples","readP95",500),("checks","controlP95",2000)):
+        values=metrics[name]
+        assert len(values)==20 and min(values)>0 and sorted(values)[18]==metrics[p95]<=budget
+
+
+def verify(root, builds, feed, *, b15_only=False):
     def read(name):
         return load(root / (name + ".json"))
 
@@ -42,11 +63,16 @@ def verify(root, builds, feed):
     baseline = read("access")["baseline"]
     assert (baseline["revision"],baseline["epoch"]) == (2,2)
     assert all(read("plan-"+str(r))["owner"]==owner for r in (1,2,4))
-    assert all(read(k)["namespace"]==owner["name"] for k in
-               ("roll","platform","native","browser","audit-gap","isolation","race"))
+    check_state(baseline)
+    required = ["roll","platform","isolation","isolation-inventory"]
+    if not b15_only:
+        required.extend(["native","browser","audit-gap","race"])
+    assert all(read(k)["namespace"]==owner["name"] for k in required)
     images = dict(read("images"),generic=refs["generic"],inventory=refs["inventory"],order=refs["a"])
     observed = {k:v.split("@")[1] for k,v in images.items()}
-    assert len(images)==11 and observed==read("native")["runtimeImages"]==read("browser")["runtimeImages"]
+    assert len(images)==11
+    if not b15_only:
+        assert observed==read("native")["runtimeImages"]==read("browser")["runtimeImages"]
     assert observed["delegation"] == proofs["delegation"]["digest"]
     assert observed["generic"] == proofs["generic"]["digest"]
     roll,platform = read("roll"),read("platform")
@@ -80,28 +106,20 @@ def verify(root, builds, feed):
     assert journal[len(journal)]["after"]==after and after["services"]==baseline["services"]
     assert (after["revision"],after["epoch"]) == (4,3) and after["active"]!=baseline["active"]
     assert read("plan-4")["state"]["services"]["order"]["image"].split("@")[1]!=observed["order"]
-    race = read("race")
-    assert race["before"]["epoch"]==3 and race["after"]==dict(race["before"],epoch=4)
-    assert race["metrics"]["blocked"]==403 and race["rejected"] not in {row[1] for row in rows}
-    assert read("audit-gap")["exception"]["attempts"]==1
-    assert race["metrics"]["patHint"] is False
-    assert read("browser")["stockCheck"] and read("browser")["stockRead"]==read("browser")["stockExport"]==403
-    assert read("native")["businessTraces"]==4 and read("native")["insufficientScope"]==403
+    check_state(after)
     assert platform["metrics"]==dict(old=403,stale=409,reauthorized=True,revoked=401)
-    isolation = read("isolation")
-    metrics = isolation["metrics"]
-    assert len(isolation["summary"])==2 and len(metrics["burst"])==16
-    for i,wave in enumerate(isolation["summary"]):
-        samples = metrics["burst"][8*i:8*i+8]
-        assert sum(s["outcome"]=="aborted" for s in samples)==1
-        assert all(s["outcome"]=="aborted" or s["outcome"].startswith("error-") for s in samples)
-        assert sum(e["n"] for e in wave["events"] if e["tool"]=="check_order" and e["outcome"]=="rate_limited")==6
-        assert sum(e["n"] for e in wave["events"] if e["tool"]=="get_orders" and e["outcome"]=="cancelled")==2
-    for name,budget in (("samples",500),("checks",2000)):
-        assert len(metrics[name])==20 and min(metrics[name])>0 and sorted(metrics[name])[18] <= budget
-    return dict(owner=owner,images=observed,packages=digest(packages),journal=digest(rows),
-                results={k:sha(root/(k+".json")) for k in ("access","roll","platform","browser","native",
-                                                           "audit-gap","isolation","race","proofs","locks")})
+    if not b15_only:
+        race = read("race")
+        assert race["before"]["epoch"]==3 and race["after"]==dict(race["before"],epoch=4)
+        assert race["metrics"]["blocked"]==403 and race["rejected"] not in {row[1] for row in rows}
+        assert read("audit-gap")["exception"]["attempts"]==1
+        assert race["metrics"]["patHint"] is False
+        assert read("browser")["stockCheck"] and read("browser")["stockRead"]==read("browser")["stockExport"]==403
+        assert read("native")["businessTraces"]==4 and read("native")["insufficientScope"]==403
+    verify_fault(read("isolation"),"order",platform,observed)
+    verify_fault(read("isolation-inventory"),"inventory",platform,observed)
+    return dict(scope="B15" if b15_only else "full",owner=owner,images=observed,packages=digest(packages),
+                journal=digest(rows),results={k:sha(root/(k+".json")) for k in [*required,"access","proofs","locks"]})
 
 
 if __name__ == "__main__":
@@ -110,5 +128,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     for name in ("root","builds","feed"):
         parser.add_argument(name,type=Path)
+    parser.add_argument("--b15-only",action="store_true",help="No browser, native, revocation or audit outage sign-off")
     args = parser.parse_args()
-    print(json.dumps(verify(args.root,args.builds,args.feed),indent=2))
+    print(json.dumps(verify(args.root,args.builds,args.feed,b15_only=args.b15_only),indent=2))

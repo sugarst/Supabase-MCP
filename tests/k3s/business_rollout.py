@@ -108,6 +108,8 @@ if __name__ == "__main__":
     sdk = sha(args.pair / "source/OrderMcp.Host/packages.lock.json")
     proof = {k: digest([refs[k], sha(args.pair / k / "OrderMcp.Domain.dll"), contract, sdk]) for k in refs}
     state, target = observe()
+    if "isolation" not in state:
+        raise SystemExit("B15: frozen M0 lacks a resource budget. Use governed.py with the current approved bundle.")
     actual = state["services"]["order"]["image"]
     assert actual in (lab.images["order"], refs["a"]), "unexpected initial image"
     lab.images["order"] = actual

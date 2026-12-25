@@ -1,7 +1,12 @@
 async function execute() {
     const owner={token:(await login(desktop,'employee-a','order.check inventory.check inventory.read')).access_token};
     await start(owner,userA);
-    const read=async()=>requireOk((await tool(owner,'generic__get_stock_items',{id:input.stock})).id===input.stock,'direct-read');
+    const orders=input.fault==='order';
+    const target=orders ? {name:checkName,arguments:{orderId:own,expectedAmount:'10.00'}} : {name:inventory,arguments:body};
+    const control=orders ? stock : order;
+    const idValue=orders ? input.stock : own;
+    const read=async()=>requireOk((await tool(owner,orders?'generic__get_stock_items':'generic__get_orders',
+        {id:idValue})).id===idValue,'direct-read');
     await read();
 
     async function blocked(cancel) {
@@ -10,7 +15,7 @@ async function execute() {
         let response;
         try {
             response=await send(owner,'/mcp',{jsonrpc:'2.0',id:++id,method:'tools/call',
-                params:{name:checkName,arguments:{orderId:own,expectedAmount:'10.00'}}},'POST',headers(owner),signal);
+                params:target},'POST',headers(owner),signal);
         } catch (e) {
             requireOk(cancel && signal.aborted && e.name==='AbortError','unexpected-transport');
             return {outcome:'aborted',ms:Date.now()-start};
@@ -29,7 +34,7 @@ async function execute() {
             const start=Date.now();
             await read();
             const mid=Date.now();
-            proof.push(await stock(owner));
+            proof.push(await control(owner));
             samples.push(mid-start);
             checks.push(Date.now()-mid);
         }
@@ -41,7 +46,7 @@ async function execute() {
         await step('lock',[await order(owner),await stock(owner)]);
         const batch=async()=>{
             // Let the burst reach the limiter before cancellation frees a slot.
-            const first=blocked(true);
+            const first=blocked(wave===0);
             await delay(280);
             return Promise.all([first,...Array.from({length:7},()=>blocked(false))]);
         };
@@ -51,9 +56,11 @@ async function execute() {
     }
     await step('restored',[await order(owner),await stock(owner)]);
     const p95=xs=>[...xs].sort((a,b)=>a-b)[Math.ceil(xs.length*0.95)-1];
-    return {burst,samples,checks,readP95:p95(samples),inventoryP95:p95(checks)};
+    return {burst,samples,checks,readP95:p95(samples),controlP95:p95(checks)};
 }
 function validateM2(m) {
     requireOk(m.samples.length===20 && m.checks.length===20 && m.burst.length===16,'isolation');
+    requireOk(m.burst.filter(r=>r.outcome==='aborted').length===1 && m.burst[8].ms>=4000,'fault-window');
+    requireOk(m.readP95<=500 && m.controlP95<=2000,'latency-'+m.readP95+'-'+m.controlP95);
     return 'verified';
 }

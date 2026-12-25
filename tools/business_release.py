@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import sqlite3
+from pathlib import Path
 
 
 def encode(value):
@@ -31,8 +32,106 @@ def check_image(value):
     require(re.fullmatch(r"[^\s@]+@sha256:[0-9a-f]{64}", value), "immutable image required")
 
 
+POLICY = json.loads((Path(__file__).resolve().parents[1]/"catalog/business/isolation.v1.json").read_bytes())
+
+
+def isolation(services):
+    names = sorted(services)
+    w = POLICY["workload"]
+    pods = len(names)*(w["replicas"]+w["maxSurge"])
+    peak = pods*w["maxConcurrent"]
+    require(POLICY["version"] == 1 and POLICY["reserved"] > 0 and POLICY["reservedPerMinute"] > 0
+            and peak+POLICY["reserved"] <= min(POLICY["pool"], POLICY["genericConcurrency"])
+            and pods*w["permitsPerMinute"]+POLICY["reservedPerMinute"] <= POLICY["genericPerMinute"],
+            "B15 shared capacity exceeded")
+    return dict(policy=copy.deepcopy(POLICY), services=names, peak=peak)
+
+
+def _env(container, key, expected):
+    entries = [e for e in container["env"] if e["name"].replace(":","__").lower() == key.lower()]
+    require(entries == [dict(name=key, value=str(expected))], "B15 environment drift: "+key)
+
+
+def _app(spec, name):
+    matches = [c for c in spec["template"]["spec"]["containers"] if c["name"] == name]
+    require(len(matches)==1, "B15 ambiguous container")
+    return matches[0]
+
+
+def check_workload(spec, name):
+    w = POLICY["workload"]
+    strategy = spec.get("strategy", {})
+    require(spec.get("replicas")==w["replicas"] and strategy.get("type","RollingUpdate")=="RollingUpdate"
+            and strategy.get("rollingUpdate")==dict(maxSurge=w["maxSurge"],maxUnavailable=0),
+            "B15 replica or surge drift")
+    pod = spec["template"]["spec"]
+    app = _app(spec,name)
+    require(not any(app.get(k) for k in ("args","command","envFrom")) and not pod.get("initContainers")
+            and len(pod["containers"])==2 and app["resources"]["limits"]==dict(cpu=w["cpu"],memory=w["memory"]),
+            "B15 resource limits or overrides")
+    _env(app,"RateLimit__Enabled","true")
+    _env(app,"RateLimit__MaxConcurrent",w["maxConcurrent"])
+    _env(app,"RateLimit__PermitsPerMinute",w["permitsPerMinute"])
+    _env(app,"SecretsDirectory","/identity")
+    keys = [v["secret"].get("items") for v in pod["volumes"] if v["name"]=="keys"]
+    require(keys == [[dict(key="Delegation__"+k,path="Delegation__"+k) for k in
+                     ("Issuer","JwksUrl","ExchangeClient")]],"B15 unbounded secret projection")
+
+
+def check_live(state, objects):
+    """Trusted collector supplies the full rollout snapshot. Never trust a candidate's declared cap."""
+    check_state(state)
+    deployments = [o for o in objects if o["kind"]=="Deployment"]
+    require(not any(o["kind"]=="HorizontalPodAutoscaler" for o in objects), "B15 unbudgeted autoscaling")
+    registered = {item["deployment"] for item in state["services"].values()}
+    for obj in deployments:
+        if obj["metadata"]["name"] in registered:
+            continue
+        for c in obj["spec"]["template"]["spec"]["containers"]:
+            require(not any(e["name"].lower()=="delegation__workloadkey" for e in c.get("env",[])),
+                    "B15 unregistered business deployment")
+    def spec(name):
+        targets = [o for o in deployments if o["metadata"]["name"]==name]
+        require(len(targets)==1,"B15 missing or ambiguous deployment: "+name)
+        return targets[0]
+    shared = spec("generic")["spec"]
+    _env(_app(shared,"postgrest"),"PGRST_DB_POOL",POLICY["pool"])
+    generic = _app(shared,"generic")
+    _env(generic,"RateLimit__Enabled","true")
+    _env(generic,"RateLimit__MaxConcurrent",POLICY["genericConcurrency"])
+    _env(generic,"RateLimit__PermitsPerMinute",POLICY["genericPerMinute"])
+    keysets = [v["secret"].get("items",[]) for v in shared["template"]["spec"]["volumes"] if v["name"]=="keys"]
+    require(len(keysets)==1 and keysets[0] and all("ratelimit" not in k["path"].lower() for k in keysets[0]),
+            "B15 unbounded Generic secret projection")
+    for item in state["services"].values():
+        target = spec(item["deployment"])
+        check_workload(target["spec"],item["container"])
+        running = [o for o in objects if o["kind"]=="Pod" and
+                   o["metadata"].get("labels",{}).get("app")==item["deployment"]]
+        if running:
+            w = POLICY["workload"]
+            require(len(running)<=w["replicas"]+w["maxSurge"],"B15 excess live Pods including drain")
+            for pod in running:
+                check_workload(dict(target["spec"],template=pod),item["container"])
+        pod = target["spec"]["template"]["spec"]
+        edge = _app(target["spec"],"edge")
+        require(any(m.get("readOnly") and m["name"]=="edge" and m["mountPath"]=="/config"
+                    for m in edge.get("volumeMounts",[])), "B15 edge mount")
+        names = [v["configMap"]["name"] for v in pod["volumes"] if v["name"]=="edge"]
+        proxies = [o["data"] for o in objects if o["kind"]=="ConfigMap" and o["metadata"]["name"] in names]
+        require(len(names)==len(proxies)==1, "B15 missing workload proxy")
+        name = item["deployment"]
+        template = Path(__file__).resolve().parents[1]/"deploy/k3s/business/service.conf"
+        prefix = template.read_text(encoding="utf8").replace("__SERVICE__",name).split("__AUDIT_LOCATIONS__")[0]
+        require(proxies[0]["locations.conf"].startswith(prefix) and
+                "proxy_next_upstream off;" in proxies[0]["nginx.conf"],"B15 workload proxy drift")
+        actual,_,image = deployment_spec(target,item)
+        require(actual==item["spec"] and image==item["image"],"B15 live service drift")
+
+
 def check_state(state):
-    require(set(state) == {"environment", "revision", "epoch", "manifest", "active", "platform", "services"},
+    require(encode(state.get("isolation"))==encode(isolation(state["services"])), "B15 isolation evidence mismatch")
+    require(set(state) == {"isolation", "environment", "revision", "epoch", "manifest", "active", "platform", "services"},
             "incomplete platform observation")
     require(isinstance(state["environment"], str) and re.fullmatch("[a-z][a-z0-9-]{0,47}", state["environment"]) and
             type(state["revision"]) is int and state["revision"] > 0, "environment or revision")
@@ -69,6 +168,8 @@ def image_patch(plan, deployment):
     require(plan["kind"] in ("release", "rollback"), "not a rule plan")
     name = plan["service"]
     item = plan["before"]["services"][name]
+    check_state(plan["before"])
+    check_workload(deployment["spec"],item["container"])
     spec, index, image = deployment_spec(deployment, item)
     require(spec == item["spec"] and image == item["image"], "live deployment drift")
     path = f"/spec/template/spec/containers/{index}/"
@@ -140,6 +241,8 @@ class Ledger:
         check_state(observed)
         require(head and head["after"] == observed, "stale platform base")
         check_state(candidate)
+        # Old and new service sets can coexist until the predecessor drains.
+        isolation(set(observed["services"]) | set(candidate["services"]))
         check_digest(evidence)
         require(candidate["environment"] == observed["environment"] and
                 candidate["revision"] > observed["revision"] and candidate["manifest"] != observed["manifest"],
@@ -202,16 +305,22 @@ def run(ledger, request):
         pending = ledger.pending()
         return {"pending": pending, "active": None if pending else ledger.head()}
     observed = request["observed"]
-    check_state(observed)
+    check_live(observed,request.get("objects",[]))
     if action == "migrate":
         ledger.migrate(observed, request["approval"])
         return ledger.head()
+    if action == "platform":
+        check_live(request["candidate"]["candidate"],request.get("candidateObjects",[]))
     if action in ("propose", "platform"):
         operation = ledger.propose if action == "propose" else ledger.platform
         plan = operation(observed, **request["candidate"])
         return {"plan": plan, "id": digest(plan)}
     if action == "begin":
         plan = request["plan"]
+        if plan["kind"] != "platform":
+            require(request["deployment"] in request["objects"],"B15 target must match live snapshot")
+        if plan["kind"]=="platform":
+            check_live(plan["candidate"],request.get("candidateObjects",[]))
         # Validate the live object before opening a pending entry.
         patch = None if plan["kind"] == "platform" else image_patch(plan, request["deployment"])
         approved = ledger.begin(plan, observed, request["approvedId"], request["approval"])

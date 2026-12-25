@@ -162,6 +162,8 @@ export function planDelivery(raw,images,commit,dirty=false) {
   const {isolation}=checkedRender(request.directory,manifestSha256,current);
   const previous = request.previous && verified(request.previous.directory,request.previous.manifestSha256);
   assert((previous?.policy.revision??0)<request.revision,'rollback requires a new revision');
+  // Until drain completes, a retired workload can still be consuming a slot.
+  capacity([...new Set([...(previous?.identity.workloads??[]),...current.identity.workloads].map(w=>w.name))]);
   const pairs = bundle=>(bundle?.identity.workloads??[]).flatMap(w=>w.audit.map(a=>a.path));
   assert.deepEqual(current.identity.retired.map(p=>p.path).sort(),minus(pairs(previous),pairs(current)),
     'retirement plan does not match the actual predecessor');

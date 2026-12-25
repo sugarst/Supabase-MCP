@@ -7,7 +7,6 @@
   },
   "contracts": [
     {
-      "isolation": "read-v1",
       "service": "inventory",
       "scope": "inventory.check",
       "tools": [
