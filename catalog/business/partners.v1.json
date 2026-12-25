@@ -16,6 +16,8 @@
     { "revision":5, "services":["order","partner"] },
     { "revision":6, "services":["order"] },
     { "revision":7, "services":["order","partner"] },
-    { "revision":8, "services":["order"] }
+    { "revision":8, "services":["order"] },
+    { "revision":9, "services":["order","partner"] },
+    { "revision":10, "services":["order"] }
   ]
 }

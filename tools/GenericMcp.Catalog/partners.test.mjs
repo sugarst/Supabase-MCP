@@ -37,6 +37,8 @@ test('onboard and drain preserve existing contracts, projection, workloads and s
   };
   for (const {revision,files} of releases(partners(),lock)) {
     if (revision===5) {
+      const later=releases(partners(),lock).find(b=>b.revision===7);
+      assert.throws(()=>plan(7,later.files,lock),/out of sequence/);
       const changed={...lock,order:'sha256:'+digest('other')};
       assert.throws(()=>plan(revision,releases(partners(),changed)[1].files,changed),/unrelated workload/);
     }
@@ -44,7 +46,13 @@ test('onboard and drain preserve existing contracts, projection, workloads and s
     previous={directory:result.directory,manifestSha256:result.plan.record.manifestSha256};
     plans.push(result.plan);
   }
-  const [before,active,after]=plans;
+  const [before,active,after,rejoined,retired,retry,final]=plans;
+  assert.deepEqual(retry.changes.after,active.changes.after);
+  assert.deepEqual(final.changes.after,before.changes.after);
+  assert.deepEqual(final.retired,after.retired);
+  assert.deepEqual(rejoined.changes.after,active.changes.after);
+  assert.deepEqual(retired.changes.after,before.changes.after);
+  assert.deepEqual(retired.retired,after.retired);
   assert.deepEqual(before.images,after.images);
   assert.deepEqual(before.changes.after,after.changes.after);
   assert.equal(new Set(plans.map(p=>p.record.genericSha256)).size,1);

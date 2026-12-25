@@ -42,7 +42,7 @@ def access_rule(enabled):
 def deploy(revision):
     release = load_plan(revision)
     services = tuple(release["state"]["services"])
-    assert services == (("order","partner") if revision in (5,7) else ("order",))
+    assert services == (("order","partner") if revision in (5,7,9) else ("order",))
     if g.head() is None or g.head()["revision"] != revision:
         g.activate(release)
     check_head(release)
@@ -75,7 +75,7 @@ def run(stage):
         access_rule(False)
         validate_partner(read("active.json")["traces"])
         deploy(7)
-    elif stage in ("deploy1","deploy5","deploy7"):
+    elif stage in ("deploy1","deploy5","deploy7","deploy9"):
         deploy(int(stage[-1]))
     else:
         verify(stage)
@@ -90,29 +90,33 @@ def replicas():
 
 def withdraw():
     revision = g.head()["revision"]
-    assert revision in (5,7)
+    assert revision in (5,7,9)
     state = load_plan(revision)
     check_head(state)
     validate_partner(read("active.json")["traces"])
-    def retire(_,traces,context):
+    def retire(stage,traces,context):
+        if stage=="old-denied":
+            assert traces in ([401],[403])
+            print("PASS old PAT denied",traces[0],flush=True)
+            return
         assert len(traces)==1
         validate_partner([traces[0],read("active.json")["traces"][1]])
         deploy(revision+1)
         return dict(pods=replicas(),active=check_head(load_plan(revision+1))["active"])
-    result = g.client(state["state"],replicas(),("retire",),retire,"partner-exit.mjs")
+    result = g.client(state["state"],replicas(),("retire","old-denied"),retire,"partner-exit.mjs")
     (OUT/("withdraw"+str(revision+1)+".json")).write_text(json.dumps(result["metrics"]))
     print("PASS withdrawn",result["metrics"],flush=True)
 
 
 def drain():
-    release = load_plan(8)
+    release = load_plan(10)
     check_head(release)
-    assert read("withdraw8.json")["old"] in (401,403) and read("withdraw8.json")["stale"]==409
+    assert read("withdraw10.json")["old"] in (401,403) and read("withdraw10.json")["stale"]==409
     validate_partner(read("active.json")["traces"])
     # Only objects removed from the verified archive in this synthetic namespace.
     def objects(plan):
         return {(o["kind"].lower(),o["metadata"]["name"]) for o in g.render(plan)}
-    removed = (objects(load_plan(5)) | objects(load_plan(7)) | objects(load_plan(6))) - objects(release)
+    removed = set().union(*(objects(load_plan(r)) for r in (5,6,7,8,9))) - objects(release)
     assert {("deployment","partner"),("service","partner"),("networkpolicy","partner")} <= removed
     assert all(kind=="configmap" or name=="partner" for kind,name in removed)
     lab.k("delete","deployment/partner","--cascade=foreground","--wait=true","--ignore-not-found")
@@ -122,16 +126,16 @@ def drain():
     lab.k("delete",*retired,"--ignore-not-found")
     assert not lab.k("get",*retired,"--ignore-not-found","-o","name")
     assert [p["tool"] for p in release["plan"]["retired"]] == ["order_seen","stock_seen"]
-    lab.sql((OUT/"r8/after-drain.sql").read_text())
+    lab.sql((OUT/"r10/after-drain.sql").read_text())
     validate_partner(read("active.json")["traces"])
     print("PASS removed partner and retained audit",len(retired)+1,flush=True)
 
 
 def verify(stage):
-    revision = {"before":1,"active":5,"rejoined":7,"after":8}[stage]
+    revision = {"before":1,"active":5,"rejoined":7,"retry":9,"after":10}[stage]
     release = load_plan(revision)
     current = check_head(release)
-    images = m0.runtime_images(m0.IMAGES | ({"partner"} if revision in (5,7) else set()))
+    images = m0.runtime_images(m0.IMAGES | ({"partner"} if revision in (5,7,9) else set()))
     pods = json.loads(lab.k("get","pods","-o","json"))["items"]
     addresses = [p["status"]["podIP"] for p in pods if p["metadata"]["labels"]["app"]=="delegation"]
     order, = (p for p in pods if p["metadata"]["labels"]["app"]=="order")
@@ -144,16 +148,17 @@ def verify(stage):
     assert len(addresses)==2
     evidence = dict(control=control,images=images,head=current)
     def audit(_, traces, context):
-        assert len(set(traces)) == len(traces) == (3 if revision in (5,7) else 1)
+        assert len(set(traces)) == len(traces) == (3 if revision in (5,7,9) else 1)
         m0.check_audit(traces[:1],1)
-        if revision in (5,7):
+        if revision in (5,7,9):
             validate_partner(traces[1:])
             evidence["traces"]=traces[1:]
-    result = g.client(release["state"],addresses,("verified",),audit,"partner-client.mjs",fault="active" if stage=="rejoined" else stage)
+    result = g.client(release["state"],addresses,("verified",),audit,"partner-client.mjs",fault="active" if stage in ("rejoined","retry") else stage)
     evidence.update(result["metrics"])
     if revision != 1:
         assert before["tools"] == [n for n in evidence["tools"] if not n.startswith("partner__")]
-    if revision == 8:
+    if revision == 10:
+        validate_partner(read("retry.json")["traces"])
         validate_partner(read("rejoined.json")["traces"])
         validate_partner(read("active.json")["traces"])
         assert lab.sql("select count(*) from mcp_private.audit_workloads where service='partner'") == "0"
