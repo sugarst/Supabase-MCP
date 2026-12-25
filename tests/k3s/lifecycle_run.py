@@ -129,6 +129,11 @@ class Trial:
             current()
             assert self.observe(0)[0] == baseline
 
+        def successes():
+            return int(lab.sql(f"""select count(*) from mcp_private.audit_events
+                where service='{self.name}' and tool='{self.tools[target]["name"]}'
+                and phase='result' and outcome='ok'"""))
+
         window = {}
         stopped = False
 
@@ -145,9 +150,13 @@ class Trial:
                 stopped = True
                 lab.k("wait", "--for=delete", "pods", "-l", selector, "--timeout=45s")
                 assert not lab.k("get", "pods", "-l", selector, "-o", "name")
+                window["beforeCount"] = successes()
+                assert window["beforeCount"] >= 2
                 window["offline"] = time.time_ns()//1000000
             elif stage == "resume":
                 assert not lab.k("get", "pods", "-l", selector, "-o", "name")
+                window["afterCount"] = successes()
+                assert window["afterCount"] == window["beforeCount"]
                 window["resume"] = time.time_ns()//1000000
                 scale(0, 1)
                 stopped = False
@@ -166,6 +175,7 @@ class Trial:
         assert window["start"] <= sample["start"] <= sample["start"]+sample["elapsed"] <= window["end"]
         assert [e["kind"] for e in metrics["events"]] == [target,"control",peer,target]+["control",peer]*20+[target,peer]
         assert metrics["blocked"] == 8 and len(metrics["failures"]) == 4
+        assert all(status in (200,500,502,503,504) for status in metrics["failures"])
         p95 = {}
         for key, limit in (("generic",500),("order",2000),("peer",2000)):
             values = metrics["latency"][key]

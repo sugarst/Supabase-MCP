@@ -98,7 +98,12 @@ async function execute() {
                 const raw=await res.text();
                 const rpc=JSON.parse(raw.startsWith('{')?raw:raw.split('\n').find(l=>l.startsWith('data:')).slice(5));
                 requireOk(rpc.error || rpc.result?.isError===true,'false-success');
-            } else requireOk([502,503,504].includes(res.status),'unexpected-outage-'+res.status);
+            } else {
+                // Envoy may return HTTP 500 when this backend has no endpoints. The controller
+                // independently requires zero Pods and no successful tool audit in this window.
+                requireOk([500,502,503,504].includes(res.status),'unexpected-outage-'+res.status);
+                await res.arrayBuffer();
+            }
             failures.push(res.status);
             await deny(peer,names[i],args(i));
             await deny(target,names[j],args(j));
