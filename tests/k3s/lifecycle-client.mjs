@@ -37,6 +37,30 @@ async function execute() {
         events.push({kind:names[i],trace:r.traceId});
         results.push(r.result);
     }
+    if (stage==='refresh') {
+        requireOk(new Set(input.pods).size===2,'distinct-replicas');
+        await step('arm');
+        const first=replica;
+        events.push({kind:'control',trace:await order(owner)});
+        await step('crossed',events);
+        requireOk(replica===first+1,'first-request');
+        events.push({kind:'control',trace:await order(owner)});
+        requireOk(replica===first+2,'second-request');
+        await step('renewed',events);
+        const hidden=[otherTenant,noTenant,foreign];
+        for (const id of hidden) {
+            requireOk(await tool(owner,'generic__get_orders',{id})===null,'direct-isolation');
+            const r=await tool(owner,checkName,{orderId:id,expectedAmount:'10.00'});
+            requireOk(r.result==='not_found_or_not_visible','nested-isolation');
+            events.push({kind:'control',trace:r.traceId});
+        }
+        await deny(owner,'generic__export_stock_items_csv',{});
+        const logout=(await send(owner,'/session',undefined,'DELETE')).status;
+        requireOk(logout===204,'logout-'+logout);
+        await deny(owner,checkName,{orderId:own,expectedAmount:'10.00'});
+        await step('logged-out',events);
+        return {stage,events,blocked,logout,hiddenPairs:hidden.length};
+    }
     if (!active) {
         await control(stage);
         for (const [i,name] of names.entries()) await deny(owner,name,args(i));
@@ -90,10 +114,6 @@ async function execute() {
             await control('during-replace',[[peer,j]]);
         } finally { await recovery; }
         await check(target,i,c.tools[i].expected);
-        // Start the first wave like all following waves. The M0 lab uses an 80s
-        // data token with a 60s refresh lead. Mixing the replacement and outage
-        // probes can split a nested grant across generations and share a rate bucket.
-        await delay(62000);
         await step('stop',events);
         for (let wave=0;wave<4;wave++) {
             if (wave) await delay(62000);

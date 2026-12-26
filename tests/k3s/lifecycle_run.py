@@ -96,6 +96,78 @@ class Trial:
         assert metrics["tools"] == sorted(self.baseline + (list(self.tools) if active else []))
         self.record(stage, dict(head=head, images=images, control=control, **metrics))
 
+    def refresh_boundary(self):
+        # Synthetic M4 only. The lab uses an 80s GoTrue token, a 60s renewal lead
+        # and an 8h renewable desktop session. Never inspect token or grant contents.
+        assert lab.ns.startswith("mcp-verify-m4-") and read("owner.json")["name"] == lab.ns
+        baseline = self.observe(0)[0]
+        evidence = {}
+        cleanup = """drop trigger if exists lab_refresh_delay on mcp_identity.grants;
+            drop function if exists mcp_identity.lab_refresh_delay();"""
+        armed = False
+
+        def handle(stage, events, context):
+            nonlocal armed
+            if stage == "arm":
+                assert not events and lab.sql("select count(*) from mcp_identity.sessions") == "1"
+                assert lab.sql("select generation from mcp_identity.credentials") == "0"
+                # Only delay the issue transaction. No edits to clocks, TTLs, grants,
+                # provider settings, leases or revocation state. Bound delay to <3s.
+                lab.sql("""begin;
+                    create function mcp_identity.lab_refresh_delay() returns trigger language plpgsql
+                    set search_path = pg_catalog as $delay$
+                    declare seconds double precision;
+                    begin
+                      select extract(epoch from expires - interval '8 hours' + interval '20.6 seconds' - clock_timestamp())
+                        into strict seconds from mcp_identity.sessions where id=new.session_id;
+                      if seconds <= 0.6 or seconds > 3 then raise exception 'missed refresh boundary'; end if;
+                      perform pg_sleep(seconds);
+                      return new;
+                    end; $delay$;
+                    create trigger lab_refresh_delay after insert on mcp_identity.grants
+                    for each row execute function mcp_identity.lab_refresh_delay();
+                    commit;""")
+                armed = True
+                lab.sql("""select pg_sleep(least(20,greatest(0,extract(epoch from
+                    expires - interval '8 hours' + interval '18 seconds' - clock_timestamp()))))
+                    from mcp_identity.sessions""")
+            elif stage == "crossed":
+                lab.sql(cleanup)
+                armed = False
+                # apply('issue') stamps idle_until from the pre-insert timestamp.
+                # The first call is the only consumed grant in this fresh session.
+                timing = lab.sql("""select json_build_object(
+                    'issuedMs',floor(extract(epoch from (s.idle_until-make_interval(secs=>s.idle_seconds)-boundary))*1000),
+                    'consumedMs',floor(extract(epoch from (g.consumed_at-boundary))*1000),
+                    'generation',c.generation)
+                    from mcp_identity.sessions s join mcp_identity.credentials c on c.session_id=s.id
+                    join mcp_identity.grants g on g.session_id=s.id
+                    cross join lateral (select s.expires-interval '8 hours'+interval '20 seconds' as boundary) t
+                    where g.consumed_at is not null""")
+                evidence.update(json.loads(timing))
+                assert -3000 < evidence["issuedMs"] < 0 < evidence["consumedMs"] and evidence["generation"] == 0
+                assert len(events) == 1
+            elif stage == "renewed":
+                assert len(events) == 2
+                evidence["nextGeneration"] = int(lab.sql("select generation from mcp_identity.credentials"))
+                assert evidence["nextGeneration"] == 1
+            else:
+                assert stage == "logged-out" and len(events) == 5
+                assert lab.sql("""select (select count(*) from mcp_identity.sessions)
+                    + (select count(*) from mcp_identity.credentials)
+                    + (select count(*) from mcp_identity.grants)""") == "0"
+                self.verify_events(events)
+
+        try:
+            metrics = self.client("refresh", baseline, ("arm","crossed","renewed","logged-out"), handle)
+        finally:
+            if armed:
+                lab.sql(cleanup)
+        assert metrics["hiddenPairs"] == 3 and [e["kind"] for e in metrics["events"]] == ["control"] * 5
+        assert metrics["blocked"] == 2 and metrics["logout"] == 204
+        assert self.observe(0)[0] == baseline
+        self.record("refresh", dict(**evidence, platform=baseline["platform"], **metrics))
+
     def fault(self):
         # Mutation is limited to the selected unit in the attached, disposable namespace.
         assert lab.ns.startswith("mcp-verify-m4-") and read("owner.json")["name"] == lab.ns
@@ -104,6 +176,7 @@ class Trial:
         assert self.name == self.tools[target]["unit"] and self.name in self.names
         baseline, app, _ = self.observe(0)
         assert self.name in baseline["isolation"]["units"]
+        assert baseline["platform"] == self.receipts["refresh"]["platform"]
         uid = app["metadata"]["uid"]
         deployment = "deployment/" + self.name
         selector = "app=" + self.name
@@ -352,6 +425,7 @@ def exercise(namespace, commit, data, source):
     trial.verify("active", trial.active)
     if trial.case["rule"] is not None:
         if len(names) > 1:
+            trial.refresh_boundary()
             trial.fault()
         trial.rollout()
     trial.withdraw()

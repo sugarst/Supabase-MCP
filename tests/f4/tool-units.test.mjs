@@ -23,7 +23,7 @@ async function scenario(selection, status, mismatch = '') {
     requireOk:(ok,reason)=>assert.ok(ok,reason),
     step:async phase=>{
       steps.push(phase);
-      if (phase==='stop') { assert.equal(cooldowns,1); offline=true; }
+      if (phase==='stop') { assert.equal(cooldowns,0); offline=true; }
       if (phase==='resume') offline=false;
     },
     rawCall:async (pat,name)=>{
@@ -44,7 +44,7 @@ async function scenario(selection, status, mismatch = '') {
   };
   const result = await runInNewContext(source+'\nexecute()',context);
   assert.deepEqual(steps,['replace','stop','resume','recovered']);
-  assert.equal(cooldowns,4);
+  assert.equal(cooldowns,3);
   assert.equal(result.events.length,46);
   assert.equal(result.blocked,8);
   assert.deepEqual([...result.failures],Array(4).fill(status));
