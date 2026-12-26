@@ -67,6 +67,48 @@ async function execute() {
         await step('checked',events);
         return {stage,tools,blocked,events,samples};
     }
+    if (stage==='concurrent') {
+        requireOk(input.pods.length===2 && new Set(input.pods).size===2,'distinct-replicas');
+        async function overlap(label,a,b) {
+            await step(label+'-arm',events);
+            const first=replica;
+            const traces=await Promise.all([order({...a}),delay(2100).then(()=>order({...b}))]);
+            requireOk(replica===first+2,'two-requests');
+            for (const trace of traces) events.push({kind:'control',trace});
+            await step(label+'-done',events);
+        }
+        async function revoke(label,user,action) {
+            await step(label+'-arm',events);
+            const first=replica;
+            const [pending,removed]=await Promise.all([
+                rawCall(user,checkName,{orderId:own,expectedAmount:'10.00'}),delay(600).then(action)]);
+            requireOk(replica===first+2 && removed.status===204,'peer-revocation');
+            requireOk(pending.status===403,'pending-'+pending.status);
+            await step(label+'-done',events);
+            return pending.status;
+        }
+        await overlap('oauth',owner,owner);
+        await success(await api(owner,'authorization',undefined,'DELETE'),204,'reset-lab-consent');
+        await consent(owner,tools.length);
+        async function scoped(name) {
+            const pat=await success(await api(owner,'tokens',{name,tools:p.tools.filter(t=>t.name===checkName),
+                releaseDigest:p.releaseDigest,ttlDays:7},'POST',randomUUID()),201,'mint');
+            requireOk(same(await open(pat),[checkName]),'pat-selection');
+            return pat;
+        }
+        const a=await scoped('alpha'), b=await scoped('beta');
+        requireOk(a.id!==b.id && a.session!==b.session,'independent-tokens');
+        await overlap('keycloak',a,a);
+        await overlap('supabase',a,b);
+        await denied(a);
+        await denied(b);
+        const revoked=await revoke('revoke',a,()=>api(owner,'authorization',undefined,'DELETE'));
+        for (const pat of [a,b]) requireOk((await rawCall(pat)).status===401,'revoked-pat');
+        const logout=await revoke('logout',owner,()=>send(owner,'/session',undefined,'DELETE'));
+        await deny(owner,checkName,{orderId:own,expectedAmount:'10.00'});
+        await step('clean',events);
+        return {stage,events,revoked,logout,scopeDenials:8,retiredTokens:2,blocked};
+    }
     await success(await api(owner,'authorization',undefined,'DELETE'),204,'reset-lab-consent');
     await consent(owner,tools.length);
     const issueOne=i=>api(owner,'tokens',{name:'probe-'+i,tools:p.tools.filter(t=>t.name===names[i]),

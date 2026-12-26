@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import governed as g
+import lifecycle_concurrency
 import partner
 from governed import OUT, Ledger, check_head, digest, image_patch, lab, load_plan, m0, m1, m3, m4, read
 
@@ -410,6 +411,8 @@ def exercise(namespace, commit, data, source):
     lab.provision(lambda config: partner.realm(config, names),
                   certificates=("db", "api", "generic", "order", *names, "gateway", "delegation", "client"))
     g.db()
+    if len(names) > 1:
+        m1.database_checks()
     for name in names:
         lab.secret(name + "-env", lab.read_secret("order-env"))
         keys = ["workload"] + ["audit-" + t["name"] for t in trial.tools.values() if t.get("unit", name)==name]
@@ -426,6 +429,7 @@ def exercise(namespace, commit, data, source):
     if trial.case["rule"] is not None:
         if len(names) > 1:
             trial.refresh_boundary()
+            lifecycle_concurrency.run(trial, trial.observe(0)[0])
             trial.fault()
         trial.rollout()
     trial.withdraw()
