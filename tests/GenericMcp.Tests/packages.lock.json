@@ -480,6 +480,26 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
+      "genericmcp.business.client": {
+        "type": "Project",
+        "dependencies": {
+          "GenericMcp.Business.Contracts": "[1.0.0-preview.1, )",
+          "GenericMcp.Core": "[0.4.0, )",
+          "ModelContextProtocol.Core": "[2.5.0, )"
+        }
+      },
+      "genericmcp.business.contracts": {
+        "type": "Project"
+      },
+      "genericmcp.business.hosting": {
+        "type": "Project",
+        "dependencies": {
+          "GenericMcp.Business.Client": "[1.0.0-preview.1, )",
+          "ModelContextProtocol.AspNetCore": "[2.5.0, )",
+          "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.21.0, )",
+          "OpenTelemetry.Extensions.Hosting": "[1.21.0, )"
+        }
+      },
       "genericmcp.core": {
         "type": "Project",
         "dependencies": {
@@ -491,7 +511,7 @@
       "genericmcp.generator": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Core": "[0.3.1, )"
+          "GenericMcp.Core": "[0.4.0, )"
         }
       },
       "genericmcp.host": {
@@ -508,7 +528,7 @@
       "genericmcp.tools": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Core": "[0.3.1, )",
+          "GenericMcp.Core": "[0.4.0, )",
           "ModelContextProtocol.Core": "[2.5.0, )",
           "Supabase.Postgrest": "[8.19.0, )"
         }

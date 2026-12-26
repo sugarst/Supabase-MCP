@@ -5,7 +5,7 @@ using GenericMcp.Core.Auditing;
 
 namespace BusinessMcp;
 
-internal sealed class WorkloadAuditSink(IHttpClientFactory clients, LoggingAuditSink log, Workload workload,
+public sealed class WorkloadAuditSink(IHttpClientFactory clients, LoggingAuditSink log, Workload workload,
     string key, bool legacy = false) : IAuditSink
 {
     public async Task WriteAsync(AuditRecord record, CancellationToken ct = default)

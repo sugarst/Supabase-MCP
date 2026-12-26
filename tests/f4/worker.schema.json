@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "status",
+    "reason",
+    "expression"
+  ],
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "PATCH_ONLY",
+        "REJECTED",
+        "BLOCKED"
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "expression": {
+      "type": "string"
+    }
+  }
+}

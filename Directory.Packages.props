@@ -6,6 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <PackageVersion Include="coverlet.collector" Version="10.1.1" />
     <PackageVersion Include="Keycloak.Admin.Sdk.Platform" Version="26.8.1.2" />
     <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />

@@ -4,7 +4,7 @@ using ModelContextProtocol.Protocol;
 
 namespace BusinessMcp;
 
-internal sealed class SingleReadClient(HttpClient http, Workload workload)
+public sealed class SingleReadClient(HttpClient http, Workload workload)
 {
     public async Task<string> GetAsync(AuthenticatedPrincipal principal, Guid id, CancellationToken ct)
     {

@@ -204,7 +204,7 @@ test('two tools share one route and workload proof but require separate audit ke
   const workload = {service:'warehouse',scope:'warehouse.read'};
   const [a,b] = ['order','inventory'].map(name=>x.snapshots.get(name));
   x.snapshots.set(workload.service,{workload,tools:[...a.tools,...b.tools],samples:{...a.samples,...b.samples}});
-  x.spec.contracts = [{...workload,tools:x.spec.contracts.flatMap(c=>c.tools)}];
+  x.spec.contracts = [{...workload,isolation:'read-v1',tools:x.spec.contracts.flatMap(c=>c.tools)}];
   x.spec.releases = [{revision:5,services:['warehouse']}];
   const [{files,policy}] = releases(x);
   assert.equal(policy.rules.length,2);
@@ -239,6 +239,13 @@ for (const {revision,files,policy} of builds) {
     const env = name=>Object.fromEntries(pod(name).containers.find(c=>c.name===name).env.map(e=>[e.name,e.value??e.valueFrom]));
     const mounted = (name,volume,file)=>one('ConfigMap',pod(name).volumes.find(v=>v.name===volume).configMap.name).data[file];
     const client = (await import(pathToFileURL(resolve(dir,'relay.mjs')))).clientPolicy();
+    assert(files['Start-WorkBuddy.ps1'].includes("'discover.mjs'"));
+    for (const script of ['discover.mjs','oauth.mjs','relay.mjs']) {
+      assert(manifest.sha256[script]);
+      for (const [,dependency] of files[script].matchAll(/from ['"]\.\/([^'"]+)['"]/g))
+        assert(manifest.sha256[dependency], 'missing standalone client dependency '+dependency);
+    }
+    assert.equal(typeof (await import(pathToFileURL(resolve(dir,'oauth.mjs')))).discover,'function');
     const included = revision===2 || revision===4;
     assert.equal(client.tools.includes(business),included);
     assert(client.tools.includes('generic__get_stock_items'));
@@ -283,3 +290,41 @@ for (const {revision,files,policy} of builds) {
     }
   });
 }
+
+test('B15 requires a protected profile and budgets simultaneous rollouts even on a hot Generic Pod',async()=>{
+  const {capacity,checkIsolation}=await import('./isolation.mjs');
+  const names=['inventory','order'];
+  for (const value of [undefined,'unlimited',2]) {
+    const x=structuredClone(data);
+    x.spec.contracts[0].isolation=value;
+    assert.throws(()=>releases(x));
+  }
+  assert.throws(()=>capacity([...names,'warehouse']),/B15/);
+  const dir=mkdtempSync(resolve(output,'budget-'));
+  writeBundle(dir,active.files);
+  const docs=parse(execFileSync('kubectl',['kustomize',dir],{encoding:'utf8'}));
+  assert.deepEqual(checkIsolation(docs,names),JSON.parse(active.files['isolation.json']));
+  assert.equal(capacity(names).peak,4);
+  for (const mutate of [
+    ({app})=>app.env.find(e=>e.name==='RateLimit__MaxConcurrent').value='16',
+    ({app})=>app.env.push({name:'ratelimit__enabled',value:'false'}),
+    ({app})=>app.env=app.env.filter(e=>e.name!=='RateLimit__PermitsPerMinute'),
+    ({app})=>app.args=['--RateLimit:MaxConcurrent=30'],
+    ({app})=>delete app.resources.limits.memory,
+    ({spec})=>spec.replicas++,
+    ({spec})=>spec.strategy.rollingUpdate.maxSurge='100%',
+    ({spec})=>spec.template.spec.volumes.find(v=>v.name==='keys').secret.items.push({key:'x',path:'RateLimit__Enabled'}),
+    ({pool})=>pool.value='4',
+    ({proxy})=>proxy['locations.conf']='',
+    ({objects})=>objects.push({kind:'HorizontalPodAutoscaler'})
+  ]) {
+    const objects=structuredClone(docs);
+    const spec=objects.find(o=>o.kind==='Deployment' && o.metadata.name==='inventory').spec;
+    const app=spec.template.spec.containers.find(c=>c.name==='inventory');
+    const pool=objects.find(o=>o.kind==='Deployment' && o.metadata.name==='generic')
+      .spec.template.spec.containers.find(c=>c.name==='postgrest').env.find(e=>e.name==='PGRST_DB_POOL');
+    const proxy=objects.find(o=>o.kind==='ConfigMap' && o.metadata.name.startsWith('inventory-edge-')).data;
+    mutate({app,pool,proxy,spec,objects});
+    assert.throws(()=>checkIsolation(objects,names),/B15/);
+  }
+});

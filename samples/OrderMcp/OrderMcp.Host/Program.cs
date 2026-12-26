@@ -1,48 +1,27 @@
 using BusinessMcp;
+using GenericMcp.Business.Contracts;
 using System.ComponentModel;
-using System.Diagnostics;
-using System.Text.Json;
-using GenericMcp.Core;
-using GenericMcp.Core.Auth;
-using ModelContextProtocol;
-using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using OrderMcp.Host;
 
 WorkloadHost.Run(WebApplication.CreateBuilder(args), OrderCatalog.Policy, OrderCatalog.Register, "Audit:OrderIngressKey");
 
 [McpServerToolType]
-internal sealed class OrderTools(IHttpContextAccessor http, SingleReadClient orders, ToolGuard guard)
+internal sealed class OrderTools(BusinessExecution execution)
 {
     [McpServerTool(Name = "check_order", ReadOnly = true)]
     [Description("核对本人一笔订单的金额和状态。至少给出一个预期值，金额为十进制字符串。")]
     public Task<string> CheckOrder(Guid orderId, string? expectedAmount = null, string? expectedStatus = null,
         CancellationToken ct = default)
-    {
-        var principal = (AuthenticatedPrincipal)http.HttpContext!.Items[typeof(AuthenticatedPrincipal)]!;
-        return guard.RunAsync("check_order", principal, null, true, async token =>
-        {
-            var check = OrderCheck.Parse(orderId, expectedAmount, expectedStatus);
-            var result = check.Compare(await orders.GetAsync(principal, check.Id, token));
-            return JsonSerializer.Serialize(new { result = result.Result, differences = result.Differences,
-                @checked = result.Checked, traceId = Activity.Current?.TraceId.ToString() });
-        }, ct);
-    }
+        => execution.RunAsync<OrderRequest, CheckResult>(orderId, new(orderId, expectedAmount, expectedStatus),
+            read => new CheckOrder(read), r => r.Result is "match" or "mismatch" or "not_found_or_not_visible" or "needs_review", ct);
 }
 
 internal static class OrderCatalog
 {
     internal static readonly Workload Policy = new("order", "order.check", "check_order", "get_orders");
 
-    internal static void Register(IServiceCollection services)
-    {
-        services.AddMcpServer().WithHttpTransport(o => o.Stateless = true)
-            .WithTools<OrderTools>()
-            .WithRequestFilters(f => f.AddCallToolFilter(next => (context, ct) =>
-            {
-                if (context.Params.Arguments?.Keys.Any(k => k is not ("orderId" or "expectedAmount" or "expectedStatus")) == true)
-                    throw new McpProtocolException("Unexpected comparison field.", McpErrorCode.InvalidParams);
-                return next(context, ct);
-            }));
-    }
+    internal static void Register(IServiceCollection services) =>
+        services.AddReadTool<OrderTools>(Policy,
+            args => args?.Keys.All(k => k is "orderId" or "expectedAmount" or "expectedStatus") == true);
 }

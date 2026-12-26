@@ -8,6 +8,8 @@ import {z} from 'zod';
 import {loadSources, output, strictJson} from './sources.mjs';
 import {compile, policies, routeAndProxy, shadowOverlay} from './release.mjs';
 
+import {budget,capacity,isUnit,unit} from './isolation.mjs';
+
 const root = resolve(import.meta.dirname,'../..');
 const read = name => readFileSync(resolve(root,name),'utf8').replaceAll('\r\n','\n');
 const json = obj => JSON.stringify(obj,null,2)+'\n';
@@ -42,7 +44,7 @@ const dataProfile = z.strictObject({
 });
 const plan = z.strictObject({
   data:dataSchema,
-  contracts:z.array(contract),
+  contracts:z.array(contract.extend({isolation:z.enum(['read-v1','tool-v1'])})),
   releases:z.array(z.strictObject({revision:z.int().positive().max(2147483647),services:z.array(service)})).min(1)
 });
 
@@ -53,6 +55,29 @@ export function inputs() {
   const {tables} = JSON.parse(v1['generic.json']);
   return withResources(approved('services.json'),src.registry.tools.filter(t=>t.service==='generic'),
     src.registry.services.generic,src.route.securityPolicy.oauth.audiences,direct,entryScope,tables,src.sdk);
+}
+
+// The protected registry, never an uploaded archive, selects names, capabilities and rollout order.
+export function partners(load = file => readFileSync(resolve(output,file))) {
+  const input = inputs();
+  const registry = z.strictObject({
+    version:z.literal(1),
+    registrations:z.array(contract.extend({snapshotSha256:z.string().regex(/^[a-f0-9]{64}$/)})).min(1),
+    releases:plan.shape.releases
+  }).parse(approved('partners.v1.json'));
+  const profiles = z.record(service,z.enum(['read-v1','tool-v1'])).parse(approved('isolation-services.json'));
+  for (const {snapshotSha256,...registration} of registry.registrations) {
+    const name = registration.service;
+    assert(!input.snapshots.has(name) && Object.hasOwn(profiles,name),'duplicate or unapproved partner');
+    const bytes = load(name+'.json');
+    assert(bytes.length <= 1024*1024 && sha(bytes)===snapshotSha256,'partner SDK evidence drift');
+    const snapshot = strictJson(bytes.toString('utf8'),name);
+    bind(input.policy,registration,snapshot);
+    input.snapshots.set(name,snapshot);
+    input.spec.contracts.push({...registration,isolation:profiles[name]});
+  }
+  input.spec.releases = registry.releases;
+  return input;
 }
 
 // Standalone platform: no frozen sample, legacy rules, business keys or reference database required.
@@ -68,7 +93,13 @@ export function inventoryOnly() {
 }
 
 function withResources(registration,generic,base,audiences,direct,entryScope,tables,verified) {
-  const spec = plan.parse(registration);
+  // Keep resource approval separate from the frozen authorization and tool contracts.
+  const profiles=z.record(service,z.enum(['read-v1','tool-v1'])).parse(approved('isolation-services.json'));
+  const spec = plan.parse({...registration,contracts:registration.contracts.map(entry=>{
+    const item=contract.parse(entry);
+    assert(Object.hasOwn(profiles,item.service),'B15: unapproved workload');
+    return {...item,isolation:profiles[item.service]};
+  })});
   const snapshots = new Map();
   for (const {service:name} of spec.contracts) {
     const observed = evidence(name+'.json');
@@ -180,7 +211,11 @@ function auditSql(pairs,remove=false) {
 export function releases(input, images) {
   const {contracts,releases} = plan.parse(input.spec);
   distinct(contracts.map(c=>c.service));
-  const registry = new Map(contracts.map(c=>[c.service,bind(input.policy,c,input.snapshots.get(c.service))]));
+  for (const c of contracts) {
+    assert.equal(c.isolation,isUnit(c.service)?'tool-v1':'read-v1','B15: wrong resource class');
+    if (isUnit(c.service)) assert.equal(c.tools.length,1,'one tool per isolated workload');
+  }
+  const registry = new Map(contracts.map(({isolation,...c})=>[c.service,bind(input.policy,c,input.snapshots.get(c.service))]));
   let previous = [], last = 0;
   return releases.map(({revision,services:selection})=>{
     assert(revision>last,'a rollback also needs a fresh revision');
@@ -224,7 +259,11 @@ export function releases(input, images) {
       'prepare.sql':auditSql(pairs),'after-drain.sql':auditSql(retired,true),
       ...routeAndProxy(services,tools,scopes),'policies.yaml':policies(names)
     };
+    files['isolation.json']=json(capacity(names));
     render(files,names,pairs,images);
+    // Optional WorkBuddy discovery must work from the standalone release archive.
+    for (const script of ['discover.mjs','oauth.mjs'])
+      files[script] = read('tools/workbuddy/'+script);
     for (const script of ['relay.mjs','Start-WorkBuddy.ps1']) {
       const source = read('tools/workbuddy/'+script);
       const path = '../../catalog/releases/phase2-readonly-v1/workbuddy.json';
@@ -280,11 +319,30 @@ function render(files,names,pairs,images) {
     }
     item.patch = stringify(patch);
   }
+  // The governed profile reserves capacity once, independently of business rule releases.
+  const identityKeys=['Supabase__AnonKey','Auth__Supabase__Issuer','Supabase__Url',
+    'Database__ReadOnlyConnectionString','Audit__ConnectionString','Audit__CorrelationKey'];
+  sidecar.patches.push({patch:stringify({apiVersion:'apps/v1',kind:'Deployment',metadata:{name:'generic'},
+    spec:{template:{spec:{
+      volumes:[{name:'keys',secret:{items:identityKeys.map(key=>({key,path:key}))}}],
+      containers:[
+      {name:'generic',env:[{name:'RateLimit__Enabled',value:'true'},
+        {name:'RateLimit__PermitsPerMinute',value:String(budget.genericPerMinute)}]},
+      {name:'postgrest',env:[{name:'PGRST_DB_POOL',value:String(budget.pool)}]}
+    ]}}}})});
   for (const name of names) {
     const local = pairs.filter(p=>p.service===name);
     files[name+'.conf'] = template('service.conf').replaceAll('__SERVICE__',name)
       .replace('__AUDIT_LOCATIONS__',local.map(p=>location(p,false)).join('\n'));
     files[name+'.yaml'] = template('service.yaml').replaceAll('__SERVICE__',name);
+    if (isUnit(name)) {
+      const [service,deployment] = files[name+'.yaml'].split('---\n').map(doc=>parse(doc));
+      deployment.spec.strategy={type:unit.strategy};
+      const app=deployment.spec.template.spec.containers[0];
+      app.resources.limits={cpu:unit.cpu,memory:unit.memory};
+      app.env.find(e=>e.name==='RateLimit__PermitsPerMinute').value=String(unit.permitsPerMinute);
+      files[name+'.yaml']=stringify(service)+'---\n'+stringify(deployment);
+    }
     sidecar.configMapGenerator.push({name:name+'-edge',files:['nginx.conf','locations.conf='+name+'.conf']});
     const env = [secret('Delegation__WorkloadKey',name,'workload'),
       ...local.map(p=>secret('Audit__Tools__'+p.tool+'__Key',name,'audit-'+p.tool))];
@@ -308,12 +366,13 @@ export function writeBundle(dir, files) {
 }
 
 if (import.meta.main) {
-  const platform = process.argv[2]==='--inventory-only';
-  assert(process.argv.length===(platform?3:2),'unsupported profile');
-  const input = platform ? inventoryOnly() : inputs();
+  const profile = process.argv[2];
+  assert(process.argv.length===2 || process.argv.length===3 && ['--inventory-only','--partners'].includes(profile),
+    'unsupported profile');
+  const input = profile==='--partners' ? partners() : profile ? inventoryOnly() : inputs();
   const lock = process.env.MCP_CATALOG_IMAGES;
   const result = releases(input,lock ? strictJson(readFileSync(lock,'utf8'),lock) : undefined);
-  const dir = resolve(output,(platform?'inventory-only':'business')+(lock?'-pinned':''));
+  const dir = resolve(output,(profile?profile.slice(2):'business')+(lock?'-pinned':''));
   for (const {revision,files} of result) writeBundle(resolve(dir,'r'+revision),files);
   console.log('Unapproved offline candidates: '+dir);
 }

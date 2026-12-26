@@ -115,6 +115,7 @@ public sealed class WorkloadAuditTests
             using var response = await client.PostAsync("/internal/" + path, payload, ct);
             Assert.Equal(status, response.StatusCode);
         }
+        await Send("review-audit/visible", schema, HttpStatusCode.Unauthorized);
         await Send("review-audit/schema", visible, HttpStatusCode.Unauthorized);
         await Send("review-audit/schema", inventory, HttpStatusCode.Unauthorized);
         await Send("review-audit", schema, HttpStatusCode.NotFound);

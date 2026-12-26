@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -15,7 +15,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
-    <Compile Include="../../samples/BusinessMcp/Workload.cs;../../samples/BusinessMcp/WorkloadAuditSink.cs" />
+    <ProjectReference Include="../../sdk/GenericMcp.Business.Hosting/GenericMcp.Business.Hosting.csproj" />
     <None Include="../../catalog/releases/phase2-readonly-v1/generic.json" Link="generic-candidate.json" CopyToOutputDirectory="PreserveNewest" />
     <Compile Include="../../samples/InventoryMcp/Generated/*.cs" Condition="'$(IncludeStockExample)' != 'true'" />
     <None Include="../../samples/InventoryMcp/Generated/*.cs" Link="StockFixture/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

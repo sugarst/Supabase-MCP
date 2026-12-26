@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "pool": 6,
+  "reserved": 2,
+  "genericConcurrency": 16,
+  "genericPerMinute": 60,
+  "reservedPerMinute": 12,
+  "workload": {
+    "replicas": 1,
+    "maxSurge": 1,
+    "maxConcurrent": 1,
+    "permitsPerMinute": 12,
+    "cpu": "1",
+    "memory": "512Mi"
+  }
+}

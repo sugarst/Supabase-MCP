@@ -9,9 +9,15 @@
 | 具备 Supabase 身份函数的新库 | [平台安装入口](migrations/platform/install.sql) | 表白名单和业务审计登记为空，无订单表、订单操作流水或订单 RPC |
 | 新库增加库存 | [库存表与列权限](../samples/InventoryMcp/database/stock-read.sql)，审批通过后再启用曝光 | 只读，缺少租户时无可见行，仅投影 `id,sku,available` |
 | 新库增加订单 | [订单读取](../samples/OrderExtension/database/order-read.sql)，按需申请写扩展 | 默认关闭曝光与写入，业务核对还需独立服务授权 |
-| 已完成 020 和 021 的旧库 | 按顺序补齐 [022](migrations/022_platform_upgrade.sql)、[023](migrations/023_catalog_governance.sql)、[024](migrations/024_identity_guard.sql)、[025](migrations/025_personal_tokens.sql) 和 [026](migrations/026_portal_sessions.sql)，各一次 | 保留原有数据、登记、会话、凭据、票据、撤销记录、在线与归档审计 |
+| 已完成 020 和 021 的旧库 | 按顺序补齐 [022](migrations/022_platform_upgrade.sql)、[023](migrations/023_catalog_governance.sql)、[024](migrations/024_identity_guard.sql)、[025](migrations/025_personal_tokens.sql)、[026](migrations/026_portal_sessions.sql) 和 [027](migrations/027_delegation_reservations.sql)，各一次 | 保留原有数据、登记、会话、凭据、票据、撤销记录、在线与归档审计 |
 
 旧安装请先备份并在副本演练，核对已执行的迁移和当前授权。落后版本按[原升级顺序](第二阶段增强-k3s隔离验证与交付.md)补齐到 021。不要在旧库执行新装入口，也不要在新基线上重放历史 001～021。平台安装入口按相对路径逐个执行事务，失败后先确认已提交的步骤。空库可以从干净副本重建。
+
+### 027 与委托服务切换
+
+已到 026 的环境只需执行 027 一次。先安装迁移，排空旧版签发实例和在途请求，再放行新版 Delegation 流量。新版就绪检查依赖 `mcp_identity.read_reservations`。旧版仍能调用原有接口，但不会登记在途读取，混用时无法保证刷新与签发互斥。回退应用时先排空新版，保留迁移和撤权记录，旧版仍有刷新竞态。
+
+协调记录绑定会话和凭据代次。正常结束主动释放，异常退出最多保留 25 秒的刷新阻塞，后续登记或删除会话时清理。撤权无需等待该期限。运行账号只通过原有函数执行操作，不授予表访问权限。不得通过清空会话、开放私有函数或延长票据有效期处理竞争。
 
 ## 2. 从空库安装和验证库存
 

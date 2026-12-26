@@ -46,12 +46,14 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         throw new Rejected();
     }
 
-    internal async Task<(Session Session, Credentials Data, string AccountId)> Current(Login user, Guid? pinned, CancellationToken ct)
+    internal async Task<(Session Session, Credentials Data, string AccountId)> Current(Login user, Grant? pinned, CancellationToken ct)
     {
-        for (int i = 0; i < 50; i++)
+        Guid? original = pinned?.Session;
+        for (int i = 0; i < 150; i++)
         {
             var session = await state.Get(user, ct);
-            Require(pinned == null || pinned == session.Id);
+            original ??= session.Id;
+            Require(original == session.Id && (pinned == null || pinned.Generation == session.Generation));
             var data = vault.Open<Credentials>("data/" + session.Id, session.Sealed);
             if (session.Busy)
             {
@@ -60,11 +62,18 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
                 await Task.Delay(100, ct);
                 continue;
             }
-            if (data.Refresh != null && cfg.Renew && data.Exp <= identity.Now + 60)
+            // Only a new request may rotate credentials. An in-flight grant must use
+            // its original, still-valid generation through the final live check.
+            if (pinned == null && data.Refresh != null && cfg.Renew && data.Exp <= identity.Now + 60)
             {
                 var lease = Guid.NewGuid();
                 var claim = new { session.Id, user.Principal, login = user.LoginKey, session.Generation, lease };
-                if (!await state.Try("claim", claim, ct)) continue;
+                if (!await state.Try("claim", claim, ct))
+                {
+                    // Another request is still using this generation, or won the lease.
+                    await Task.Delay(100, ct);
+                    continue;
+                }
                 // A lost refresh response must never trigger a second use of the old refresh token.
                 try
                 {
@@ -82,6 +91,28 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
             }
             Require(data.Exp > identity.Now);
             return (session, data, await VerifyActor(user, session, data.Access, ct));
+        }
+        throw new Rejected(503);
+    }
+
+    // Resolve contention before authorization, quota, exchange, issuance or forwarding.
+    // A replacement login must never inherit a pending request.
+    internal async Task<(Session Session, Credentials Data, string AccountId)> Begin(
+        Login user, Guid? reservation, CancellationToken ct)
+    {
+        Guid? original = null;
+        for (int i = 0; i < 5; i++)
+        {
+            var current = await Current(user, null, ct);
+            var session = current.Session;
+            original ??= session.Id;
+            Require(session.Id == original);
+            if (reservation == null) return current;
+            var acquired = await state.Execute<bool?>("reserve", new { session.Id, session.Generation,
+                user.Principal, login = user.LoginKey, reservation }, ct);
+            Require(acquired.HasValue);
+            if (acquired == true) return current;
+            await Task.Delay(50, ct);
         }
         throw new Rejected(503);
     }
@@ -104,7 +135,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
     };
 
     internal async Task<Decision?> Issue(HttpRequest request, HttpRequestMessage target, JsonElement body,
-        Login user, string token, Session session, Credentials data, string accountId, CancellationToken ct)
+        Login user, string token, Session session, Credentials data, string accountId, Guid reservation, CancellationToken ct)
     {
         var method = body.Need("method");
         var parameters = body.Field("params");
@@ -148,7 +179,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         async Task Save(string reference, long expiry, Rule? rule)
         {
             var digest = Vault.Hash(reference);
-            var until = Math.Min(user.Exp, Math.Min(expiry, session.Until));
+            var until = Math.Min(Math.Min(user.Exp, data.Exp), Math.Min(expiry, session.Until));
             Require(until > identity.Now);
             var allowed = decision?.Tools.ToArray();
             // One business call may authorize its approved dependency only inside
@@ -160,7 +191,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
                 generic == null ? null : Fingerprint(parameters), cfg.ActiveDigest,
                 allowed, decision?.Resources,
                 cfg.Enforce ? name == null ? "discovery" : rule == null ? "direct" : "nested" : null, decision?.Epoch, user.Pat);
-            await state.Check("issue", new { digest, session.Id, user.Principal, user.Pat, login = user.LoginKey,
+            await state.Check("issue", new { digest, session.Id, session.Generation, reservation, user.Principal, user.Pat, login = user.LoginKey,
                 environment = cfg.EnvironmentName, policy = cfg.ActiveDigest, epoch = decision?.Epoch,
                 until, @sealed = vault.Seal("grant/" + digest, grant) }, ct);
         }
@@ -179,7 +210,9 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
             await Save(ticket.Reference, ticket.Exp, rule);
             target.Headers.Add($"X-{rule.Service}-Token", "Bearer " + ticket.Token);
         }
-        Require(user.Exp > identity.Now && (await state.Get(user, ct)).Id == session.Id);
+        var latest = await state.Get(user, ct);
+        Require(user.Exp > identity.Now && data.Exp > identity.Now && latest.Id == session.Id &&
+            !latest.Busy && latest.Generation == session.Generation);
         return decision;
     }
 
@@ -236,8 +269,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         Require(user.Principal == g.Principal && user.LoginKey == g.LoginKey && user.Subject == g.Subject &&
                 (rule == null || rule.Allows(user)));
         if (call && Privileged(parameters.Text("name"))) Require(user.CanWrite);
-        var (session, data, accountId) = await Current(user, row.Id, ct);
-        Require(session.Generation == g.Generation);
+        var (session, data, accountId) = await Current(user, g, ct);
         CapabilityQuery? restriction = cfg.Enforce
             ? new(cfg.Candidate!.ReleaseId, accountId, "direct", true, [], [], g.Epoch, cfg.Governed ? g.Release : null, Environment: cfg.EnvironmentName) : null;
         if (call || method == "tools/list")

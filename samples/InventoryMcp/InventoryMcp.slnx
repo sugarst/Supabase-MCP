@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="InventoryMcp.Domain/InventoryMcp.Domain.csproj" />
   <Project Path="InventoryMcp.Host/InventoryMcp.Host.csproj" />
   <Project Path="InventoryMcp.Tests/InventoryMcp.Tests.csproj" />
 </Solution>

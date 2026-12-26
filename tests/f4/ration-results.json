@@ -1,0 +1,466 @@
+{
+  "approval": "3201ab10808f2379a4baeb87d125555dfc71636f824ec5588541087bced5ce57",
+  "hashes": {
+    "acceptance.json": "d61c8c98ed99dcd8ced183c05af38b3adf382062e3c66af09b3b10c58520d545",
+    "sdk.json": "e06b90c5be489c3be58b31cfe79443192c09ef8967a9a3b7fb3d657b96609630",
+    "a.json": "4fe65c5106a7a9ef42e5791032446fcc44e34bb685db512a3e5e43232b830677",
+    "b.json": "2febdd2409f3eafc40587dbab15c1fc7c72bd1757f49256c990f6d991a1bb422",
+    "task.json": "816bc039af35dcd0f73fa3d633bde192854eff2b745169899e8e28fe0204c5be",
+    "verify.json": "ac38b3e5e4141c1fee3daa5718c59f6eff76dcdf88ac72849b9d4efa330f09d7"
+  },
+  "contract": {
+    "version": 1,
+    "service": "ration",
+    "scope": "ration.check",
+    "isolation": "read-v1",
+    "revisions": [
+      1,
+      12,
+      19
+    ],
+    "tools": [
+      {
+        "name": "allow_pick",
+        "from": "itemId",
+        "target": "get_stock_items",
+        "arguments": {
+          "units": 1
+        },
+        "expected": "within_cap",
+        "missing": "not_visible"
+      }
+    ],
+    "rule": {
+      "expected": "over_cap"
+    }
+  },
+  "source": "fbc4c746460c35191208a294d8f573a5a0d7fd5d",
+  "scripts": "b8653c5c313773007082ca48f46f536d7081a9837337444d6522b6c1be2a5a28",
+  "commit": "fb626a8538820f298b2d7222c989c6eec282defc",
+  "namespace": "mcp-verify-m4-7aa90c0e",
+  "images": [
+    "sha256:faf5063616109d981a68a32a0362f7d9c99eb2ca09622b6d113d70bc07cb00c1",
+    "sha256:abfc7e1abc3b51e7463fe157a04b31bcd4fcef9938f7069da6ac659ce9612e5d"
+  ],
+  "receipts": {
+    "before": {
+      "head": {
+        "environment": "m4-isolated",
+        "epoch": 1,
+        "revision": 1,
+        "active": "b873866577e4346f923ef32c768ef620da6e927d0d6dc1b44597254e416081a4",
+        "manifest": "58d6e70137a5e7bc9088e28a598a8de535393b3fec32482ce6a2afc2a0c65f79",
+        "projection": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+        "plan": "b815199a62f245d58b8a3b6752d59cf55c2715f3dda5377cab2408c561172b19"
+      },
+      "images": {
+        "auth": "sha256:b782026e322b3a6926c36cf2037b3d68e2a821f76e0c3fc5548d9cef47f395dd",
+        "edge": "sha256:3c8dd725483703e7b3b34e3b2f25fa75a249dd0126637e6db7d6fb83e5ebbbf8",
+        "adapter": "sha256:303ae591181b56f3c205518826d1ff124c3f69e944245749f83d7dd16fb94c7a",
+        "db": "sha256:5a4314708484bec672de2c09653a5c01fb1c84a998564ac231b0325e2238ed5b",
+        "delegation": "sha256:e1b6d19e99f1f7458ceb09b545f2af413c01bbf5472c029419a956fd2c2ccf4e",
+        "router": "sha256:102760de34c6befe86000a31eca44bff8797c810b8ee0f8bf6613d7fbcbedf10",
+        "generic": "sha256:a175da89eae9b38ac8dde477789541864d23baf3be1d3f5e2ffc154e40b6590e",
+        "postgrest": "sha256:c847127074bd26e1b8d3f7c0e6e01e5346f4b85dd34f5d699fd230af960827c0",
+        "kc": "sha256:13a477b1b27ce7ed31b9e036c51a2e76be8abda19845e8bb92304f306a36d5a6",
+        "order": "sha256:c07cdb07c580f3bc208e27b1ebb243898e621ee70776a0a32a9c421529045555"
+      },
+      "control": [
+        "0c9bc115-fed7-43ef-be58-17cf14e796d8",
+        [
+          0,
+          0
+        ],
+        "ab8206c7c5537aaa2bb7b24b0aeee3b27d36c939ef952fa030f33cf7aa42c252"
+      ],
+      "stage": "before",
+      "tools": [
+        "generic__count_orders",
+        "generic__count_stock_items",
+        "generic__describe_table",
+        "generic__export_orders_csv",
+        "generic__get_orders",
+        "generic__get_stock_items",
+        "generic__list_orders",
+        "generic__list_stock_items",
+        "generic__list_tables",
+        "generic__list_views",
+        "order__check_order"
+      ],
+      "blocked": 1,
+      "events": [
+        {
+          "kind": "control",
+          "trace": "b050e3c2739d49c98e91478caf2e9abd"
+        }
+      ],
+      "samples": [
+        {
+          "phase": "before",
+          "start": 1798224917315,
+          "elapsed": 735
+        }
+      ]
+    },
+    "active": {
+      "head": {
+        "environment": "m4-isolated",
+        "epoch": 2,
+        "revision": 12,
+        "active": "1b108ac78bb7d5f9e47bc4cb22c9f54a338d66dde96378774c000a10b03611cb",
+        "manifest": "cdb463cfa79ef0797d574834149c03462f97723122f2305a8c5b5b423a829245",
+        "projection": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+        "plan": "11b5f62a25fa693c189e65206b056928fd7a7f06266683ecb06e5512cb8b7ebb"
+      },
+      "images": {
+        "auth": "sha256:b782026e322b3a6926c36cf2037b3d68e2a821f76e0c3fc5548d9cef47f395dd",
+        "edge": "sha256:3c8dd725483703e7b3b34e3b2f25fa75a249dd0126637e6db7d6fb83e5ebbbf8",
+        "adapter": "sha256:303ae591181b56f3c205518826d1ff124c3f69e944245749f83d7dd16fb94c7a",
+        "db": "sha256:5a4314708484bec672de2c09653a5c01fb1c84a998564ac231b0325e2238ed5b",
+        "delegation": "sha256:e1b6d19e99f1f7458ceb09b545f2af413c01bbf5472c029419a956fd2c2ccf4e",
+        "router": "sha256:102760de34c6befe86000a31eca44bff8797c810b8ee0f8bf6613d7fbcbedf10",
+        "generic": "sha256:a175da89eae9b38ac8dde477789541864d23baf3be1d3f5e2ffc154e40b6590e",
+        "postgrest": "sha256:c847127074bd26e1b8d3f7c0e6e01e5346f4b85dd34f5d699fd230af960827c0",
+        "kc": "sha256:13a477b1b27ce7ed31b9e036c51a2e76be8abda19845e8bb92304f306a36d5a6",
+        "order": "sha256:c07cdb07c580f3bc208e27b1ebb243898e621ee70776a0a32a9c421529045555",
+        "ration": "sha256:faf5063616109d981a68a32a0362f7d9c99eb2ca09622b6d113d70bc07cb00c1"
+      },
+      "control": [
+        "0c9bc115-fed7-43ef-be58-17cf14e796d8",
+        [
+          0,
+          0
+        ],
+        "ab8206c7c5537aaa2bb7b24b0aeee3b27d36c939ef952fa030f33cf7aa42c252"
+      ],
+      "stage": "active",
+      "tools": [
+        "generic__count_orders",
+        "generic__count_stock_items",
+        "generic__describe_table",
+        "generic__export_orders_csv",
+        "generic__get_orders",
+        "generic__get_stock_items",
+        "generic__list_orders",
+        "generic__list_stock_items",
+        "generic__list_tables",
+        "generic__list_views",
+        "order__check_order",
+        "ration__allow_pick"
+      ],
+      "blocked": 7,
+      "events": [
+        {
+          "kind": "control",
+          "trace": "ce4777277846212cd9cf12d859ea9aba"
+        },
+        {
+          "kind": "ration__allow_pick",
+          "trace": "0e49a0578b92023d998706d60e66a9cb"
+        },
+        {
+          "kind": "ration__allow_pick",
+          "trace": "d312321536d9fba88ab58308c07ef042"
+        }
+      ],
+      "samples": [
+        {
+          "phase": "active",
+          "start": 1798224984718,
+          "elapsed": 592
+        }
+      ],
+      "results": [
+        "within_cap",
+        "not_visible"
+      ]
+    },
+    "roll": {
+      "windows": [
+        {
+          "phase": "promote",
+          "seq": 2,
+          "start": 1798225055932,
+          "end": 1798225067002,
+          "plan": "0dd847b4da7142e977fd7314d92fef84afff338cb26745bd7eb824d715d5b117"
+        },
+        {
+          "phase": "rollback",
+          "seq": 3,
+          "start": 1798225133337,
+          "end": 1798225139993,
+          "plan": "effb973d22fec883495691317f3e7fe805a3e4433859d9977455a02538440223"
+        }
+      ],
+      "platform": "858ac45450691ab432cd21fa60031d69e1d9d1a88714d82096290f7747231cb7",
+      "epoch": 2,
+      "stage": "roll",
+      "events": [
+        {
+          "kind": "control",
+          "trace": "2a17b76dbadc2d5def68731ab4828e56"
+        },
+        {
+          "kind": "ration__allow_pick",
+          "trace": "b46438ee89868dee3631d1cac63b1c03"
+        },
+        {
+          "kind": "control",
+          "trace": "147e600905baca9dc89c75b100b2201c"
+        },
+        {
+          "kind": "control",
+          "trace": "d25417bb5c222b98640391bd4a22383e"
+        },
+        {
+          "kind": "ration__allow_pick",
+          "trace": "ce4b349d7d7397a6e80063d67fe62e31"
+        },
+        {
+          "kind": "control",
+          "trace": "d40630c6d5262ee3845e24a0f0a943b9"
+        },
+        {
+          "kind": "control",
+          "trace": "e823cadb6af69159e3af13ae2f85c257"
+        },
+        {
+          "kind": "ration__allow_pick",
+          "trace": "3108a49b4e5ab34655a1c56e99ed885d"
+        }
+      ],
+      "results": [
+        "within_cap",
+        "over_cap",
+        "within_cap"
+      ],
+      "samples": [
+        {
+          "phase": "promote",
+          "start": 1798225054642,
+          "elapsed": 411
+        },
+        {
+          "phase": "during-promote",
+          "start": 1798225058623,
+          "elapsed": 460
+        },
+        {
+          "phase": "rollback",
+          "start": 1798225131557,
+          "elapsed": 355
+        },
+        {
+          "phase": "during-rollback",
+          "start": 1798225136015,
+          "elapsed": 379
+        },
+        {
+          "phase": "verified",
+          "start": 1798225204533,
+          "elapsed": 351
+        }
+      ],
+      "blocked": 3,
+      "revoked": 401
+    },
+    "withdraw": {
+      "stage": "withdraw",
+      "old": [
+        403
+      ],
+      "stale": 409,
+      "events": [
+        {
+          "kind": "ration__allow_pick",
+          "trace": "8ee9a4cdb8e3f5a4181e07eef4076d48"
+        }
+      ]
+    },
+    "drain": {
+      "removed": 11,
+      "retained": 6,
+      "remainingPairs": 0
+    },
+    "after": {
+      "head": {
+        "environment": "m4-isolated",
+        "epoch": 3,
+        "revision": 19,
+        "active": "17a133deb085ba5c6290b48f7fb78222c0708cda5e18e6c8f10f1a8a32c07ec6",
+        "manifest": "2caf2b9f033c5d26da73b2f2d72d2c403badad4935574d17d464ced1e6e53709",
+        "projection": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+        "plan": "ccb123c41bf2fd06b31249206190ab8a27277d33ab52eb958a1d12c88f9c921a"
+      },
+      "images": {
+        "auth": "sha256:b782026e322b3a6926c36cf2037b3d68e2a821f76e0c3fc5548d9cef47f395dd",
+        "edge": "sha256:3c8dd725483703e7b3b34e3b2f25fa75a249dd0126637e6db7d6fb83e5ebbbf8",
+        "adapter": "sha256:303ae591181b56f3c205518826d1ff124c3f69e944245749f83d7dd16fb94c7a",
+        "db": "sha256:5a4314708484bec672de2c09653a5c01fb1c84a998564ac231b0325e2238ed5b",
+        "delegation": "sha256:e1b6d19e99f1f7458ceb09b545f2af413c01bbf5472c029419a956fd2c2ccf4e",
+        "router": "sha256:102760de34c6befe86000a31eca44bff8797c810b8ee0f8bf6613d7fbcbedf10",
+        "generic": "sha256:a175da89eae9b38ac8dde477789541864d23baf3be1d3f5e2ffc154e40b6590e",
+        "postgrest": "sha256:c847127074bd26e1b8d3f7c0e6e01e5346f4b85dd34f5d699fd230af960827c0",
+        "kc": "sha256:13a477b1b27ce7ed31b9e036c51a2e76be8abda19845e8bb92304f306a36d5a6",
+        "order": "sha256:c07cdb07c580f3bc208e27b1ebb243898e621ee70776a0a32a9c421529045555"
+      },
+      "control": [
+        "0c9bc115-fed7-43ef-be58-17cf14e796d8",
+        [
+          0,
+          0
+        ],
+        "ab8206c7c5537aaa2bb7b24b0aeee3b27d36c939ef952fa030f33cf7aa42c252"
+      ],
+      "stage": "after",
+      "tools": [
+        "generic__count_orders",
+        "generic__count_stock_items",
+        "generic__describe_table",
+        "generic__export_orders_csv",
+        "generic__get_orders",
+        "generic__get_stock_items",
+        "generic__list_orders",
+        "generic__list_stock_items",
+        "generic__list_tables",
+        "generic__list_views",
+        "order__check_order"
+      ],
+      "blocked": 1,
+      "events": [
+        {
+          "kind": "control",
+          "trace": "cf7b636f38d718ca161fa6caeb531ca3"
+        }
+      ],
+      "samples": [
+        {
+          "phase": "after",
+          "start": 1798225356990,
+          "elapsed": 551
+        }
+      ]
+    },
+    "history": [
+      {
+        "revision": 1,
+        "release_id": "stock-example-v1-r1",
+        "previous_id": null,
+        "manifest_sha256": "58d6e70137a5e7bc9088e28a598a8de535393b3fec32482ce6a2afc2a0c65f79",
+        "plan_sha256": "b815199a62f245d58b8a3b6752d59cf55c2715f3dda5377cab2408c561172b19",
+        "policy_sha256": "b873866577e4346f923ef32c768ef620da6e927d0d6dc1b44597254e416081a4",
+        "generic_sha256": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+        "source_commit": "fb626a8538820f298b2d7222c989c6eec282defc",
+        "retired": true
+      },
+      {
+        "revision": 12,
+        "release_id": "stock-example-v1-r12",
+        "previous_id": "stock-example-v1-r1",
+        "manifest_sha256": "cdb463cfa79ef0797d574834149c03462f97723122f2305a8c5b5b423a829245",
+        "plan_sha256": "11b5f62a25fa693c189e65206b056928fd7a7f06266683ecb06e5512cb8b7ebb",
+        "policy_sha256": "1b108ac78bb7d5f9e47bc4cb22c9f54a338d66dde96378774c000a10b03611cb",
+        "generic_sha256": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+        "source_commit": "fb626a8538820f298b2d7222c989c6eec282defc",
+        "retired": true
+      },
+      {
+        "revision": 19,
+        "release_id": "stock-example-v1-r19",
+        "previous_id": "stock-example-v1-r12",
+        "manifest_sha256": "2caf2b9f033c5d26da73b2f2d72d2c403badad4935574d17d464ced1e6e53709",
+        "plan_sha256": "ccb123c41bf2fd06b31249206190ab8a27277d33ab52eb958a1d12c88f9c921a",
+        "policy_sha256": "17a133deb085ba5c6290b48f7fb78222c0708cda5e18e6c8f10f1a8a32c07ec6",
+        "generic_sha256": "fefd0d1e3afd0bc0f587ed632d1a0650324976c435c10a5d20545ee738dd6d85",
+        "source_commit": "fb626a8538820f298b2d7222c989c6eec282defc",
+        "retired": false
+      }
+    ]
+  },
+  "build": {
+    "commits": [
+      "51c122ca0c45c025100862f478c6bd03ff6b510d",
+      "9673ed1e2f8ba003e96d79c1e4ad5e503554ddfa"
+    ],
+    "fileCount": 35,
+    "delta": [
+      "Ration.Domain.dll"
+    ],
+    "host": "sha256:a1a6145afcaa44d29a7cf9509347d9c21e7a35134ccb0c4c3d9d982cadef0d8c",
+    "lock": "f20e580a68f981f74832dd7d2800fda75754385208fc5b9d94366f7cd4fc9f95",
+    "verification": {
+      "status": "PASS",
+      "code": 0,
+      "reason": "locked restore, compiled domain and contract verified",
+      "taskId": "ALLOC-1",
+      "taskHash": "816bc039af35dcd0f73fa3d633bde192854eff2b745169899e8e28fe0204c5be",
+      "commit": "9673ed1e2f8ba003e96d79c1e4ad5e503554ddfa",
+      "changes": [
+        "Ration.Domain/StockPolicy.cs"
+      ],
+      "snapshot": "e06b90c5be489c3be58b31cfe79443192c09ef8967a9a3b7fb3d657b96609630"
+    }
+  },
+  "offline": {
+    "carton": {
+      "approval": "2fb8443cf161196b8600696bd3d6332e16f4fc1029b136cd7985ba79bf11c082",
+      "manifests": [
+        "58d6e70137a5e7bc9088e28a598a8de535393b3fec32482ce6a2afc2a0c65f79",
+        "9b972ab64daa341d96458722986652b01eddf052dd0f38760f72d81c2f7a4f86",
+        "0243fa968ad0e9a8280b33fce9da45919f820210fcb8862eaaa3a8d4ee76ef4a"
+      ]
+    },
+    "partner": {
+      "approval": "718ce7b3021458e799a31c9087ad78e9d4fa2843e1501a6101313f8d0e687a07",
+      "manifests": [
+        "58d6e70137a5e7bc9088e28a598a8de535393b3fec32482ce6a2afc2a0c65f79",
+        "46b478d803b98c232aaa504df67e63e86560d8030a0e390b025add4d78c4b657",
+        "9d89ee651f043feec85a2cc148d9fcafc3bba7ffb950c6e376a5a69874ea53f1"
+      ]
+    }
+  },
+  "scriptCount": 58,
+  "denials": [
+    {
+      "test": "host",
+      "exit": 1,
+      "reason": "ValueError: only the domain assembly may change"
+    },
+    {
+      "test": "rule",
+      "exit": 1,
+      "reason": "ValueError: R probe must distinguish A and B"
+    },
+    {
+      "test": "lookup",
+      "exit": 1,
+      "reason": "ValueError: SDK nested lookup drift"
+    },
+    {
+      "test": "unknown",
+      "exit": 1,
+      "reason": "ValueError: expected fields: version service scope isolation revisions tools rule"
+    },
+    {
+      "test": "taskhash",
+      "exit": 1,
+      "reason": "ValueError: unbound CLI report"
+    },
+    {
+      "test": "budget",
+      "exit": 1,
+      "reason": "ValueError: invalid scope or budget"
+    }
+  ],
+  "outputs": {
+    "Business-MCP-F4-Guide-v3.zip": "9e4043ce6f0f993e5225742547741dfb61d062c379cc978cb03c3ff68af58ba0",
+    "Ration-replay.zip": "7e405538568a4f0342a1f192de745c1d352534221e9644fb2abed70ec827f420"
+  },
+  "cleanup": {
+    "absent": true,
+    "name": "mcp-verify-m4-7aa90c0e",
+    "uid": "0b98023f-423b-4520-99a7-79607eee72c6"
+  },
+  "syntheticApprovals": true,
+  "rawSummarySha256": "610a7d4d647878d7de948f393176ea415bb0b8a5ee1e398befaa99f18c9c5025"
+}

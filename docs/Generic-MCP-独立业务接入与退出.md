@@ -1,5 +1,7 @@
 # Generic MCP 独立业务接入与退出
 
+第三方团队请先读 [业务 MCP 定开接入指南](业务MCP定开接入指南.md)。本文说明平台侧的接入和退出流程。
+
 第四阶段把业务工具和底层数据能力分开管理。已有库存读取能力的环境，接入 Inventory 只增加一个核对工具。撤掉 Inventory 后，具有相应权限的用户仍能读取库存。默认构建和[已冻结的八项工具](../catalog/phase2-readonly.json)保持原样。
 
 **交付状态**为本地候选。本文的目录数字来自本机 HTTP 测试和离线模板。现有 k3s、Keycloak、Supabase 与桌面客户端均未切换。
@@ -15,7 +17,7 @@
 
 [Inventory](../samples/InventoryMcp/InventoryMcp.Host/Program.cs) 接收非空 UUID 和正整数数量。一次核对至多发出一次单行查询。只向下游传主键，数量仅在业务服务内比较。成功响应只含 `result` 和 `traceId`。库存正好够用返回 `sufficient`，不足返回 `insufficient`，记录缺失和 RLS 不可见都返回 `not_visible`。错行、数量格式异常或下游出错均视为错误。参见 [SDK 输入与调用样例](../catalog/business/inventory.v1.json) 和 [结果契约](../catalog/business/check_stock.result.v1.json)。
 
-[生成的库存读取代码](../samples/InventoryMcp/Generated/StockItemsTools.cs)只选择 `id,sku,available`。测试会逐字比对生成器输出，防止 `private_note` 出现在结构、筛选或导出中。业务服务只引用打包的 Core 和[公共接入代码](../samples/BusinessMcp/WorkloadHost.cs)，不持有数据库账号、Supabase 访问令牌或 Generic 管理凭据。
+[生成的库存读取代码](../samples/InventoryMcp/Generated/StockItemsTools.cs)只选择 `id,sku,available`。测试会逐字比对生成器输出，防止 `private_note` 出现在结构、筛选或导出中。业务服务只引用打包的 Core 和[公共接入代码](../sdk/GenericMcp.Business.Hosting/WorkloadHost.cs)，不持有数据库账号、Supabase 访问令牌或 Generic 管理凭据。
 
 ## 2. 登记和验证
 
@@ -47,6 +49,24 @@ dotnet publish samples/InventoryMcp/InventoryMcp.Host -c Release --no-restore -o
 | r4 | Order、Inventory | 13 | 按新代次恢复服务，拒绝 r2 未消费票据 |
 
 仅有基础读取权时可见 7 项。仅增加 `inventory.read` 时可见 10 项。库存 CSV 还需 `inventory.export`。单独授予 `inventory.check` 和 pilot 无法看到库存工具或库存表。用于多工具隔离测试的 [review](../tests/k3s/review.mjs) 不进入这四个发布包。
+
+### B15 业务并发与共享资源预算
+
+每个业务服务须由平台负责人在 [隔离档位登记](../catalog/business/isolation-services.json) 中独立批准 `read-v1`。这项登记与授权、工具 Schema 和业务实现分开。业务 AI 只修改获批领域规则和指定测试，不得调整限额、修改 Secret、增加请求、并行查找、后台工作或重试。遇到容量不足应返回 BLOCKED。定开约束由 NuGet 模板中的 `SPEC.md` 交付，源文件位于 `sdk/GenericMcp.Business.Templates/content/SPEC.md`。
+
+[受保护的预算文件](../catalog/business/isolation.v1.json) 给出每项数值。现行读服务每 Pod 1 个执行名额、每用户每分钟 12 次、主容器最多 1 CPU 和 512 MiB。多个工具共享服务名额。业务边车另对委托读取设置并发上限 1、连接超时 2 秒、读取空闲超时 8 秒，禁止代理重试。只挂载准入所需的身份键，避免后加载的 KeyPerFile 改写限额。订单旧入口另保留两个历史凭据键。
+
+| 核算项 | 现行受治理双业务配置 |
+|---|---|
+| 每服务峰值 Pod 数 | 1 个副本 + 1 个滚动额外副本 |
+| 业务并发峰值 | 两个服务全部滚动时总计 4。按单个 Generic 热点核算，禁止用 Generic 副本数乘大容量 |
+| 连接池和执行名额 | 单个 PostgREST 池 6，Generic 执行上限 16。两者取小，业务峰值后余量至少 2 |
+| 每用户每分钟 | 4 × 12 = 48，Generic 上限 60。业务限额只约束业务工具，发现、授权与直读也会使用独立或共享配额 |
+| 新增、替换和退出 | 对前后版本服务并集算峰值。第三项同时在线会超标，必须先完成退出与排空或单独做平台容量评审 |
+
+[发布检查](../tools/GenericMcp.Catalog/isolation.mjs) 核对最终 Kustomize 产物，预算写入归档、计划和台账。部署器调用 [台账控制器](../tools/business_release.py) 时，除 status 外均须由可信采集器提交同一命名空间的 `objects` 快照，包括 Deployment、Pod、HPA 和所引用的配置映射，禁止提交 Secret 内容。平台计划与平台 begin 另带 `candidateObjects`。R 的 deployment 必须与快照内目标相同。拒绝缺项、超额、未经核算的 HPA、身份挂载越界及镜像以外的漂移。禁止将旧版缺少预算的状态直接补字段放行。先走平台升级、独立审批及现场复验，保留原始台账和历史归档。
+
+首次启用前确认数据库可承受每个 Generic 副本 6 个池连接，加上滚动副本、身份、审计及其他客户端的占用。该余量是受控并发下的容量核算，不提供物理专池。共享库整体故障、代理外的直接访问、非受控可执行代码或超出已测规模的流量须另做隔离与演练。不得依据静态检查给任意业务程序作可用性承诺。
 
 ## 3. 部署前核对
 

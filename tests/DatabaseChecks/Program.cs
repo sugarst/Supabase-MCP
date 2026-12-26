@@ -72,12 +72,14 @@ foreach (var scenario in new[] { "inventory", "extension", "upgrade", "governed"
             foreach (var line in File.ReadLines(Path.Combine(migration, "platform", "install.sql")))
                 if (line.StartsWith(@"\ir ", StringComparison.Ordinal) && !line.EndsWith("/024_identity_guard.sql", StringComparison.Ordinal) &&
                     !line.EndsWith("/025_personal_tokens.sql", StringComparison.Ordinal) &&
-                    !line.EndsWith("/026_portal_sessions.sql", StringComparison.Ordinal))
+                    !line.EndsWith("/026_portal_sessions.sql", StringComparison.Ordinal) &&
+                    !line.EndsWith("/027_delegation_reservations.sql", StringComparison.Ordinal))
                     await Sql(Path.Combine("platform", line[4..].Trim()));
             await Sql(tests + "governance.sql");
             await Sql("024_identity_guard.sql");
             await Sql("025_personal_tokens.sql");
             await Sql("026_portal_sessions.sql");
+            await Sql("027_delegation_reservations.sql");
             await Sql(tests + "after-governed.sql");
             await Sql(tests + "personal-tokens.sql");
             await Sql(tests + "portal.sql");
@@ -102,6 +104,7 @@ foreach (var scenario in new[] { "inventory", "extension", "upgrade", "governed"
             await Sql("024_identity_guard.sql");
             await Sql("025_personal_tokens.sql");
             await Sql("026_portal_sessions.sql");
+            await Sql("027_delegation_reservations.sql");
             await Sql(tests + "after-upgrade.sql");
         }
         else

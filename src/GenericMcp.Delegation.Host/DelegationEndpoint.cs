@@ -58,6 +58,8 @@ internal static class DelegationEndpoint
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
             timeout.CancelAfter(TimeSpan.FromSeconds(20));
             var ct = timeout.Token;
+            Guid? reservation = null;
+            Guid? reservedSession = null;
             try
             {
                 if (!redeem && req.Method == "GET" && req.Path == "/healthz")
@@ -142,6 +144,7 @@ internal static class DelegationEndpoint
                     Require(req.Headers.Authorization.Count == 1 && !header.Contains(',') &&
                         header.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase), 401);
                     var token = header[7..];
+                    if (req.Path == "/mcp" && req.Method == "POST") reservation = Guid.NewGuid();
                     Login user;
                     if (token.StartsWith("mcp_pat_", StringComparison.OrdinalIgnoreCase))
                     {
@@ -150,7 +153,8 @@ internal static class DelegationEndpoint
                         initializing = req.Method == "POST" && body.Text("method") == "initialize";
                         Require(initializing ? !req.Headers.ContainsKey("mcp-session-id") : handle.Length != 0, 404);
                         runtime = app.Services.GetRequiredService<PersonalRuntime>();
-                        personal = await runtime.Connect(token, ct);
+                        personal = await runtime.Connect(token, reservation, ct);
+                        reservedSession = personal.Session.Id;
                         token = personal.Access;
                         user = personal.Login;
                         if (!initializing)
@@ -193,8 +197,9 @@ internal static class DelegationEndpoint
                         res.StatusCode = 204;
                         return;
                     }
-                    var (session, data, accountId) = personal == null ? await service.Current(user, null, ct) :
+                    var (session, data, accountId) = personal == null ? await service.Begin(user, reservation, ct) :
                         (personal.Session, personal.Data, personal.AccountId);
+                    reservedSession = session.Id;
                     directorySubject = accountId;
                     if (cfg.Guarded)
                     {
@@ -219,7 +224,7 @@ internal static class DelegationEndpoint
                         foreach (var key in new[] { "mcp-session-id", "last-event-id" })
                             if (req.Headers.TryGetValue(key, out var values)) message.Headers.TryAddWithoutValidation(key, values.ToArray());
                     if (req.Method == "POST")
-                        decision = await service.Issue(req, message, body, user, token, session, data, accountId, ct);
+                        decision = await service.Issue(req, message, body, user, token, session, data, accountId, reservation!.Value, ct);
                     message.Headers.Authorization = new("Bearer", signer == null ? token : signer.Issue(user, decision, auth.Now));
                 }
                 using var timing = new Instrumentation.Timing(redeem ? "generic" : "gateway");
@@ -289,6 +294,21 @@ internal static class DelegationEndpoint
             }
             finally
             {
+                if (reservation != null && reservedSession != null)
+                {
+                    // Cleanup is independent of client cancellation. A crashed replica
+                    // cannot block refresh indefinitely: the database bounds the hold.
+                    using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    try
+                    {
+                        await app.Services.GetRequiredService<State>().Try("finish",
+                            new { reservation, id = reservedSession }, cleanup.Token);
+                    }
+                    catch (Exception ex)
+                    {
+                        app.Logger.LogWarning("Reservation cleanup deferred ({Category})", ex.GetType().Name);
+                    }
+                }
                 Duration.Record(Stopwatch.GetElapsedTime(begin).TotalMilliseconds,
                     new("operation", operation), new("status", res.StatusCode));
             }

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "registrations": [
+    {
+      "service": "partner",
+      "scope": "partner.check",
+      "tools": [
+        { "name":"order_seen", "from":"orderId", "target":"get_orders" },
+        { "name":"stock_seen", "from":"itemId", "target":"get_stock_items" }
+      ],
+      "snapshotSha256": "c7178b79e323f1856a0ff564151888e6594dd1057832d98c8be14a714bf9966f"
+    }
+  ],
+  "releases": [
+    { "revision":1, "services":["order"] },
+    { "revision":5, "services":["order","partner"] },
+    { "revision":6, "services":["order"] },
+    { "revision":7, "services":["order","partner"] },
+    { "revision":8, "services":["order"] },
+    { "revision":9, "services":["order","partner"] },
+    { "revision":10, "services":["order"] }
+  ]
+}

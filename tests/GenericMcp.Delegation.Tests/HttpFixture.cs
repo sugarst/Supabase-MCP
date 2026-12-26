@@ -36,6 +36,20 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     internal string Sid = "login";
     internal string Scope = "generic.read order.check generic.write";
     internal CatalogStatus? Status { get => store.Status; set => store.Status = value; }
+    internal sealed class TestClock : TimeProvider
+    {
+        internal DateTimeOffset? Fixed;
+        public override DateTimeOffset GetUtcNow() => Fixed ?? DateTimeOffset.UtcNow;
+    }
+    internal readonly TestClock Clock = new();
+    internal int DataLifetime = 300;
+    internal int Refreshes;
+    internal Func<Task>? OnRefresh;
+    internal Func<Task>? OnAccount;
+    internal Task Contention => store.Contention.Task;
+    internal int Reservations => store.Reservations.Count;
+    internal long GrantUntil => store.GrantUntil;
+    internal Func<Task>? OnCapability;
     internal bool Writer;
     internal bool Pilot = true;
     internal bool Active = true;
@@ -97,7 +111,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
         }
         var cfg = new Settings(config);
         cfg.Validate();
-        builder.Services.AddSingleton(cfg).AddSingleton(TimeProvider.System)
+        builder.Services.AddSingleton(cfg).AddSingleton<TimeProvider>(Clock)
             .AddSingleton(new Vault(cfg.Required("SEAL_KEY"))).AddSingleton<State>(store)
             .AddSingleton<IHttpClientFactory>(this).AddSingleton<Identity>().AddSingleton<ReleaseAuthorization>().AddSingleton<Delegation>();
         app = builder.Build();
@@ -127,7 +141,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
     {
         static HttpResponseMessage Json(object value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
-        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var now = Clock.GetUtcNow().ToUnixTimeSeconds();
         switch (req.RequestUri!.AbsoluteUri)
         {
             case Issuer + "/protocol/openid-connect/token/introspect":
@@ -143,8 +157,13 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
             case "https://auth.invalid/token?grant_type=password":
                 if (await req.Content!.ReadFromJsonAsync<Proof>(ct) != LinkBody)
                     return new HttpResponseMessage(HttpStatusCode.BadRequest);
-                return Json(new { access_token = "data-only", expires_at = now + 300, refresh_token = Key() });
+                return Json(new { access_token = "data-only", expires_at = now + DataLifetime, refresh_token = Key() });
+            case "https://auth.invalid/token?grant_type=refresh_token":
+                Interlocked.Increment(ref Refreshes);
+                if (OnRefresh != null) await OnRefresh();
+                return Json(new { access_token = "data-only", expires_at = now + DataLifetime, refresh_token = Key() });
             case "https://auth.invalid/user" when req.Headers.Authorization?.Parameter == "data-only":
+                if (OnAccount != null) await OnAccount();
                 return Json(new { role = "authenticated", id = "account", app_metadata = new { tenant_id = Tenant } });
             case "https://generic.invalid/internal/capabilities":
                 Assert.Equal("data-only", req.Headers.Authorization?.Parameter);
@@ -154,12 +173,12 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                 Queries.Add(query);
                 Assert.Equal("account", query.Subject);
                 Assert.True(query.ReadOnly);
+                if (OnCapability != null) await OnCapability();
                 return Json(Capability(query));
             case Gateway when req.Headers.Authorization?.Parameter is "alice" or "refreshed":
                 Exchanged = req.Headers.Contains("X-Order-Token");
                 Assert.False(req.Headers.Contains("X-Mcp-Context"));
                 Interlocked.Increment(ref Forwarded);
-                if (OnForward != null) await OnForward(ct);
                 if (req.Headers.TryGetValues("X-Generic-Grant", out var values))
                     Reference = values.Single();
                 else
@@ -168,6 +187,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                     var payload = JsonSerializer.Deserialize<JsonElement>(WebEncoders.Base64UrlDecode(ticket.Split('.')[1]));
                     Reference = Vault.Hash(payload.Need("jti"));
                 }
+                if (OnForward != null) await OnForward(ct);
                 var response = new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = GatewayContent?.Invoke() ?? new StringContent("data: {\"result\":{}}\n\n", Encoding.UTF8, "text/event-stream")
@@ -206,8 +226,12 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     private sealed class Store : State
     {
         internal CatalogStatus? Status = new(1, []);
+        internal long GrantUntil;
         private Session? session;
         private string? login;
+        private Guid? lease;
+        internal readonly HashSet<Guid> Reservations = [];
+        internal readonly TaskCompletionSource Contention = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Dictionary<string, Receipt> tickets = [];
         private readonly HashSet<string> used = [];
 
@@ -233,15 +257,53 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                         result = true;
                         break;
                     case "unlink": case "logout": case "suspend":
-                        if (current != null) { session = null; tickets.Clear(); }
+                        if (current != null) { session = null; tickets.Clear(); Reservations.Clear(); }
                         result = current != null;
                         break;
                     case "catalog": result = Status; break;
                     case "quota": result = true; break;
-                    case "issue": result = tickets.TryAdd(digest, new(current!.Id, data.Need("sealed"))); break;
+                    case "reserve":
+                        if (current == null || current.Id != data.Field("id").GetGuid()) { result = null; break; }
+                        result = !current.Busy && current.Generation == data.Field("generation").GetInt64()
+                            && Reservations.Add(data.Field("reservation").GetGuid());
+                        break;
+                    case "finish":
+                        result = session?.Id == data.Field("id").GetGuid() && Reservations.Remove(data.Field("reservation").GetGuid());
+                        break;
+                    case "issue":
+                        if (current is not { Busy: false } || current.Generation != data.Field("generation").GetInt64()
+                            || !Reservations.Contains(data.Field("reservation").GetGuid())) { result = false; break; }
+                        GrantUntil = data.Field("until").GetInt64();
+                        result = tickets.TryAdd(digest, new(current!.Id, data.Need("sealed")));
+                        break;
                     case "peek": result = tickets.GetValueOrDefault(digest); break;
                     case "consume": result = current != null && used.Add(digest); break;
-                    case "live": result = current != null && tickets.ContainsKey(digest); break;
+                    case "abandon":
+                        Contention.TrySetResult();
+                        result = false; // The short fixture lease has not expired.
+                        break;
+                    case "claim":
+                        if (Reservations.Count != 0) Contention.TrySetResult();
+                        result = Reservations.Count == 0 && current is { Busy: false } && current.Generation == data.Field("generation").GetInt64();
+                        if ((bool)result)
+                        {
+                            lease = data.Field("lease").GetGuid();
+                            session = current! with { Busy = true };
+                        }
+                        break;
+                    case "rotate":
+                        result = current is { Busy: true } && current.Generation == data.Field("generation").GetInt64()
+                            && lease == data.Field("lease").GetGuid();
+                        if ((bool)result)
+                        {
+                            session = current! with { Busy = false, Generation = current.Generation + 1, Sealed = data.Need("sealed") };
+                            lease = null;
+                        }
+                        break;
+                    case "live":
+                        result = current is { Busy: false } && current.Generation == data.Field("generation").GetInt64()
+                            && tickets.ContainsKey(digest) && used.Contains(digest) == data.Field("call").GetBoolean();
+                        break;
                     default: throw new InvalidOperationException(op);
                 }
                 return Task.FromResult(result is null ? default : (T)result);

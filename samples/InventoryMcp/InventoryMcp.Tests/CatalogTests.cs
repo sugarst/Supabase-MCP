@@ -39,8 +39,8 @@ public sealed class CatalogTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Assert.Null(request.Headers.Authorization);
-            Assert.Equal("fixture", Assert.Single(request.Headers.GetValues("X-Inventory-Grant")));
-            Assert.Equal("actor", Assert.Single(request.Headers.GetValues("X-Inventory-Subject")));
+            Assert.Equal("fixture", Assert.Single(request.Headers.GetValues("X-inventory-Grant")));
+            Assert.Equal("actor", Assert.Single(request.Headers.GetValues("X-inventory-Subject")));
             var rpc = JsonSerializer.Deserialize<JsonElement>(await request.Content!.ReadAsStringAsync(ct));
             if (!rpc.TryGetProperty("id", out var id)) return new(HttpStatusCode.Accepted);
             object result;
@@ -159,15 +159,15 @@ public sealed class CatalogTests
     [InlineData(1, "insufficient")]
     [InlineData(0, "insufficient")]
     public void StockDecision(int available, string expected) =>
-        Assert.Equal(expected, StockTools.Compare(Id, 2, JsonSerializer.Serialize(new { id = Id, available })));
+        Assert.Equal(expected, CheckStock.Compare(Id, 2, JsonSerializer.Serialize(new { id = Id, available })));
 
     [Fact]
     public void RejectsMalformedOrMismatchedRows()
     {
-        Assert.Equal("not_visible", StockTools.Compare(Id, 1, "null"));
+        Assert.Equal("not_visible", CheckStock.Compare(Id, 1, "null"));
         foreach (var row in new object[] { new { id = Guid.Empty, available = 4 }, new { id = Id },
                      new { id = Id, available = -1 }, new { id = Id, available = 1.5 } })
-            Assert.Throws<InvalidDataException>(() => StockTools.Compare(Id, 1, JsonSerializer.Serialize(row)));
+            Assert.Throws<InvalidDataException>(() => CheckStock.Compare(Id, 1, JsonSerializer.Serialize(row)));
     }
 
     [Fact]

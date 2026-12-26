@@ -6,6 +6,7 @@ import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {parseAllDocuments} from 'yaml';
 import {destination} from './release.mjs';
+import {budget} from './isolation.mjs';
 
 function parse(text) {
   return parseAllDocuments(text).map(doc=>{
@@ -35,6 +36,14 @@ for (const [mode,path] of [['shadow',destination],['enforce',resolve(import.meta
     return {env,config};
   }
   const generic = container('generic'), delegation = container('delegation');
+  const order = container('order');
+  assert.equal(order.env.RateLimit__Enabled,'true');
+  assert.equal(order.env.RateLimit__MaxConcurrent,String(budget.workload.maxConcurrent));
+  assert.equal(order.env.RateLimit__PermitsPerMinute,String(budget.workload.permitsPerMinute));
+  const peak = (budget.workload.replicas+budget.workload.maxSurge)*budget.workload.maxConcurrent;
+  assert(peak+budget.reserved<=Number(container('generic','postgrest').env.PGRST_DB_POOL));
+  assert(container('order','edge').config('/config')['locations.conf']
+    .includes('limit_conn business_reads '+budget.workload.maxConcurrent+';'));
   const route = container('gateway').config('/config')['route.yaml'];
   assert.equal(hash(route),digests['route.yaml']);
   const jwks = '{"keys":[]}';

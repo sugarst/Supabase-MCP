@@ -378,7 +378,7 @@ def control(stage, traces, baseline):
         check_audit(traces)
 
 
-def run_client(values, baseline, *, profile='m0', steps=STEPS, handle=control):
+def run_client(values, baseline, *, profile='m0', steps=STEPS, handle=control, scenario=None):
     # Test code contains no credentials. All runtime input travels via stdin, never argv or files.
     import threading
     header = """
@@ -400,6 +400,9 @@ def run_client(values, baseline, *, profile='m0', steps=STEPS, handle=control):
     if profile in ("m1", "m2"):
         client = client.split("async function execute()")[0] + (BASE / (profile + "-client.mjs")).read_text(encoding="utf-8")
     if profile == "m2":
+        if scenario:
+            contract = ""
+            client = client.split("async function execute()")[0] + scenario
         shared = shared.replace("return fetch(base+path,", "return onReplica(path,")
     source = header + shared + contract + client + """
     try {
@@ -422,7 +425,9 @@ def run_client(values, baseline, *, profile='m0', steps=STEPS, handle=control):
           "require('fs').writeFileSync('/tmp/m0.mjs', require('fs').readFileSync(0))", data=source)
     with subprocess.Popen(["kubectl", "-n", lab.ns, "exec", "-i", "deploy/client", "--", "node", "/tmp/m0.mjs"],
                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as proc:
-        timer = threading.Timer(280, proc.kill)
+        # The isolated fault scenario includes three fixed one-minute cooldowns.
+        timeout = 360 if profile == "m2" and scenario and values.get("probe") and values["probe"].get("stage") == "fault" else 280
+        timer = threading.Timer(timeout, proc.kill)
         timer.start()
         try:
             for expected in (*steps, "done"):
@@ -445,7 +450,7 @@ def run_client(values, baseline, *, profile='m0', steps=STEPS, handle=control):
                 proc.kill()
 
 
-def runtime_images():
+def runtime_images(expected=None):
     # Compare running pods to the lock, including both delegation replicas.
     rows = json.loads(lab.k("get", "pods", "-o", "json"))["items"]
     observed = {}
@@ -462,7 +467,7 @@ def runtime_images():
             assert c["ready"] and c["imageID"].endswith(lab.images[key].split("@")[1]), key
             observed[key] = lab.images[key].split("@")[1]
         replicas[name] = replicas.get(name, 0) + 1
-    assert set(observed) == IMAGES and replicas.get("delegation") == 2
+    assert set(observed) == (IMAGES if expected is None else expected) and replicas.get("delegation") == 2
     return observed
 
 

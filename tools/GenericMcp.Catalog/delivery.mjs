@@ -4,9 +4,10 @@ import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {lstatSync, readdirSync, readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
-import {parse} from 'yaml';
+import {parse,parseAllDocuments} from 'yaml';
+import {capacity,checkIsolation} from './isolation.mjs';
 import {z} from 'zod';
-import {inputs, inventoryOnly, releases} from './business.mjs';
+import {inputs, inventoryOnly, partners, releases} from './business.mjs';
 import {strictJson} from './sources.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -15,7 +16,7 @@ const reference = z.string().regex(/^[A-Za-z0-9._/-]{1,96}$/);
 const component = z.string().regex(/^[a-z][a-z0-9]{0,23}$/);
 const requestSchema = z.strictObject({
   environment:z.string().regex(/^[a-z][a-z0-9-]{0,47}$/),
-  profile:z.enum(['business','inventory-only']),
+  profile:z.enum(['business','inventory-only','partners']),
   revision:z.int().positive(),
   directory:z.string().min(1),
   previous:z.strictObject({directory:z.string().min(1),manifestSha256:digest}).nullable(),
@@ -31,7 +32,7 @@ const canonical = obj => JSON.stringify(obj,(_,v)=>v && typeof v==='object' && !
 const unique = items => [...new Set(items)].sort();
 const minus = (a,b) => a.filter(item=>!b.includes(item)).sort();
 
-function verified(directory, trusted) {
+export function verified(directory, trusted) {
   assert(lstatSync(directory).isDirectory(),'expected a real release directory');
   const file = name => {
     assert(/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name),'invalid release filename');
@@ -64,6 +65,20 @@ function verified(directory, trusted) {
   assert.deepEqual(tools,Object.keys(contracts).sort());
   assert(!minus(client.retryOnSession404,tools).length,'invalid retry set');
   return {manifest,policy,generic,contracts,identity,images};
+}
+
+export function checkedRender(directory,manifestSha256,bundle) {
+  const raw=execFileSync('kubectl',['kustomize',directory],{encoding:'utf8'});
+  verified(directory,manifestSha256);
+  const objects=parseAllDocuments(raw).map(doc=>{
+    assert(!doc.errors.length && !doc.warnings.length);
+    return doc.toJS({maxAliasCount:100});
+  });
+  const isolation=checkIsolation(objects,bundle.identity.workloads.map(w=>w.name));
+  const file=readFileSync(resolve(directory,'isolation.json'),'utf8');
+  assert.equal(hash(file),bundle.manifest.sha256['isolation.json'],'B15: isolation drift');
+  assert.deepEqual(strictJson(file,'isolation.json'),isolation,'B15: budget mismatch');
+  return {objects,isolation};
 }
 
 // Include downstream requirements so widening a read also appears on every dependent business tool.
@@ -137,15 +152,18 @@ export function difference(previous,current) {
 
 export function planDelivery(raw,images,commit,dirty=false) {
   const request = requestSchema.parse(raw);
-  const input = request.profile==='inventory-only' ? inventoryOnly() : inputs();
+  const input = ({business:inputs,'inventory-only':inventoryOnly,partners})[request.profile]();
   const builds = releases(input,lock.parse(images));
   assert.deepEqual(builds,releases(input,images),'non-reproducible release');
   const expected = builds.find(b=>b.revision===request.revision);
   assert(expected,'revision not in the registered plan');
   const manifestSha256 = hash(expected.files['manifest.json']);
   const current = verified(request.directory,manifestSha256);
+  const {isolation}=checkedRender(request.directory,manifestSha256,current);
   const previous = request.previous && verified(request.previous.directory,request.previous.manifestSha256);
   assert((previous?.policy.revision??0)<request.revision,'rollback requires a new revision');
+  // Until drain completes, a retired workload can still be consuming a slot.
+  capacity([...new Set([...(previous?.identity.workloads??[]),...current.identity.workloads].map(w=>w.name))]);
   const pairs = bundle=>(bundle?.identity.workloads??[]).flatMap(w=>w.audit.map(a=>a.path));
   assert.deepEqual(current.identity.retired.map(p=>p.path).sort(),minus(pairs(previous),pairs(current)),
     'retirement plan does not match the actual predecessor');
@@ -153,6 +171,26 @@ export function planDelivery(raw,images,commit,dirty=false) {
       canonical(pairs(previous))!==canonical(pairs(current))) {
     for (const key of ['generic','delegation','gateway','edge','postgrest'])
       assert.equal(current.images[key],previous.images[key],'shared image changed during service transition: '+key);
+  }
+  if (request.profile==='partners') {
+    const index = builds.indexOf(expected);
+    assert.equal(previous?.policy.revision,builds[index-1]?.revision,'partner transition out of sequence');
+    if (index===0) assert.equal(current.identity.workloads.some(w=>!inputs().snapshots.has(w.name)),false,
+      'a partner must enter through a reviewed transition');
+  }
+  if (previous && request.profile==='partners') {
+    const delta = difference(previous,current);
+    for (const key of ['expanded','restricted','remapped','contracts','resources'])
+      assert.deepEqual(delta[key],[],'unexpected change to retained tools: '+key);
+    const original = inputs().snapshots;
+    assert([...delta.added,...delta.removed].every(t=>!original.has(t.split('__')[0])),
+      'cannot add or remove existing services in partner profile');
+    assert.deepEqual(current.generic,previous.generic,'partner cannot change data projection');
+    assert.deepEqual(request.visibility,{},'partner cannot change data visibility');
+    for (const {name} of current.identity.workloads) {
+      if (previous.identity.workloads.some(w=>w.name===name))
+        assert.equal(current.images[name],previous.images[name],'unrelated workload changed: '+name);
+    }
   }
   for (const [table,enabled] of Object.entries(request.visibility)) {
     assert(Object.hasOwn(current.generic.tables,table) ||
@@ -164,7 +202,7 @@ export function planDelivery(raw,images,commit,dirty=false) {
     manifestSha256,policySha256:current.manifest.sha256['delegation.json'],
     genericSha256:current.manifest.sha256['generic.json'],
     sourceCommit:z.string().regex(/^[0-9a-f]{40}$/).parse(commit),visibility:request.visibility};
-  const plan = {record,dirty,profile:request.profile,images:current.images,
+  const plan = {record,dirty,isolation,profile:request.profile,images:current.images,
     previousImages:previous?.images??{},changes:difference(previous,current),
     retired:current.identity.retired,identity:current.identity};
   return {...plan,planSha256:hash(canonical(plan))};
@@ -173,6 +211,7 @@ export function planDelivery(raw,images,commit,dirty=false) {
 export function activation(proposal,input) {
   const {planSha256,...plan} = proposal;
   const approved = approvalSchema.parse(input);
+  assert.deepEqual(plan.isolation,capacity(plan.identity.workloads.map(w=>w.name)),'B15: approval budget drift');
   assert(!plan.dirty,'activation requires a clean source tree');
   assert.equal(hash(canonical(plan)),planSha256,'plan drift');
   assert.equal(approved.planSha256,planSha256,'approval does not match this plan');

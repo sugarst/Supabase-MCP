@@ -5,10 +5,10 @@ using GenericMcp.Core.Auth;
 
 namespace BusinessMcp;
 
-internal sealed record Workload(string Service, string Scope, string Tool, string Target)
+public sealed record Workload(string Service, string Scope, string Tool, string Target)
 {
     // Signature, issuer and lifetime have already been checked by the auth provider.
-    internal AuthenticatedPrincipal? Bind(AuthenticatedPrincipal user, string? exchangeClient)
+    public AuthenticatedPrincipal? Bind(AuthenticatedPrincipal user, string? exchangeClient)
     {
         if (!user.HasScope(Scope) || !Guid.TryParse(user.UserId, out var subject) || subject == Guid.Empty)
             return null;
