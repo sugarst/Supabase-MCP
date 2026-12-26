@@ -61,3 +61,52 @@ test('a denial, false success, peer drift or permission leak cannot qualify as i
   await assert.rejects(scenario(1,500,'peer'),/result-/);
   await assert.rejects(scenario(0,503,'permissions'),/denied-/);
 });
+
+async function refresh(mismatch) {
+  const steps=[], direct=[], nested=[];
+  let loggedOut=false;
+  const context={
+    input:{probe:{stage:'refresh',contract:{version:2,tools:[]},baseline:[]},
+      policy:'fixed',pods:['a',mismatch==='same'?'a':'b']},
+    desktop:{}, userA:{}, own:'mine', otherTenant:'south', noTenant:'none', foreign:'other',
+    login:async()=>({access_token:'test'}), start:async()=>{}, list:async()=>[],
+    preview:async()=>({releaseDigest:'fixed',tools:[]}), checkName:'order__check_order',
+    requireOk:(ok,reason)=>assert.ok(ok,reason),
+    step:async (phase,events=[])=>steps.push([phase,events.length]),
+    replica:0,
+    order:async()=>String(context.replica+=mismatch==='retry'?2:1),
+    tool:async (owner,name,args)=>{
+      if (name==='generic__get_orders') {
+        direct.push(args.id);
+        return mismatch==='direct'?{}:null;
+      }
+      assert.equal(name,context.checkName);
+      nested.push(args.orderId);
+      return {result:mismatch==='nested'?'match':'not_found_or_not_visible',traceId:args.orderId};
+    },
+    send:async (owner,path,body,method)=>{
+      assert.equal(path,'/session');
+      assert.equal(method,'DELETE');
+      loggedOut=true;
+      return {status:204};
+    },
+    rawCall:async (owner,name)=>{
+      assert.equal(name,loggedOut?context.checkName:'generic__export_stock_items_csv');
+      return {status:mismatch===(loggedOut?'logout':'export')?200:403};
+    }
+  };
+  const result=await runInNewContext(source+'\nexecute()',context);
+  assert.deepEqual(steps,[['arm',0],['crossed',1],['renewed',2],['logged-out',5]]);
+  assert.deepEqual(direct,['south','none','other']);
+  assert.deepEqual(nested,direct);
+  assert.equal(result.blocked,2);
+  assert.equal(result.hiddenPairs,3);
+}
+
+test('refresh probe requires two replicas, single attempts, row isolation and revocation',async()=>{
+  await refresh();
+  await assert.rejects(refresh('same'),/distinct-replicas/);
+  await assert.rejects(refresh('retry'),/first-request/);
+  for (const mode of ['direct','nested']) await assert.rejects(refresh(mode),/isolation/);
+  for (const mode of ['logout','export']) await assert.rejects(refresh(mode),/denied-200/);
+});

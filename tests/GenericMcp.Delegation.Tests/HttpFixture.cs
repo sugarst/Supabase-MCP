@@ -44,6 +44,8 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     internal readonly TestClock Clock = new();
     internal int DataLifetime = 300;
     internal int Refreshes;
+    internal long GrantUntil => store.GrantUntil;
+    internal Func<Task>? OnCapability;
     internal bool Writer;
     internal bool Pilot = true;
     internal bool Active = true;
@@ -165,6 +167,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                 Queries.Add(query);
                 Assert.Equal("account", query.Subject);
                 Assert.True(query.ReadOnly);
+                if (OnCapability != null) await OnCapability();
                 return Json(Capability(query));
             case Gateway when req.Headers.Authorization?.Parameter is "alice" or "refreshed":
                 Exchanged = req.Headers.Contains("X-Order-Token");
@@ -217,6 +220,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     private sealed class Store : State
     {
         internal CatalogStatus? Status = new(1, []);
+        internal long GrantUntil;
         private Session? session;
         private string? login;
         private Guid? lease;
@@ -250,7 +254,10 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                         break;
                     case "catalog": result = Status; break;
                     case "quota": result = true; break;
-                    case "issue": result = tickets.TryAdd(digest, new(current!.Id, data.Need("sealed"))); break;
+                    case "issue":
+                        GrantUntil = data.Field("until").GetInt64();
+                        result = tickets.TryAdd(digest, new(current!.Id, data.Need("sealed")));
+                        break;
                     case "peek": result = tickets.GetValueOrDefault(digest); break;
                     case "consume": result = current != null && used.Add(digest); break;
                     case "claim":
