@@ -45,6 +45,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     internal int DataLifetime = 300;
     internal int Refreshes;
     internal Func<Task>? OnRefresh;
+    internal Func<Task>? OnAccount;
     internal Task Contention => store.Contention.Task;
     internal int Reservations => store.Reservations.Count;
     internal long GrantUntil => store.GrantUntil;
@@ -162,6 +163,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                 if (OnRefresh != null) await OnRefresh();
                 return Json(new { access_token = "data-only", expires_at = now + DataLifetime, refresh_token = Key() });
             case "https://auth.invalid/user" when req.Headers.Authorization?.Parameter == "data-only":
+                if (OnAccount != null) await OnAccount();
                 return Json(new { role = "authenticated", id = "account", app_metadata = new { tenant_id = Tenant } });
             case "https://generic.invalid/internal/capabilities":
                 Assert.Equal("data-only", req.Headers.Authorization?.Parameter);

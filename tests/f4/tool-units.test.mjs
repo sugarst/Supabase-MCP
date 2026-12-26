@@ -110,3 +110,51 @@ test('refresh probe requires two replicas, single attempts, row isolation and re
   for (const mode of ['direct','nested']) await assert.rejects(refresh(mode),/isolation/);
   for (const mode of ['logout','export']) await assert.rejects(refresh(mode),/denied-200/);
 });
+
+async function concurrent(mismatch) {
+  const steps=[], calls=[];
+  const checkName='order__check_order';
+  let retired=false, loggedOut=false;
+  const context={
+    input:{probe:{stage:'concurrent',contract:{version:2,tools:[]},baseline:[checkName]},
+      policy:'fixed',pods:['a',mismatch==='same'?'a':'b']},
+    desktop:{}, userA:{}, own:'mine', checkName, replica:0,
+    login:async()=>({access_token:'desktop'}), start:async()=>{}, list:async()=>[checkName],
+    preview:async()=>({releaseDigest:'fixed',tools:[{name:checkName}]}),
+    requireOk:(ok,reason)=>assert.ok(ok,reason),
+    step:async phase=>steps.push(phase), randomUUID:()=>String(context.replica),
+    delay:async()=>{}, success:async r=>r, consent:async()=>{retired=false;},
+    api:async(_,path,body)=>{
+      context.replica++;
+      if (path==='authorization') { retired=true; return {status:204}; }
+      assert.deepEqual(body.tools.map(t=>t.name),[checkName]);
+      return {id:body.name,token:body.name};
+    },
+    open:async pat=>{ pat.session=mismatch==='shared'?'same':pat.id; return [checkName]; },
+    order:async user=>{
+      calls.push(user.token);
+      context.replica+=mismatch==='retry'?2:1;
+      return String(context.replica);
+    },
+    denied:async()=>{},
+    rawCall:async user=>{
+      context.replica++;
+      if (user.id && retired) return {status:mismatch==='retired'?200:401};
+      return {status:mismatch==='pending' && !loggedOut?200:403};
+    },
+    send:async()=>{context.replica++; loggedOut=true; return {status:204};}
+  };
+  const result=await runInNewContext(source+'\nexecute()',context);
+  assert.deepEqual(calls,['desktop','desktop','alpha','alpha','alpha','beta']);
+  assert.equal(result.events.length,6);
+  assert.deepEqual(steps,[...['oauth','keycloak','supabase','revoke','logout']
+    .flatMap(label=>[label+'-arm',label+'-done']),'clean']);
+}
+
+test('concurrent probe requires distinct peers, single attempts and rejection during and after revocation',async()=>{
+  await concurrent();
+  for (const [mode,reason] of [['same',/distinct-replicas/],['shared',/independent-tokens/],
+    ['retry',/two-requests/],['pending',/pending-200/],['retired',/revoked-pat/]]) {
+    await assert.rejects(concurrent(mode),reason);
+  }
+});
