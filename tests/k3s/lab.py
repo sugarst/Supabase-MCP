@@ -193,7 +193,7 @@ def migrate_readonly(sql,gateway_password):
               "optional/006_select_rows","optional/007_order_writes","009_tool_rbac","010_audit_events","011_audit_lifecycle",
               "012_identity_bindings","013_delegation_sessions","014_delegation_grants","015_delegation_lifecycle",
               "017_binding_recovery","018_workload_audit","020_identity_upgrade","021_workload_tools","022_platform_upgrade","023_catalog_governance",
-              "024_identity_guard","025_personal_tokens","026_portal_sessions"]:
+              "024_identity_guard","025_personal_tokens","026_portal_sessions","027_delegation_reservations"]:
         if m=="010_audit_events":
             sql(f"create role mcp_gateway login noinherit password '{gateway_password}'; grant authenticated to mcp_gateway;")
         print("Migration",m,flush=True)
@@ -206,10 +206,10 @@ def migrate_readonly(sql,gateway_password):
             insert into mcp_identity.credentials select id,'fixture',0 from mcp_identity.sessions;
             insert into mcp_identity.grants(digest,session_id,expires,sealed)
               select login,id,expires,'fixture' from mcp_identity.sessions;""")
-        if m=="020_identity_upgrade":
-            # Same readiness predicate as State.Execute, evaluated before and after 020.
+        if m=="027_delegation_reservations":
+            # Same readiness predicate as State.Execute, evaluated before and after 027.
             probe="""set role mcp_delegation_runtime;
-                select to_regclass('mcp_identity.read_revocations') is not null"""
+                select to_regclass('mcp_identity.read_reservations') is not null"""
             assert sql(probe)=="f"
         sql(migration(m))
     assert sql(probe)=="t"

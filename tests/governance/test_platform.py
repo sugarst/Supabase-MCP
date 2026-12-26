@@ -43,8 +43,9 @@ class PlatformBoundaryTests(unittest.TestCase):
     def test_fresh_install_has_no_business_seeds_or_legacy_steps(self):
         script = ROOT / "docs/migrations/platform/install.sql"
         includes = re.findall(r"^\\ir (\S+)", script.read_text(encoding="utf-8"), re.M)
-        self.assertEqual(includes[-5:], ["../022_platform_upgrade.sql", "../023_catalog_governance.sql",
-                                          "../024_identity_guard.sql", "../025_personal_tokens.sql", "../026_portal_sessions.sql"])
+        self.assertEqual(includes[-6:], ["../022_platform_upgrade.sql", "../023_catalog_governance.sql",
+                                          "../024_identity_guard.sql", "../025_personal_tokens.sql", "../026_portal_sessions.sql",
+                                          "../027_delegation_reservations.sql"])
         for name in includes:
             with self.subTest(sql=name):
                 path = (script.parent / name).resolve()

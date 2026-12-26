@@ -17,3 +17,4 @@
 \ir ../024_identity_guard.sql
 \ir ../025_personal_tokens.sql
 \ir ../026_portal_sessions.sql
+\ir ../027_delegation_reservations.sql

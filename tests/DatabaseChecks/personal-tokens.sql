@@ -1,6 +1,10 @@
 -- All rows and the activation switch roll back at the end of this fixture.
 begin;
 select verify(not has_function_privilege('mcp_delegation_runtime','mcp_identity.apply_v5(text,jsonb)','execute')
+    and not has_function_privilege('mcp_delegation_runtime','mcp_identity.guarded_before_reservations(text,jsonb)','execute')
+    and not has_function_privilege('mcp_delegation_runtime','mcp_identity.legacy_before_reservations(text,jsonb)','execute')
+    and not has_function_privilege('mcp_delegation_runtime','mcp_identity.coordinated(text,jsonb,boolean)','execute')
+    and not has_table_privilege('mcp_delegation_runtime','mcp_identity.read_reservations','update')
     and not has_table_privilege('mcp_delegation_runtime','mcp_identity.personal_tokens','select')
     and not has_table_privilege('mcp_delegation_runtime','mcp_identity.personal_refresh','update')
     and not has_table_privilege('authenticated','mcp_identity.transport_links','select')
@@ -25,10 +29,16 @@ declare
     q jsonb := p||jsonb_build_object('pat',tk,'id',sid,'login','pat:'||tk::text,
         'verifier',repeat('1',64),'kcGeneration',0,'sbGeneration',0,'digest','pending-pat','generation',0);
     r jsonb := q||jsonb_build_object('lease',gen_random_uuid(),'provider','keycloak');
+    hold jsonb := p||jsonb_build_object('reservation',gen_random_uuid(),'generation',0,'lease',gen_random_uuid());
     issue jsonb := p||jsonb_build_object('pat',tk,'name','read','rights',rights,'days',1,
         'request',gen_random_uuid(),'keyId',repeat('2',64),'verifier',repeat('1',64));
 begin
     perform verify(mcp_identity.apply_guarded('link',p)='true','link');
+    perform verify(mcp_identity.apply_guarded('reserve',hold||'{"generation":1}')='false','stale snapshot');
+    perform verify(mcp_identity.apply_guarded('reserve',hold)='true','reserve desktop');
+    perform verify(mcp_identity.apply_guarded('claim',hold) is null,'desktop rotation waits');
+    perform verify(mcp_identity.apply_guarded('finish',hold||jsonb_build_object('id',sid))='false','wrong session');
+    perform verify(mcp_identity.apply_guarded('finish',hold)='true','finish desktop');
     perform verify(mcp_identity.apply_guarded('pat_consent',p||jsonb_build_object('id',consent,
         'keycloak','current.offline','supabase','current.separate','permitted',rights))='true','consent');
     perform verify(mcp_identity.apply_guarded('pat_mint',issue||'{"rights":[{"name":"other"}]}') is null,
@@ -40,6 +50,7 @@ begin
     perform verify(mcp_identity.apply_guarded('pat_read',q||'{"policy":"other"}') is null and
         mcp_identity.apply_guarded('pat_read',q||'{"verifier":"wrong"}') is null and
         mcp_identity.apply_guarded('pat_read',q||'{"patEnvironment":"other"}') is null,'snapshot mismatch');
+    q := q||jsonb_build_object('reservation',gen_random_uuid());
     perform verify(mcp_identity.apply_guarded('pat_open',q)->>'id'=sid::text,'open');
     perform verify(mcp_identity.apply('session',q) is null and
         mcp_identity.apply_guarded('authorized_session',q-'pat') is null,'no legacy sessions');
@@ -48,7 +59,11 @@ begin
         q := q||'{"environment":"fixture","epoch":6}'::jsonb;
         perform verify(mcp_identity.apply_guarded('issue',q||'{"epoch":5}'::jsonb) is null,'old PAT epoch');
     end if;
+    perform verify(mcp_identity.apply_guarded('pat_claim',r) is null,'PAT rotation waits');
+    perform verify(mcp_identity.apply_guarded('issue',q||'{"generation":1}') is null,'wrong generation');
     perform verify(mcp_identity.apply_guarded('issue',q)='true','issue');
+    perform verify(mcp_identity.apply_guarded('finish',q)='true','finish PAT');
+    perform verify(mcp_identity.apply_guarded('issue',q||'{"digest":"finished"}') is null,'expired reservation');
     perform verify(mcp_identity.apply_guarded('pat_claim',r)='true','claim refresh');
     perform verify(mcp_identity.apply_guarded('pat_claim',r) is null and
         mcp_identity.apply_guarded('consume',q) is null,'no competing refresh or redeem');

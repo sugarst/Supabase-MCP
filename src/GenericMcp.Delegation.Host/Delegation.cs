@@ -48,10 +48,12 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
 
     internal async Task<(Session Session, Credentials Data, string AccountId)> Current(Login user, Grant? pinned, CancellationToken ct)
     {
-        for (int i = 0; i < 50; i++)
+        Guid? original = pinned?.Session;
+        for (int i = 0; i < 150; i++)
         {
             var session = await state.Get(user, ct);
-            Require(pinned == null || (pinned.Session == session.Id && pinned.Generation == session.Generation));
+            original ??= session.Id;
+            Require(original == session.Id && (pinned == null || pinned.Generation == session.Generation));
             var data = vault.Open<Credentials>("data/" + session.Id, session.Sealed);
             if (session.Busy)
             {
@@ -66,7 +68,12 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
             {
                 var lease = Guid.NewGuid();
                 var claim = new { session.Id, user.Principal, login = user.LoginKey, session.Generation, lease };
-                if (!await state.Try("claim", claim, ct)) continue;
+                if (!await state.Try("claim", claim, ct))
+                {
+                    // Another request is still using this generation, or won the lease.
+                    await Task.Delay(100, ct);
+                    continue;
+                }
                 // A lost refresh response must never trigger a second use of the old refresh token.
                 try
                 {
@@ -84,6 +91,28 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
             }
             Require(data.Exp > identity.Now);
             return (session, data, await VerifyActor(user, session, data.Access, ct));
+        }
+        throw new Rejected(503);
+    }
+
+    // Resolve contention before authorization, quota, exchange, issuance or forwarding.
+    // A replacement login must never inherit a pending request.
+    internal async Task<(Session Session, Credentials Data, string AccountId)> Begin(
+        Login user, Guid? reservation, CancellationToken ct)
+    {
+        Guid? original = null;
+        for (int i = 0; i < 5; i++)
+        {
+            var current = await Current(user, null, ct);
+            var session = current.Session;
+            original ??= session.Id;
+            Require(session.Id == original);
+            if (reservation == null) return current;
+            var acquired = await state.Execute<bool?>("reserve", new { session.Id, session.Generation,
+                user.Principal, login = user.LoginKey, reservation }, ct);
+            Require(acquired.HasValue);
+            if (acquired == true) return current;
+            await Task.Delay(50, ct);
         }
         throw new Rejected(503);
     }
@@ -106,7 +135,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
     };
 
     internal async Task<Decision?> Issue(HttpRequest request, HttpRequestMessage target, JsonElement body,
-        Login user, string token, Session session, Credentials data, string accountId, CancellationToken ct)
+        Login user, string token, Session session, Credentials data, string accountId, Guid reservation, CancellationToken ct)
     {
         var method = body.Need("method");
         var parameters = body.Field("params");
@@ -162,7 +191,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
                 generic == null ? null : Fingerprint(parameters), cfg.ActiveDigest,
                 allowed, decision?.Resources,
                 cfg.Enforce ? name == null ? "discovery" : rule == null ? "direct" : "nested" : null, decision?.Epoch, user.Pat);
-            await state.Check("issue", new { digest, session.Id, user.Principal, user.Pat, login = user.LoginKey,
+            await state.Check("issue", new { digest, session.Id, session.Generation, reservation, user.Principal, user.Pat, login = user.LoginKey,
                 environment = cfg.EnvironmentName, policy = cfg.ActiveDigest, epoch = decision?.Epoch,
                 until, @sealed = vault.Seal("grant/" + digest, grant) }, ct);
         }
@@ -181,7 +210,9 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
             await Save(ticket.Reference, ticket.Exp, rule);
             target.Headers.Add($"X-{rule.Service}-Token", "Bearer " + ticket.Token);
         }
-        Require(user.Exp > identity.Now && (await state.Get(user, ct)).Id == session.Id);
+        var latest = await state.Get(user, ct);
+        Require(user.Exp > identity.Now && data.Exp > identity.Now && latest.Id == session.Id &&
+            !latest.Busy && latest.Generation == session.Generation);
         return decision;
     }
 

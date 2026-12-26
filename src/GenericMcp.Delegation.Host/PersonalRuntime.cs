@@ -18,13 +18,13 @@ internal sealed class PersonalRuntime(Settings cfg, PersonalKeys keys, State sta
     private string Context(string principal, Snapshot row, string provider, long generation) =>
         storage.Context(principal, row.Actor, row.Authorization, row.Until, provider, generation);
 
-    private async Task Refresh(PersonalKeys.Proof proof, Guid pat, string login, Snapshot row,
+    private async Task<bool> Refresh(PersonalKeys.Proof proof, Guid pat, string login, Snapshot row,
         Credentials old, string provider, long generation, CancellationToken ct)
     {
         var lease = Guid.NewGuid();
         var claim = new { pat, login, proof.Principal, proof.Verifier, cfg.Resource, cfg.PatEnvironment,
             policy = cfg.ActiveDigest, provider, generation, lease };
-        if (!await state.Try("pat_claim", claim, ct)) return;
+        if (!await state.Try("pat_claim", claim, ct)) return false;
         try
         {
             Require(!string.IsNullOrEmpty(old.Refresh));
@@ -43,6 +43,7 @@ internal sealed class PersonalRuntime(Settings cfg, PersonalKeys keys, State sta
                 cfg.PatEnvironment, policy = cfg.ActiveDigest, provider, generation, lease,
                 @sealed = vault.Seal(Context(proof.Principal, row, provider, generation+1), next)
             }, ct);
+            return true;
         }
         catch
         {
@@ -53,7 +54,7 @@ internal sealed class PersonalRuntime(Settings cfg, PersonalKeys keys, State sta
         }
     }
 
-    internal async Task<Connection> Connect(string raw, CancellationToken ct)
+    internal async Task<Connection> Connect(string raw, Guid? reservation, CancellationToken ct)
     {
         Require(cfg.AcceptPat, 401);
         var pat = PersonalKeys.Parse(raw);
@@ -64,7 +65,7 @@ internal sealed class PersonalRuntime(Settings cfg, PersonalKeys keys, State sta
             policy = cfg.ActiveDigest};
         await state.Check("quota", new {actor = Vault.Key("pat",login), limit = cfg.Limit}, ct, 429);
         var rotated = new HashSet<string>();
-        for (int i = 0; i < 80; i++)
+        for (int i = 0; i < 150; i++)
         {
             var row = await state.Execute<Snapshot>("pat_read", request, ct) ?? throw new Rejected();
             if (row.Busy)
@@ -78,8 +79,12 @@ internal sealed class PersonalRuntime(Settings cfg, PersonalKeys keys, State sta
             if (provider != null)
             {
                 var generation = provider == "keycloak" ? row.KcGeneration : row.SbGeneration;
-                Require(rotated.Add(provider + "/" + generation), 503);
-                await Refresh(proof, pat, login, row, provider == "keycloak" ? kc : sb, provider, generation, ct);
+                var attempt = provider + "/" + generation;
+                Require(!rotated.Contains(attempt), 503);
+                // Losing a claim never contacts the provider. Only count actual rotations.
+                if (await Refresh(proof, pat, login, row, provider == "keycloak" ? kc : sb, provider, generation, ct))
+                    rotated.Add(attempt);
+                else await Task.Delay(100, ct);
                 continue;
             }
             var user = await identity.InspectDelegated(kc.Access, proof.Principal, ct);
@@ -95,7 +100,7 @@ internal sealed class PersonalRuntime(Settings cfg, PersonalKeys keys, State sta
             var data = sb with {Refresh = null};
             var session = await state.Execute<Session>("pat_open", new {pat, login, proof.Principal, proof.Verifier,
                 cfg.Resource, cfg.PatEnvironment, policy = cfg.ActiveDigest, row.KcGeneration, row.SbGeneration,
-                id, @sealed = vault.Seal("data/" + id, data)}, ct);
+                id, reservation, @sealed = vault.Seal("data/" + id, data)}, ct);
             if (session != null)
             {
                 Require(session.Actor == row.Actor && user.Exp > identity.Now);

@@ -44,6 +44,9 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     internal readonly TestClock Clock = new();
     internal int DataLifetime = 300;
     internal int Refreshes;
+    internal Func<Task>? OnRefresh;
+    internal Task Contention => store.Contention.Task;
+    internal int Reservations => store.Reservations.Count;
     internal long GrantUntil => store.GrantUntil;
     internal Func<Task>? OnCapability;
     internal bool Writer;
@@ -156,6 +159,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                 return Json(new { access_token = "data-only", expires_at = now + DataLifetime, refresh_token = Key() });
             case "https://auth.invalid/token?grant_type=refresh_token":
                 Interlocked.Increment(ref Refreshes);
+                if (OnRefresh != null) await OnRefresh();
                 return Json(new { access_token = "data-only", expires_at = now + DataLifetime, refresh_token = Key() });
             case "https://auth.invalid/user" when req.Headers.Authorization?.Parameter == "data-only":
                 return Json(new { role = "authenticated", id = "account", app_metadata = new { tenant_id = Tenant } });
@@ -173,7 +177,6 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                 Exchanged = req.Headers.Contains("X-Order-Token");
                 Assert.False(req.Headers.Contains("X-Mcp-Context"));
                 Interlocked.Increment(ref Forwarded);
-                if (OnForward != null) await OnForward(ct);
                 if (req.Headers.TryGetValues("X-Generic-Grant", out var values))
                     Reference = values.Single();
                 else
@@ -182,6 +185,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                     var payload = JsonSerializer.Deserialize<JsonElement>(WebEncoders.Base64UrlDecode(ticket.Split('.')[1]));
                     Reference = Vault.Hash(payload.Need("jti"));
                 }
+                if (OnForward != null) await OnForward(ct);
                 var response = new HttpResponseMessage(HttpStatusCode.OK)
                 {
                     Content = GatewayContent?.Invoke() ?? new StringContent("data: {\"result\":{}}\n\n", Encoding.UTF8, "text/event-stream")
@@ -224,6 +228,8 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
         private Session? session;
         private string? login;
         private Guid? lease;
+        internal readonly HashSet<Guid> Reservations = [];
+        internal readonly TaskCompletionSource Contention = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Dictionary<string, Receipt> tickets = [];
         private readonly HashSet<string> used = [];
 
@@ -249,19 +255,34 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                         result = true;
                         break;
                     case "unlink": case "logout": case "suspend":
-                        if (current != null) { session = null; tickets.Clear(); }
+                        if (current != null) { session = null; tickets.Clear(); Reservations.Clear(); }
                         result = current != null;
                         break;
                     case "catalog": result = Status; break;
                     case "quota": result = true; break;
+                    case "reserve":
+                        if (current == null || current.Id != data.Field("id").GetGuid()) { result = null; break; }
+                        result = !current.Busy && current.Generation == data.Field("generation").GetInt64()
+                            && Reservations.Add(data.Field("reservation").GetGuid());
+                        break;
+                    case "finish":
+                        result = session?.Id == data.Field("id").GetGuid() && Reservations.Remove(data.Field("reservation").GetGuid());
+                        break;
                     case "issue":
+                        if (current is not { Busy: false } || current.Generation != data.Field("generation").GetInt64()
+                            || !Reservations.Contains(data.Field("reservation").GetGuid())) { result = false; break; }
                         GrantUntil = data.Field("until").GetInt64();
                         result = tickets.TryAdd(digest, new(current!.Id, data.Need("sealed")));
                         break;
                     case "peek": result = tickets.GetValueOrDefault(digest); break;
                     case "consume": result = current != null && used.Add(digest); break;
+                    case "abandon":
+                        Contention.TrySetResult();
+                        result = false; // The short fixture lease has not expired.
+                        break;
                     case "claim":
-                        result = current is { Busy: false } && current.Generation == data.Field("generation").GetInt64();
+                        if (Reservations.Count != 0) Contention.TrySetResult();
+                        result = Reservations.Count == 0 && current is { Busy: false } && current.Generation == data.Field("generation").GetInt64();
                         if ((bool)result)
                         {
                             lease = data.Field("lease").GetGuid();

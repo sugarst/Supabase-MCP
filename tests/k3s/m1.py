@@ -210,7 +210,8 @@ psql -XqAt -v ON_ERROR_STOP=1
             if line.startswith("\\ir ")]
     next_migration = migrations / "025_personal_tokens.sql"
     portal = migrations / "026_portal_sessions.sql"
-    assert [p.resolve() for p in base[-3:]] == [p.resolve() for p in (MIGRATION, next_migration, portal)]
+    reservations = migrations / "027_delegation_reservations.sql"
+    assert [p.resolve() for p in base[-4:]] == [p.resolve() for p in (MIGRATION, next_migration, portal, reservations)]
     historical = [migrations / (name + ".sql") for name in (
         "001_exposed_tables", "002_readonly_role", "003_rls_policies", "005_read_only_launch",
         "optional/006_select_rows", "optional/007_order_writes", "009_tool_rbac", "010_audit_events",
@@ -222,8 +223,8 @@ psql -XqAt -v ON_ERROR_STOP=1
         "empty": [*base, checks / "empty.sql", *regular],
         "upgrade": [checks / "historical-table.sql", *historical, checks / "before-upgrade.sql",
                     migrations / "022_platform_upgrade.sql", migrations / "023_catalog_governance.sql",
-                    MIGRATION, next_migration, portal, checks / "after-upgrade.sql", *regular],
-        "governed": [*base[:-3], checks / "governance.sql", MIGRATION, next_migration, portal,
+                    MIGRATION, next_migration, portal, reservations, checks / "after-upgrade.sql", *regular],
+        "governed": [*base[:-4], checks / "governance.sql", MIGRATION, next_migration, portal, reservations,
                      checks / "after-governed.sql", checks / "personal-tokens.sql", checks / "portal.sql"],
     }
     for scenario, files in cases.items():
