@@ -51,6 +51,7 @@ public sealed class LifecycleTests
             var registration=Check(approved).Obj("registry");
             Assert.Equal(units?2:1,registration.Items("registrations").Count());
             Assert.Equal(12,registration.Items("releases").ElementAt(1).Number("revision"));
+            VerifyExport(box,approved);
             Assert.Throws<InvalidDataException>(()=>Check(new string('f',64)));
             input["revisions"]![1]=2;
             Save("acceptance.json",input);
@@ -64,5 +65,29 @@ public sealed class LifecycleTests
             Assert.Throws<InvalidDataException>(()=>Check());
         }
         finally { box.Delete(true); }
+    }
+
+    private static void VerifyExport(DirectoryInfo bundle,string approved)
+    {
+        var tree=Directory.CreateTempSubdirectory("mcp-f4-stage-");
+        try
+        {
+            var output=tree.CreateSubdirectory("artifacts/m4");
+            var input=output.CreateSubdirectory("input");
+            foreach (var file in bundle.GetFiles()) file.CopyTo(Path.Combine(input.FullName,file.Name));
+            var data=new Lifecycle(input.FullName).Inspect(approved);
+            File.WriteAllText(Path.Combine(output.FullName,"lifecycle.json"),Encode(data));
+            var source=new JsonObject { ["approved"]=approved, ["files"]=Stage.Fingerprint(tree.FullName) };
+            var path=Path.Combine(output.FullName,"source.json");
+            File.WriteAllText(path,Encode(source));
+            var id=Digest(source);
+            Stage.Verify(tree.FullName,id);
+            File.WriteAllText(Path.Combine(tree.FullName,"unexpected.cs"),"");
+            Assert.Throws<InvalidDataException>(()=>Stage.Verify(tree.FullName,id));
+            source["files"]=Stage.Fingerprint(tree.FullName);
+            File.WriteAllText(path,Encode(source));
+            Assert.Throws<InvalidDataException>(()=>Stage.Verify(tree.FullName,id));
+        }
+        finally { tree.Delete(true); }
     }
 }

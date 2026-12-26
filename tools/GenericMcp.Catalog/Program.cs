@@ -4,9 +4,11 @@ try
 {
     switch (args)
     {
+        case ["capture"] or ["capture","--evidence",_]:
+            await Capture.Run(args.Length==3 ? args[2] : null);
+            break;
         case ["check"] or ["check",_] or ["check",_,"--compare-node"]:
-            var output = args.Length==2 ? args[1] : Environment.GetEnvironmentVariable("MCP_CATALOG_OUTPUT") ?? "artifacts/catalog";
-            if (args.Length==3) output=args[1];
+            var output = args.Length>=2 ? args[1] : Environment.GetEnvironmentVariable("MCP_CATALOG_OUTPUT") ?? "artifacts/catalog";
             var report = FrozenProfile.Check(output);
             if (args.Length==3)
                 Require(System.Text.Json.Nodes.JsonNode.DeepEquals(report, Read(Path.Combine(output,"report.json"))),
@@ -34,6 +36,7 @@ try
             Console.WriteLine(Encode(Catalog.Implementation(Read(file),args.Length==3 ? Read(args[2]) : null)));
             break;
         default:
+            Console.Error.WriteLine("GenericMcp.Catalog capture [--evidence DIR]");
             Console.Error.WriteLine("GenericMcp.Catalog check [DIR [--compare-node]] | baseline [--business-only] [DIR ...] | check-overlays | verify-bundle DIR SHA256 | implementation REQUEST [APPROVED]");
             return 2;
     }

@@ -90,6 +90,8 @@ try
                 throw new InvalidOperationException("accepted wrong approval");
             }
             catch (InvalidDataException e) when (e.Message=="approval or plan mismatch") { }
+            if (plan.Number("seq")==2)
+                await CheckCompetition(db,Path.Combine(temp.FullName,"competition.db"),begin,live!);
             var approved = Run("begin",begin);
             Require((approved["patch"] == null) == (plan.Text("kind")=="platform"),"unexpected patch");
             Require(Run("reconcile",new() { ["id"]=approved.Text("id") }).Text("status")=="not-applied","pending state");
@@ -130,6 +132,46 @@ try
     return 0;
 }
 finally { temp.Delete(true); }
+
+static async Task CheckCompetition(string source,string path,JsonObject begin,JsonObject observed)
+{
+    // This disposable journal has no active transactions and only one writer at backup time.
+    using (var original=new Microsoft.Data.Sqlite.SqliteConnection(
+        new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource=source,Pooling=false }.ToString()))
+    using (var copy=new Microsoft.Data.Sqlite.SqliteConnection(
+        new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource=path,Pooling=false }.ToString()))
+    {
+        original.Open();
+        copy.Open();
+        original.BackupDatabase(copy);
+    }
+    var request=begin.DeepClone().AsObject();
+    request["action"]="begin";
+    request["observed"]=observed["state"]!.DeepClone();
+    request["objects"]=observed["objects"]!.DeepClone();
+    var json=Encode(request);
+    var go=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    async Task<bool> Start()
+    {
+        using var contender=new Ledger(path);
+        var input=Parse(json);
+        await go.Task;
+        try { contender.Run(input); return true; }
+        catch (InvalidDataException e) when (e.Message=="pending or stale observation") { return false; }
+    }
+    var attempts=new[] { Start(),Start() };
+    go.SetResult();
+    Require((await Task.WhenAll(attempts)).Count(success=>success)==1,"expected exactly one pending release");
+    using var reopened=new Ledger(path);
+    var head=reopened.Run(new() { ["action"]="status" });
+    Require(head["active"]==null && Digest(head["pending"])==begin.Text("approvedId"),"pending release lost across reopen");
+    var check=new JsonObject
+    {
+        ["action"]="reconcile",["id"]=begin.Text("approvedId"),
+        ["observed"]=observed["state"]!.DeepClone(),["objects"]=observed["objects"]!.DeepClone()
+    };
+    Require(reopened.Run(check).Text("status")=="not-applied","unapplied plan must remain pending");
+}
 
 JsonObject Legacy(string path, JsonObject input)
 {

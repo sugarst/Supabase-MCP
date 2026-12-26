@@ -3,6 +3,17 @@ using static Canonical;
 
 try
 {
+    if (args is ["stage",var bundle,"--approved",var digest,"--platform",var platform,"--evidence",var evidence,"--destination",var dest])
+    {
+        Console.WriteLine(Stage.Create(bundle,digest,platform,evidence,dest));
+        return 0;
+    }
+    if (args is ["verify-stage",var tree,var expected])
+    {
+        Stage.Verify(tree,expected);
+        Console.WriteLine("Verified offline platform and approved registration");
+        return 0;
+    }
     if (args is ["realm"] && Console.IsInputRedirected && Console.IsOutputRedirected)
     {
         var values = Decode(Console.In.ReadToEnd()).AsArray();
@@ -32,6 +43,7 @@ try
         return failures.Count==0 ? 0 : 1;
     }
     Console.Error.WriteLine("GenericMcp.K3s.Runner inspect BUNDLE [APPROVED_HASH] | gate [directory] | window < probe.log | realm < synthetic.json > lab.json");
+    Console.Error.WriteLine("stage BUNDLE --approved HASH --platform LOCKS --evidence SNAPSHOTS --destination NEW_DIR | verify-stage DIR STAGE_HASH");
     return 2;
 }
 catch (Exception)

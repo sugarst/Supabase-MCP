@@ -308,9 +308,9 @@ dotnet run --file tools/scripts/ReviewHistory.cs -- --locations
 |---|---|---|
 | P2 | [Test-Deployment.ps1](../tests/migration/Test-Deployment.ps1) 在 Windows 和断网 Linux 容器用合成样本覆盖 Secret 已存在、SQL 展开、事务边界、Storage、错误脱敏、OCI 摘要、源站端口及审批漂移。另在真实本地 OCI 归档副本上绑定合成目标，.NET 与 Python 计算的候选版本一致。`Release.cs inspect` 只核对现有候选 | 补齐完整外部命令失败与取消测试。在一次性数据库验证初始化，独立执行站点构建、服务端预检、Harbor 上传、滚动、在线验证和恢复 |
 | P3 | [Publish.ps1](../tools/GenericMcp.WorkBuddy/Publish.ps1) 写入 `artifacts/workbuddy/<唯一目录>`。Windows 解包核对 SHA-256，限制 PATH 后运行 `--check-policy`，篡改策略应失败。回环测试覆盖自动发现、刷新、重试和拒绝 | 仅绑定 `phase2-readonly-v1`。在干净 Windows x64 上完成两种真实登录、退出、原生客户端与 PAT 验收，批准 ZIP 摘要及回退包后才能替换旧交付路径 |
-| P4a | `check` 校验冻结输入和 SDK 快照，`baseline` 校验业务基线，`check-overlays` 校验 shadow 与 enforce。已与现有报告对照并跑通独立 Order、Inventory 的临时目录验证 | 补齐完整 schema、异常输入和候选编译的等价测试。不能将冻结档案的哈希检查当成源文件重新编译 |
+| P4a | `capture` 采集快照，`check` 依据固定版本的 JSON Schema 校验输入、冻结清单和 SDK 快照，`baseline` 校验业务基线，`check-overlays` 校验 shadow 与 enforce。已与现有报告对照并跑通独立 Order、Inventory 的临时目录验证，F1 二进制与源码兼容性复核通过 | 继续对照异常输入和候选编译结果，变更 schema 须复审受支持的关键字及摘要。不能将冻结档案的哈希检查当成源文件重新编译 |
 | P4b | `verify-bundle DIR SHA256` 校验归档。`implementation REQUEST [APPROVED]` 调用本地 `kubectl kustomize`，核对渲染前后的清单、服务和 B15 约束。演练复算业务 4 版与仅库存 3 版的变更、镜像、退役项和计划摘要 | 新业务包、合作方进出、审批 SQL 和旧客户端包生成仍使用 Node。禁止用离线报告直接激活发布 |
-| P4c | `GenericMcp.Release <临时账本路径>` 从标准输入读取单个 JSON 请求。`migrate / status / propose / platform / begin / reconcile` 在离线链路完成验证，错误批准被拒绝。演练清空临时目录前交叉读取两份账本，比对计划、补丁、未决与生效状态 | 补齐故障中断、竞争与备份恢复演练。没有切换现用写入方。正式切换前须清空未决或完成受控对账 |
+| P4c | `GenericMcp.Release <临时账本路径>` 从标准输入读取单个 JSON 请求。`migrate / status / propose / platform / begin / reconcile` 在离线链路完成验证，错误批准被拒绝。演练清空临时目录前交叉读取两份账本，比对计划、补丁、未决与生效状态 | 备份副本上两个并发写入者仅一个成功，重新打开后仍能复核未决计划。还需进程中断和正式恢复演练。没有切换现用写入方。正式切换前须清空未决或完成受控对账 |
 | P5 | `Integration.Runner verify ROOT BUILDS FEED [--b15-only]` 只读复核。历史 B15 子集通过，缺少隔离证据的旧样本被两套实现拒绝。`K3s.Runner inspect BUNDLE [APPROVED_HASH]` 对 1 份 F4 正样本和 6 份反例与旧入口一致。`gate [目录]`、`window`、`realm` 分别处理性能、探针日志及实验身份配置 | 完整回执、P0 容器、Phase 1、M0～M4、合作方与生命周期集群驱动和逐用例映射仍待补齐。保留原有 CI 断言。实验配置只经管道传送合成数据，禁止写入公开日志 |
 | P6 | [Test-Retirement.ps1](../tests/migration/Test-Retirement.ps1) 逐组核对已跟踪的候选项目，报告旧文件和潜在调用位置。主解决方案新增 9 个项目，清单覆盖 33 份锁，第三方清单为 NuGet 110 项、npm 367 项 | `-RequireComplete` 在尚有旧入口时必须失败。当前保留 57 个迁移范围内的源文件和 2 个 Catalog npm 清单。逐组完成切换和回退、清理工作流与依赖，最后用无 Python 与无 Node 环境分别验证 |
 
@@ -327,7 +327,22 @@ dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- check-ove
 dotnet run --project tests/GenericMcp.Integration.Runner -c Release --no-build -- rehearse $review --compare-node --compare-python python3
 ```
 
-### 7.2 退出与回退
+### 7.2 采集与独立 F4 导出
+
+在完成主解决方案及示例还原后，执行 `dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- capture`。采集器只运行本仓的 `CatalogSnapshot` 测试。追加 `--evidence <目录>` 时，仅导入注册的业务快照，限制文件大小并核对合作方摘要，不运行外部项目。输出写入单独的 `artifacts/catalog/run-<标识>` 目录，使用 `report-dotnet.json`，不会覆盖 Node 基线。两条路径均在 PATH 不含 Python、Node 的环境验证通过。
+
+以下命令从仓库根目录执行，输入由平台方独立提供。`$approved` 为已通过审核的业务数据摘要。`$destination` 必须是现有父目录下的新目录。首次复核在构建前执行，后续复核在未修改的原导出上执行。编译、还原和演练使用工作副本，防止额外文件改变复核结果。
+
+```powershell
+$runner = 'tests/GenericMcp.K3s.Runner/bin/Release/net10.0/GenericMcp.K3s.Runner.dll'
+$stageHash = dotnet $runner stage $bundle --approved $approved --platform $locks --evidence $snapshots --destination $destination
+if ($LASTEXITCODE -ne 0) { throw '导出失败' }
+dotnet $runner verify-stage $destination $stageHash
+```
+
+导出从 `git archive HEAD` 获取平台工具源码与配置，按原始字节复制受检业务 JSON，合并隔离配置及锁定信息。`source.json` 绑定平台提交、业务批准摘要和目录内容。将 `$stageHash` 留在受控目录外部，复核时不能从待验目录重新计算并自行批准。该格式仅供 .NET 离线复核，不交给 Python 的 `lifecycle.py run`。已验证独立还原、基线、单工具和双单元登记、额外文件与清单重写拒绝。集群执行、清理和回退仍按原流程。
+
+### 7.3 退出与回退
 
 1. 对照 [Inventory.csv](../tests/migration/Inventory.csv) 确认责任人与每个消费方。先在隔离环境验证候选、故障与回退，保存第 5.2 节要求的脱敏证据。
 2. 切换前固定制品与环境。账本停止写入并核对 `status`，任何未决记录先以真实观测对账。部署状态不明时，禁止重新执行写命令。

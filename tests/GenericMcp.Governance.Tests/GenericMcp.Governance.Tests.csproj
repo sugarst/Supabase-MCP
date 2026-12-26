@@ -11,6 +11,8 @@
     <Using Include="Xunit" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="../../catalog/registry.schema.json;../../catalog/phase2-readonly.json"
+          Link="catalog/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../tools/GenericMcp.Release/GenericMcp.Release.csproj" />
     <ProjectReference Include="../../tools/GenericMcp.Catalog/GenericMcp.Catalog.csproj" />
   </ItemGroup>

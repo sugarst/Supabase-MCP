@@ -16,10 +16,16 @@ internal static class FrozenProfile
     {
         Catalog.Baseline(evidence,false);
         var registry = Read("catalog/phase2-readonly.json");
+        Registry.Validate(registry);
         var services = registry.Obj("services");
         var tools = registry.Items("tools").ToDictionary(t=>t.Text("publicName"));
         var client = Read(Release+"workbuddy.json");
         var files = Read(Release+"manifest.json");
+        Require(Catalog.Hash(File.ReadAllBytes(Release+"manifest.json"))==
+            "6c08c7edfac5e8571b5904768049e8e259ea8e09ebf4c3e718eba743039c5665","unexpected frozen release");
+        Require(Directory.EnumerateFileSystemEntries(Release).Select(Path.GetFileName).Order(StringComparer.Ordinal)
+            .SequenceEqual(files.Obj("sha256").Select(p=>p.Key).Append("manifest.json").Order(StringComparer.Ordinal)),
+            "unexpected frozen release files");
         var digest = Digest(registry);
         Require(Catalog.Hash(File.ReadAllBytes("catalog/registry.schema.json"))==
             "0a1a65c01ed71840258ac2bc39779616a1e63609040884bcdca1d0e4a6d3f735","unreviewed schema change");

@@ -12,6 +12,7 @@ internal sealed class Lifecycle(string directory)
     private static readonly HashSet<string> Reserved = new(("generic gateway delegation entry cleanup routes nginx route policies kustomization " +
         "postgrest edge constructor order inventory client db auth api adapter kc router relay").Split(' '));
     private readonly JsonObject hashes = new();
+    internal Dictionary<string,byte[]> Members { get; } = new(StringComparer.Ordinal);
     private static bool Match(string text,string pattern) => Regex.IsMatch(text,@"\A(?:"+pattern+@")\z");
     private static void Fields(JsonObject obj,string fields) =>
         Require(obj.Select(p=>p.Key).ToHashSet().SetEquals(fields.Split(' ')),"unexpected fields");
@@ -21,6 +22,7 @@ internal sealed class Lifecycle(string directory)
         var info = new FileInfo(Path.Combine(directory,file));
         Require(info.Exists && info.LinkTarget==null && info.Length<=1048576,"invalid bundle member");
         var bytes=File.ReadAllBytes(info.FullName);
+        Members.Add(file,bytes);
         hashes.Add(file,Convert.ToHexStringLower(SHA256.HashData(bytes)));
         return Parse(new UTF8Encoding(false,true).GetString(bytes));
     }

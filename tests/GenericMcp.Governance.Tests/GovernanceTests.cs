@@ -4,6 +4,51 @@ using static Canonical;
 
 public sealed class GovernanceTests
 {
+    [Theory]
+    [InlineData("write")]
+    [InlineData("extra")]
+    [InlineData("scope")]
+    [InlineData("argument")]
+    [InlineData("missing")]
+    public void RejectsInvalidRegistry(string mutation)
+    {
+        var schema=Read(Path.Combine(AppContext.BaseDirectory,"catalog","registry.schema.json"));
+        var data=Read(Path.Combine(AppContext.BaseDirectory,"catalog","phase2-readonly.json"));
+        Assert.True(Registry.Accepts(schema,schema,data));
+        var first=data.Items("tools").First();
+        switch (mutation)
+        {
+            case "write": first.Obj("sdk").Obj("annotations")["readOnlyHint"]=false; break;
+            case "extra": first["newProperty"]=1; break;
+            case "scope": data["entryScope"]="bad scope"; break;
+            case "argument": first.Obj("sample").Obj("arguments")["bad name"]=true; break;
+            case "missing": data["tools"]!.AsArray().RemoveAt(0); break;
+        }
+        Assert.False(Registry.Accepts(schema,schema,data));
+    }
+
+    [Fact]
+    public void EvidenceImportOnlyCopiesApprovedSnapshotBytes()
+    {
+        var box=Directory.CreateTempSubdirectory();
+        try
+        {
+            var source=box.CreateSubdirectory("source").FullName;
+            var target=box.CreateSubdirectory("target").FullName;
+            var file=Path.Combine(source,"test.json");
+            File.WriteAllText(file,"{}");
+            var digest=Catalog.Hash(File.ReadAllBytes(file));
+            Assert.Throws<InvalidDataException>(()=>Capture.Import(source,target,"../source/test",digest));
+            Assert.Throws<InvalidDataException>(()=>Capture.Import(source,target,"test",new string('f',64)));
+            Capture.Import(source,target,"test",digest);
+            Assert.Equal(File.ReadAllBytes(file),File.ReadAllBytes(Path.Combine(target,"test.json")));
+            Assert.Throws<IOException>(()=>Capture.Import(source,target,"test",digest));
+            File.WriteAllText(file,"""{"duplicate":1,"duplicate":2}""");
+            Assert.Throws<JsonException>(()=>Capture.Import(source,target,"test",null));
+        }
+        finally { box.Delete(true); }
+    }
+
     [Fact]
     public void ChangesPropagateToDelegatedToolsAndResources()
     {
