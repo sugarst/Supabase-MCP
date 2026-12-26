@@ -29,6 +29,8 @@ dotnet test GenericMcp.slnx -c Release --no-restore
 
 The development k3s gateway now uses .NET 10 delegation with PostgreSQL-backed sessions. Sign in to `mcp-pilot` using the `desktop` client and PKCE S256. Link your Supabase account via `POST /pilot/link` and use the same access token for `/mcp`. The development gateway supports token rotation for the same Keycloak session with a 30-minute idle timeout and an eight-hour binding limit. The optional local WorkBuddy connector renews tokens on demand. The `master` realm is for platform administration. See the [access and login guide](docs/access.md), [isolated k3s walkthrough](docs/第二阶段增强-k3s隔离验证与交付.md) and [functional acceptance report](docs/第二阶段增强-功能闭环验收.md). The live gateway remains read-only. The [30-minute report](docs/第二阶段增强-30分钟压测报告.md) covers an earlier build.
 
+A Windows x64 self-contained WorkBuddy candidate is available for testing. Build it with `./tools/GenericMcp.WorkBuddy/Publish.ps1`, extract the ZIP and run `GenericMcp.WorkBuddy.exe --check-policy`. It targets the frozen read-only profile. Keep the approved connector for normal use until browser login and rollback have been verified. See the [migration checklist](docs/Python和Node.js技术栈统一迁移到.NET10技术方案.md).
+
 The [frozen read-only catalog](catalog/phase2-readonly.json) covers seven Generic tools and one Order tool. CI compares both SDKs, the delegation rules, the gateway and the WorkBuddy client against this baseline. See the [local verification guide in Chinese](docs/Generic-MCP-只读工具契约与差异检查.md). The catalog does not grant runtime access.
 
 ## Connect a Supabase project

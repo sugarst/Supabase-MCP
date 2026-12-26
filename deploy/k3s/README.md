@@ -31,6 +31,8 @@ python deploy/k3s/provision.py --kubeconfig $kubeconfig database
 
 [provision.py](provision.py) 通过标准输入创建 Secret 并执行 [unified.sql](unified.sql)。它将 006、007、[009](../../docs/migrations/009_tool_rbac.sql) 展开到同一个事务内，先校验原只读库，再创建独立登录 `mcp_gateway`、安装查询与确认函数、角色表和限制性 RLS，保留 `public.orders` 的只读白名单。**只能运行一次**，已有 Secret 时跳过 `secret`。数据库操作失败会回滚，校验前置条件后可复用原 Secret 重试。不要直接运行模板或在 009 后重跑 006、007。历史扩展库不参与迁移。
 
+**隔离验收入口**。在仓库根目录执行 `dotnet run --file deploy/k3s/Provision.cs -- --kubeconfig $kubeconfig secret`，另两步分别将末尾参数换成 `database`、`storage`。先确认配置指向获批的一次性环境。每次初始化只能选一套工具执行。遇到超时或部分写入，先核对 Secret、数据库事务和桶策略状态，禁止直接改用另一套入口重试。无集群回归用 `./tests/migration/Test-Deployment.ps1`。
+
 新环境需另行创建私有桶 `mcp-extended`、检查只读函数 `hello`。首次为该桶安装 [Storage 策略](storage.sql) 时执行 `python deploy/k3s/provision.py --kubeconfig $kubeconfig storage`。本集群复用已有桶及策略，不能重复执行。008 是隔离示例。
 
 ## 角色授权与撤销

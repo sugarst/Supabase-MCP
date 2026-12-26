@@ -1,8 +1,8 @@
 # Python 和 Node.js 技术栈统一迁移到 .NET 10 技术方案
 
-**修订稿 v1.1 · P0、P1 分开记录实施与验收，P2～P6 尚未实施**
+**修订稿 v1.2 · P0、P1 已交付，P2～P5 处于对照验收阶段，P6 保留兼容入口**
 
-适用对象为平台、工具链、测试、发布与文档站点维护团队。盘点基线为 [main 92ad0c9](https://github.com/sugarst/Supabase-MCP/commit/92ad0c9a639b6864897c206cb26cbef5abb40bdb)（PR #13）。基线描述迁移前的仓库。以第 4 节的逐项验收结果判定能否退役旧工具，其他阶段的目标路径与命令仍为规划。
+适用对象为平台、工具链、测试、发布与文档站点维护团队。盘点基线为 [main 92ad0c9](https://github.com/sugarst/Supabase-MCP/commit/92ad0c9a639b6864897c206cb26cbef5abb40bdb)（PR #13）。基线描述迁移前的仓库。以第 4 节的逐项验收结果判定能否退役旧工具，已落地的入口、证据与缺口见第 6、7 节。
 
 ## 1. 决策摘要
 
@@ -29,7 +29,7 @@
 ### 1.2 复审修订与首期交付边界
 
 - **SDK 选择**。根目录的 SDK 约束影响所有子目录和从仓库启动的命令。与现有容器 SDK 对齐，验证 .NET 10 与 11 并存时仍使用 10。根目录配置不会自动复制到容器和独立模板，保留它们各自的版本策略。
-- **依赖输入**。基线有 21 个纳入范围的 C# 项目和 21 个对应锁文件。旧工具仅遍历已有锁文件，漏掉一个只有重复依赖的项目时 CSV 可能不变。新入口按项目检查锁文件、还原结果和 nuspec，保留五个扫描目录及两份 npm 锁。`templates/packages.lock.json` 当前没有包，后续若引入依赖必须显式调整范围。当前实际 103 组 NuGet 记录中，78 组声明 MIT，另有 1 组使用 MIT URL。
+- **依赖输入**。基线有 21 个纳入范围的 C# 项目和 21 个对应锁文件。旧工具仅遍历已有锁文件，漏掉一个只有重复依赖的项目时 CSV 可能不变。新入口按项目检查锁文件、还原结果和 nuspec，保留五个扫描目录及两份 npm 锁。`templates/packages.lock.json` 当前没有包，后续若引入依赖必须显式调整范围。基线 103 组 NuGet 记录中，78 组声明 MIT，另有 1 组使用 MIT URL。
 - **Git 语义**。默认检查整个索引里的文件快照，覆盖未修改的已跟踪文件，不读取未暂存内容。历史模式要求完整克隆，遍历所有本地引用可达对象。合成样本只比较脱敏汇总、位置和退出码，不在公共 CI 输出真实历史。保留 Gitleaks 独立检查。
 - **阶段依赖**。P0 先冻结全部脚本归属、调用方、成功与失败场景，自动执行 P1 的样本。集群、发布、桌面和浏览器证据按各阶段的环境收集，不在 P0 提前执行写操作。后续阶段切换前必须补齐各自的实测基线。
 - **退出条件**。P1 交付新入口和 CI 对比，保留 Python 原实现作为过渡期参照。只有在原始输入相同且有效时才要求字节一致。新增的缺失输入拒绝属于有意收紧，在样本中单独标明。首期不删除 Python 依赖，也不变更 Node 运行边界。
@@ -40,7 +40,7 @@
 
 ### 2.1 采用 File-based Apps 的 4 个入口
 
-| 现有入口 | 拟建入口 | 保留的行为与边界 |
+| 现有入口 | .NET 入口 | 保留的行为与边界 |
 |---|---|---|
 | [tools/licenses.py](https://github.com/sugarst/Supabase-MCP/blob/92ad0c9a639b6864897c206cb26cbef5abb40bdb/tools/licenses.py) | `tools/scripts/Licenses.cs` | 离线读取还原结果和 npm 锁文件，排序、去重，向标准输出写 CSV。不得在工具内部自动还原 |
 | [tools/review-history.py](https://github.com/sugarst/Supabase-MCP/blob/92ad0c9a639b6864897c206cb26cbef5abb40bdb/tools/review-history.py) | `tools/scripts/ReviewHistory.cs` | 保留默认完整索引检查、`--history`、`--locations`、`--pattern-file`、脱敏汇总及退出码。CI 的独立 Gitleaks 作业继续保留 |
@@ -53,11 +53,12 @@
 
 所有新增正式项目使用 `net10.0`，按目录加入 [GenericMcp.slnx](../GenericMcp.slnx)。独立项目指拥有自己的 `.csproj` 和测试边界，可单独构建或调用。无需拆分 Git 仓库。解决方案只使用 `.slnx`，保留两个业务示例及模板的独立解决方案。
 
-| 拟建项目 | 来源和职责 | 交付形式 |
+| 独立项目 | 来源和职责 | 交付形式 |
 |---|---|---|
 | `tools/GenericMcp.WorkBuddy` | `tools/workbuddy/Start-WorkBuddy.ps1` 中的登录流程、`discover.mjs`、`relay.mjs` 和 `oauth.mjs` 的桌面逻辑 | Kestrel 回环代理，首批 `win-x64` 自包含发布。保留可选的薄 PowerShell 启动入口 |
 | `tools/GenericMcp.Catalog` | 同目录中的 13 个非测试模块，覆盖采集、模式校验、基线、清单编译、业务组合、交付、隔离、渲染和演练 | CLI 与可单测的内部模块。与原 npm 包短期同目录共存，排除 `node_modules` 和临时产物 |
 | `tools/GenericMcp.Release` | [business_release.py](https://github.com/sugarst/Supabase-MCP/blob/92ad0c9a639b6864897c206cb26cbef5abb40bdb/tools/business_release.py) 的请求协议、计划、审批和 SQLite 账本 | 受控 CLI，独立于 Catalog，不引用业务程序集，不持有集群或仓库发布凭据 |
+| `tools/GenericMcp.Governance` | 共享严格 JSON、摘要、B15 容量和现场观测校验，供 Catalog、Release 及验收程序使用 | 类库，不提供新的运维命令 |
 | `tests/GenericMcp.Integration.Runner` | `tests/p0/{prepare,cluster,boundary,routes,sentinels}.py`、`tests/phase1/run.mjs`、`tests/phase2/{rehearse_implementations,verify_governed}.py` | 分子命令提供环境准备、容器编排、无集群演练和回执复核。将有副作用的操作与默认测试分开 |
 | `tests/GenericMcp.K3s.Runner` | `tests/k3s` 下的 `lab.py`、`m0.py` 至 `m4.py`、`business_policy.py`、`business_rollout.py`、`governed.py`、`partner.py`、`lifecycle.py`、`lifecycle_contract.py`、`lifecycle_run.py`、`lifecycle_concurrency.py` | 14 个 Python 模块按实验环境、认证、业务治理和生命周期分组，提供显式调用的隔离验收程序 |
 | `tests/GenericMcp.Governance.Tests` | `tests/governance/{test_business_release,test_platform,test_release,test_tool_units}.py`，以及 Catalog 的 `catalog.test.mjs`、`business.test.mjs`、`delivery.test.mjs`、`partners.test.mjs` | xUnit，验证平台边界、目录产物、交付、账本状态和发布约束 |
@@ -103,7 +104,7 @@
 - 按源文件位置或显式仓库根定位输入，避免使用编译缓存目录定位数据。从根目录和子目录调用时保持结果一致，测试含空格及中文的路径。先验证冷缓存，再验证重复运行和并发运行。记录启动时间，频繁调用的循环内部不得逐次执行 `dotnet run`。
 - 标准输出只放契约约定的数据，诊断写入标准错误。CSV 明确 UTF-8 无 BOM、LF、字段转义与末尾换行。验证首次启动时 SDK 和构建日志不会污染输出，必要时提供显式输出文件参数。使用参数数组调用外部工具，规定工作目录、超时、取消与失败传播。
 
-P1 的前两个入口在仓库根目录运行。最后一条是 P2 规划，暂不可执行。
+在仓库根目录运行。第三条需站点依赖和 Docker，只在独立检出目录准备候选。P2 两个入口通过 `#:include ../Command.cs` 引入进程执行和超时处理，分发源码时保留 `deploy` 相对目录。
 
 ```sh
 dotnet run --file tools/scripts/Licenses.cs
@@ -277,7 +278,7 @@ MCP_DOCS_GATEWAY=1 npm --prefix site test
 
 ## 6. P0 和 P1 本地实施记录
 
-**状态**。两阶段均已提供可执行入口与回归测试。勾选项表示本地证据已具备。GitHub 托管运行器的结果待分支提交并触发工作流后记录，不能据此删除 Python 对照程序。
+**状态**。两阶段均已提供可执行入口与回归测试。勾选项表示本地证据已具备。GitHub 托管运行器结果待 PR 或手动工作流触发后记录，不能据此删除 Python 对照程序。
 
 | 项目 | 可复现入口与结果 |
 |---|---|
@@ -298,3 +299,36 @@ dotnet run --file tools/scripts/ReviewHistory.cs -- --locations
 ```
 
 原始 CSV 与 Git 输出协议保留。`--history` 需要完整克隆，本地标记路径以执行目录为准。仅在私有环境查看具体复核位置。出现未解释的差异时暂停切换，恢复 `python3 tools/licenses.py` 和 `python3 tools/review-history.py` 的原调用，保留比对结果，禁止用新结果覆盖已批准的清单。
+
+## 7. P2～P6 过渡期运行手册
+
+**切换状态**。本轮只将独立业务消费者和预览兼容性脚本的 `baseline --business-only` 改到 .NET。其余发布、桌面登录和集群操作仍以原批准流程为准。任何一次演练都不得将两个版本同时指向同一写入目标。开发者在根目录按第 5.1 节还原并构建 Release，再运行下表命令。不能把本地模拟和旧回执复核计入新环境验收。
+
+| 阶段 | 可执行内容及本地证据 | 仍需完成 |
+|---|---|---|
+| P2 | [Test-Deployment.ps1](../tests/migration/Test-Deployment.ps1) 在 Windows 和断网 Linux 容器用合成样本覆盖 Secret 已存在、SQL 展开、事务边界、Storage、错误脱敏、OCI 摘要、源站端口及审批漂移。另在真实本地 OCI 归档副本上绑定合成目标，.NET 与 Python 计算的候选版本一致。`Release.cs inspect` 只核对现有候选 | 补齐完整外部命令失败与取消测试。在一次性数据库验证初始化，独立执行站点构建、服务端预检、Harbor 上传、滚动、在线验证和恢复 |
+| P3 | [Publish.ps1](../tools/GenericMcp.WorkBuddy/Publish.ps1) 写入 `artifacts/workbuddy/<唯一目录>`。Windows 解包核对 SHA-256，限制 PATH 后运行 `--check-policy`，篡改策略应失败。回环测试覆盖自动发现、刷新、重试和拒绝 | 仅绑定 `phase2-readonly-v1`。在干净 Windows x64 上完成两种真实登录、退出、原生客户端与 PAT 验收，批准 ZIP 摘要及回退包后才能替换旧交付路径 |
+| P4a | `check` 校验冻结输入和 SDK 快照，`baseline` 校验业务基线，`check-overlays` 校验 shadow 与 enforce。已与现有报告对照并跑通独立 Order、Inventory 的临时目录验证 | 补齐完整 schema、异常输入和候选编译的等价测试。不能将冻结档案的哈希检查当成源文件重新编译 |
+| P4b | `verify-bundle DIR SHA256` 校验归档。`implementation REQUEST [APPROVED]` 调用本地 `kubectl kustomize`，核对渲染前后的清单、服务和 B15 约束。演练复算业务 4 版与仅库存 3 版的变更、镜像、退役项和计划摘要 | 新业务包、合作方进出、审批 SQL 和旧客户端包生成仍使用 Node。禁止用离线报告直接激活发布 |
+| P4c | `GenericMcp.Release <临时账本路径>` 从标准输入读取单个 JSON 请求。`migrate / status / propose / platform / begin / reconcile` 在离线链路完成验证，错误批准被拒绝。演练清空临时目录前交叉读取两份账本，比对计划、补丁、未决与生效状态 | 补齐故障中断、竞争与备份恢复演练。没有切换现用写入方。正式切换前须清空未决或完成受控对账 |
+| P5 | `Integration.Runner verify ROOT BUILDS FEED [--b15-only]` 只读复核。历史 B15 子集通过，缺少隔离证据的旧样本被两套实现拒绝。`K3s.Runner inspect BUNDLE [APPROVED_HASH]` 对 1 份 F4 正样本和 6 份反例与旧入口一致。`gate [目录]`、`window`、`realm` 分别处理性能、探针日志及实验身份配置 | 完整回执、P0 容器、Phase 1、M0～M4、合作方与生命周期集群驱动和逐用例映射仍待补齐。保留原有 CI 断言。实验配置只经管道传送合成数据，禁止写入公开日志 |
+| P6 | [Test-Retirement.ps1](../tests/migration/Test-Retirement.ps1) 逐组核对已跟踪的候选项目，报告旧文件和潜在调用位置。主解决方案新增 9 个项目，清单覆盖 33 份锁，第三方清单为 NuGet 110 项、npm 367 项 | `-RequireComplete` 在尚有旧入口时必须失败。当前保留 57 个迁移范围内的源文件和 2 个 Catalog npm 清单。逐组完成切换和回退、清理工作流与依赖，最后用无 Python 与无 Node 环境分别验证 |
+
+### 7.1 离线对照
+
+按 CI 准备 `MCP_CATALOG_OUTPUT` 中的 SDK 快照、`report.json` 及一次 `rehearse.mjs` 的输出。以下命令使用 PowerShell，`$review` 是本次演练生成的唯一 `review.json` 路径。不要混用多次运行的证据。去掉 `--compare-node --compare-python python3` 时，演练读取已有归档，仅依赖 .NET 和本地 Kustomize 渲染。这里的 `check --compare-node` 读取同一目录的既有 Node 报告，不启动 Node。
+
+```powershell
+./tests/migration/Test-Deployment.ps1
+./tests/migration/Test-Retirement.ps1
+dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- check $env:MCP_CATALOG_OUTPUT --compare-node
+dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- baseline
+dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- check-overlays
+dotnet run --project tests/GenericMcp.Integration.Runner -c Release --no-build -- rehearse $review --compare-node --compare-python python3
+```
+
+### 7.2 退出与回退
+
+1. 对照 [Inventory.csv](../tests/migration/Inventory.csv) 确认责任人与每个消费方。先在隔离环境验证候选、故障与回退，保存第 5.2 节要求的脱敏证据。
+2. 切换前固定制品与环境。账本停止写入并核对 `status`，任何未决记录先以真实观测对账。部署状态不明时，禁止重新执行写命令。
+3. 按组移除无调用方的旧源码和安装步骤，同步更新脚本清单、包锁检查和许可证范围。完成残留检查后仍要人工核对动态构造的命令、历史包支持期和真实验收记录。只有全部满足第 4 节条件，才可关闭迁移。

@@ -1,0 +1,183 @@
+using System.Diagnostics;
+using System.Text.Json.Nodes;
+using static Canonical;
+
+// Only use synthetic review data. No operation accepts an operator database or deploys a resource.
+if (args is ["verify", _, _, _] or ["verify", _, _, _, "--b15-only"])
+{
+    try { Console.WriteLine(Encode(Receipts.Verify(args[1],args[2],args[3],args.Length==5))); return 0; }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine(error is InvalidDataException ? error.Message : "Incomplete or invalid governance evidence");
+        return 1;
+    }
+}
+if (args is not (["rehearse", _] or ["rehearse", _, "--compare-node"] or ["rehearse", _, "--compare-node", "--compare-python", _]))
+{
+    Console.Error.WriteLine("Usage: GenericMcp.Integration.Runner rehearse review.json [--compare-node [--compare-python PYTHON]] | verify ROOT BUILDS FEED [--b15-only]");
+    return 2;
+}
+var file = Path.GetFullPath(args[1]);
+var report = Read(file);
+Delivery.Review(file,report);
+var temp = Directory.CreateTempSubdirectory("mcp-rehearsal-");
+try
+{
+    var db = Path.Combine(temp.FullName,"trial.db");
+    var old = Path.Combine(temp.FullName,"legacy.db");
+    using var ledger = new Ledger(db);
+    var images = new[]{"a","b"}.Select(k => "registry.example.invalid/mcp/order@sha256:" + Digest(k)).ToArray();
+    JsonObject? live = null;
+    foreach (var stage in report.Obj("profiles").Items("business"))
+    {
+        var original = stage.Obj("plan");
+        var record = original.Obj("record");
+        int revision = record.Number("revision");
+        var sdk = new JsonObject();
+        foreach (var workload in original.Obj("identity").Items("workloads"))
+        {
+            var name = workload.Text("name");
+            sdk.Add(name,Digest(name));
+        }
+        var request = new JsonObject
+        {
+            ["directory"]=Path.Combine(Path.GetDirectoryName(file)!,"business",$"r{revision}"),
+            ["manifest"]=record.Text("manifestSha256"), ["environment"]=record.Text("environment"),
+            ["epoch"]=revision, ["sdk"]=sdk
+        };
+        var initial = await Render(request);
+        var archive = initial.Obj("state");
+        Require(archive.Text("active") == record.Text("policySha256"),"policy digest drift");
+        JsonObject Run(string action, JsonObject input)
+        {
+            input.Add("action",action);
+            input.Add("observed",live!["state"]!.DeepClone());
+            input.Add("objects",live["objects"]!.DeepClone());
+            var result = ledger.Run(input);
+            // Exercise the public protocols on separate journals. Cross-read the committed
+            // states after every transition, including the unresolved pending interval.
+            if (args.Length == 5)
+            {
+                Require(JsonNode.DeepEquals(result,Legacy(old,input)),action+" disagrees with Python");
+                var status = new JsonObject { ["action"]="status" };
+                var head = ledger.Run(status);
+                using var reader = new Ledger(old);
+                Require(JsonNode.DeepEquals(head,reader.Run(status)) && JsonNode.DeepEquals(head,Legacy(db,status)),
+                    "journal read-back disagreement");
+            }
+            return result;
+        }
+        async Task Apply(JsonObject proposed)
+        {
+            var plan = proposed.Obj("plan");
+            var begin = new JsonObject { ["plan"]=plan.DeepClone(), ["approval"]="offline-rehearsal", ["approvedId"]=proposed.Text("id") };
+            if (plan.Text("kind") == "platform") begin["candidateObjects"] = initial["objects"]!.DeepClone();
+            else
+            {
+                // Offline Kustomize output has no Kubernetes-assigned metadata. Supply it on a
+                // detached snapshot so the public begin command can exercise patch preconditions.
+                live = live!.DeepClone().AsObject();
+                var deployment = live.Items("objects").Single(o => o.Text("kind")=="Deployment" && o.Obj("metadata").Text("name")=="order");
+                deployment.Obj("metadata")["uid"] = "offline-order";
+                deployment.Obj("metadata")["resourceVersion"] = plan.Number("seq").ToString();
+                begin["deployment"] = deployment.DeepClone();
+            }
+            var wrong = begin.DeepClone().AsObject();
+            wrong["approvedId"]=Digest("not-approved");
+            try
+            {
+                Run("begin",wrong);
+                throw new InvalidOperationException("accepted wrong approval");
+            }
+            catch (InvalidDataException e) when (e.Message=="approval or plan mismatch") { }
+            var approved = Run("begin",begin);
+            Require((approved["patch"] == null) == (plan.Text("kind")=="platform"),"unexpected patch");
+            Require(Run("reconcile",new() { ["id"]=approved.Text("id") }).Text("status")=="not-applied","pending state");
+            live = await Render(request,approved.Obj("after"));
+            Require(Run("reconcile",new(){ ["id"]=approved.Text("id"), ["receipt"]=live.Text("renderedSha256") }).Text("status")=="active","receipt");
+        }
+
+        if (revision == 1)
+        {
+            live = initial;
+            Run("migrate",new() { ["approval"]="offline-rehearsal" });
+            foreach (int index in new[]{0,1,0})
+            {
+                var candidate = new JsonObject { ["service"]="order", ["image"]=images[index], ["commit"]=report.Text("sourceBase"),
+                    ["version"]=index.ToString(), ["evidence"]=Digest(images[index]) };
+                if (ledger.Run(new() { ["action"]="status" }).Obj("active").Number("seq")==3) candidate["rollback"]=2;
+                await Apply(Run("propose", new() { ["candidate"]=candidate }));
+            }
+            Require(ledger.Run(new(){["action"]="status"}).Obj("active").Number("seq")==4 && live.Obj("state").Number("epoch")==1,"rollback failed");
+        }
+        else
+        {
+            Require(live!=null,"missing first revision");
+            await Apply(Run("platform",new()
+            {
+                ["candidate"]=new JsonObject { ["candidate"]=archive.DeepClone(), ["evidence"]=original.Text("planSha256") },
+                ["candidateObjects"]=initial["objects"]!.DeepClone()
+            }));
+        }
+        var state = live!.Obj("state");
+        Require(state.Obj("services").Obj("order").Text("image")==images[0] &&
+            state.Obj("services").Select(x=>x.Key).ToHashSet().SetEquals(sdk.Select(x=>x.Key)) &&
+            state.Text("manifest")==request.Text("manifest"),"composition mismatch");
+        Require(JsonNode.DeepEquals(await Render(request),initial),"archived bundle mutated");
+        Console.WriteLine($"PASS revision {revision} sequence {ledger.Run(new(){["action"]="status"}).Obj("active").Number("seq")}");
+    }
+    Require(live != null, "missing review stages");
+    return 0;
+}
+finally { temp.Delete(true); }
+
+JsonObject Legacy(string path, JsonObject input)
+{
+    var info = new ProcessStartInfo(args[4])
+    {
+        RedirectStandardInput=true, RedirectStandardOutput=true, UseShellExecute=false,
+        StandardInputEncoding=new System.Text.UTF8Encoding(false)
+    };
+    info.ArgumentList.Add("-X");
+    info.ArgumentList.Add("utf8");
+    info.ArgumentList.Add(Path.GetFullPath("tools/business_release.py"));
+    info.ArgumentList.Add(path);
+    using var process = Process.Start(info)!;
+    var output = process.StandardOutput.ReadToEndAsync();
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    try
+    {
+        process.StandardInput.WriteAsync(Encode(input).AsMemory(),timeout.Token).GetAwaiter().GetResult();
+        process.StandardInput.Close();
+        process.WaitForExitAsync(timeout.Token).GetAwaiter().GetResult();
+    }
+    catch (OperationCanceledException) { process.Kill(true); throw; }
+    Require(process.ExitCode==0,"legacy journal comparison failed");
+    return Parse(output.GetAwaiter().GetResult());
+}
+
+async Task<JsonObject> Render(JsonObject input, JsonObject? approved=null)
+{
+    var rendered = Catalog.Implementation(input,approved);
+    if (args.Length == 2) return rendered;
+    // During transition the existing offline renderer remains the independent comparison source.
+    var info = new ProcessStartInfo("node") { RedirectStandardOutput=true, UseShellExecute=false };
+    info.ArgumentList.Add(Path.GetFullPath("tools/GenericMcp.Catalog/implementation.mjs"));
+    foreach (var (name, data) in new[] { ("request.json",input), ("approved.json",approved) })
+    {
+        if (data == null) continue;
+        var path = Path.Combine(temp.FullName,name);
+        File.WriteAllText(path,Encode(data));
+        info.ArgumentList.Add(path);
+    }
+    using var process = Process.Start(info)!;
+    var stdout = process.StandardOutput.ReadToEndAsync();
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+    try { await process.WaitForExitAsync(timeout.Token); }
+    catch (OperationCanceledException) { process.Kill(true); throw; }
+    Require(process.ExitCode==0,"renderer failed");
+    var result = Parse(await stdout);
+    Observation.Live(result.Obj("state"),result["objects"]!.AsArray());
+    Require(JsonNode.DeepEquals(rendered,result),"C# and Node renderers disagree");
+    return rendered;
+}

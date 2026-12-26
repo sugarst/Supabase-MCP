@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="GenericMcp.K3s.Tests" />
+    <ProjectReference Include="../../tools/GenericMcp.Governance/GenericMcp.Governance.csproj" />
+  </ItemGroup>
+</Project>

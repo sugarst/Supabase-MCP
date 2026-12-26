@@ -57,7 +57,10 @@ try {
         dotnet build "samples/$name/$name.slnx" -c Release --no-restore --no-incremental -warnaserror
         dotnet test "samples/$name/$name.slnx" -c Release --no-restore --no-build
     }
-    node "$root/tools/GenericMcp.Catalog/baseline.mjs" --business-only "$box/baseline" "$box/binary" "$box/recompiled"
+    Push-Location $root
+    try {
+        dotnet run --project tools/GenericMcp.Catalog -c Release --no-restore -- baseline --business-only "$box/baseline" "$box/binary" "$box/recompiled"
+    } finally { Pop-Location }
     Write-Output "PASS F1 source and binary compatibility with frozen observations"
 } finally {
     Pop-Location
