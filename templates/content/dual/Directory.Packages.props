@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="GenericMcp.Business.Hosting" Version="[1.0.0-preview.2]" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="[2.5.0]" />
+    <PackageVersion Include="GenericMcp.Business.Sdk" Version="[1.0.0-preview.1]" />
+    <PackageVersion Include="GenericMcp.Business.Analyzers" Version="[1.0.0-preview.1]" />
+    <PackageVersion Include="GenericMcp.Business.Testing" Version="[1.0.0-preview.1]" />
+    <PackageVersion Include="coverlet.collector" Version="10.1.1" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
+    <PackageVersion Include="xunit.v3.mtp-off" Version="4.0.4" />
+  </ItemGroup>
+</Project>

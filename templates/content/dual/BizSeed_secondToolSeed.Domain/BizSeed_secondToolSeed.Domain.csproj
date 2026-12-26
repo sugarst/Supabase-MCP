@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="GenericMcp.Business.Analyzers" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

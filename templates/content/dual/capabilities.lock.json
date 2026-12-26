@@ -1,0 +1,22 @@
+{
+  "service": "serviceSeed",
+  "scope": "serviceSeed.check",
+  "tools": [
+    {
+      "name": "firstToolSeed",
+      "target": "firstTargetSeed",
+      "from": "firstKeySeed",
+      "to": "id",
+      "maxCalls": 1,
+      "readOnly": true
+    },
+    {
+      "name": "secondToolSeed",
+      "target": "secondTargetSeed",
+      "from": "secondKeySeed",
+      "to": "id",
+      "maxCalls": 1,
+      "readOnly": true
+    }
+  ]
+}

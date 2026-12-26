@@ -1,0 +1,18 @@
+# BizSeed
+
+服务 `serviceSeed`，作用域 `serviceSeed.check`。先读 SPEC.md、AGENTS.md 和 capabilities.lock.json。此示例只使用合成的 id 与 score，登记前需审核真实投影和规则。不要给模拟环境输入真实数据或凭据。
+
+使用 .NET 10 SDK，将环境变量 MCP_BUSINESS_FEED 设为已批准的包源地址或绝对目录。
+
+```powershell
+dotnet restore BizSeed.slnx
+dotnet build BizSeed.slnx -c Release --no-restore -warnaserror
+dotnet test BizSeed.slnx -c Release --no-build
+dotnet publish BizSeed.Host/BizSeed.Host.csproj -c Release --no-restore -o publish -p:UseAppHost=false
+```
+
+设置 MCP_CATALOG_OUTPUT 到仓外目录后运行测试可得到 serviceSeed.json。首次审核后提交各项目 packages.lock.json，以后使用锁定还原。启用 GitHub 工作流时配置同名包源变量 MCP_BUSINESS_FEED。若有 Dockerfile，从仓根执行 `docker build -t serviceSeed .`，仅复制上述发布目录。
+
+若生成了 development 目录，执行 `dotnet run --project development/BizSeed.LocalHost --launch-profile LocalMock`，使用控制台输出的回环 MCP 地址。用工具的 UUID 参数分别传入 11111111-1111-4111-8111-111111111111 和 22222222-2222-4222-8222-222222222222。生产 Host 由平台注入委托、审计和证书配置，不包含模拟启动入口。
+
+模板回归测试可通过环境变量 `MCP_FIXTURE_SCORE_FIVE` 传入以本地工具名为键、分数 5 的预期结果为值的 JSON 对象。设置时需覆盖全部工具。边界调用不写入固定快照。首次登记时按真实业务替换示例，独立预期由受信测试方提供。

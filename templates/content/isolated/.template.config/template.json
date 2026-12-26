@@ -1,0 +1,183 @@
+{
+  "author": "GenericMcp",
+  "identity": "GenericMcp.Business.isolated",
+  "name": "Business MCP (isolated, read-only)",
+  "shortName": "mcpbiz-isolated",
+  "preferNameDirectory": true,
+  "tags": {
+    "language": "C#",
+    "type": "project"
+  },
+  "sources": [
+    {
+      "exclude": [ "**/.template.config/**", "**/bin/**", "**/obj/**", "**/packages.lock.json" ],
+      "modifiers": [
+        {
+          "condition": "(!docker)",
+          "exclude": [
+            "Dockerfile",
+            ".dockerignore"
+          ]
+        },
+        {
+          "condition": "(ci != \"github\")",
+          "exclude": [
+            ".github/**"
+          ]
+        },
+        {
+          "condition": "(!local-dev)",
+          "exclude": [
+            "development/**"
+          ]
+        }
+      ]
+    }
+  ],
+  "forms": {
+    "name": {
+      "identifier": "replace",
+      "pattern": "\\A(?!(?!(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])\\z)[A-Za-z][A-Za-z0-9_]*\\z)[\\s\\S]*\\z",
+      "replacement": "InvalidTemplateInput"
+    },
+    "logicalservice": {
+      "identifier": "replace",
+      "pattern": "\\A(?![a-z][a-z0-9]{0,18}\\z)[\\s\\S]*\\z",
+      "replacement": "InvalidTemplateInput"
+    },
+    "tool": {
+      "identifier": "replace",
+      "pattern": "\\A(?!(?!.*__)[a-z][a-z0-9_]{0,63}\\z)[\\s\\S]*\\z",
+      "replacement": "InvalidTemplateInput"
+    },
+    "target": {
+      "identifier": "replace",
+      "pattern": "\\A(?!get_[a-z][a-z0-9_]{0,59}\\z)[\\s\\S]*\\z",
+      "replacement": "InvalidTemplateInput"
+    },
+    "key": {
+      "identifier": "replace",
+      "pattern": "\\A(?![a-z][a-zA-Z0-9]{0,63}\\z)[\\s\\S]*\\z",
+      "replacement": "InvalidTemplateInput"
+    }
+  },
+  "symbols": {
+    "safename": {
+      "type": "derived",
+      "valueSource": "name",
+      "valueTransform": "name",
+      "replaces": "BizSeed",
+      "fileRename": "BizSeed"
+    },
+    "logical-service": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "Logical service name, without unit suffix",
+      "isRequired": true
+    },
+    "safelogical-service": {
+      "type": "derived",
+      "valueSource": "logical-service",
+      "valueTransform": "logicalservice",
+      "replaces": "LogicalSeed"
+    },
+    "slot": {
+      "type": "parameter",
+      "datatype": "choice",
+      "choices": [
+        {
+          "choice": "1"
+        },
+        {
+          "choice": "2"
+        }
+      ],
+      "isRequired": true,
+      "description": "Stable unit slot"
+    },
+    "serviceId": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": {
+        "symbols": [
+          {
+            "type": "ref",
+            "value": "safelogical-service"
+          },
+          {
+            "type": "const",
+            "value": "unit"
+          },
+          {
+            "type": "ref",
+            "value": "slot"
+          }
+        ],
+        "separator": ""
+      },
+      "replaces": "serviceSeed"
+    },
+    "tool": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "Local read-only tool name",
+      "defaultValue": "check_record"
+    },
+    "safetool": {
+      "type": "derived",
+      "valueSource": "tool",
+      "valueTransform": "tool",
+      "replaces": "firstToolSeed"
+    },
+    "target": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "Approved Generic MCP lookup",
+      "defaultValue": "get_demo_records"
+    },
+    "safetarget": {
+      "type": "derived",
+      "valueSource": "target",
+      "valueTransform": "target",
+      "replaces": "firstTargetSeed"
+    },
+    "key": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "UUID argument bound to id",
+      "defaultValue": "recordId"
+    },
+    "safekey": {
+      "type": "derived",
+      "valueSource": "key",
+      "valueTransform": "key",
+      "replaces": "firstKeySeed"
+    },
+    "local-dev": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "true",
+      "description": "Include a loopback-only development host"
+    },
+    "docker": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "true",
+      "description": "Include runtime Dockerfile"
+    },
+    "ci": {
+      "type": "parameter",
+      "datatype": "choice",
+      "choices": [
+        {
+          "choice": "none"
+        },
+        {
+          "choice": "github"
+        }
+      ],
+      "defaultValue": "none",
+      "description": "Optional locked build workflow"
+    }
+  }
+}

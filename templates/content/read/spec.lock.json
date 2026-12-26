@@ -1,0 +1,7 @@
+{
+  "specVersion": "1.0",
+  "sdk": "1.0.0-preview.1",
+  "mode": "registration",
+  "verifier": "1.0.0-preview.2",
+  "contract": "serviceSeed.v1"
+}

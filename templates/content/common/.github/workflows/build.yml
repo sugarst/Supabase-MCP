@@ -1,0 +1,21 @@
+name: Verify business MCP
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      MCP_BUSINESS_FEED: ${{ vars.MCP_BUSINESS_FEED }}
+      MCP_CATALOG_OUTPUT: ${{ github.workspace }}/TestResults/observed
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet restore BizSeed.slnx --locked-mode
+      - run: dotnet build BizSeed.slnx -c Release --no-restore -warnaserror
+      - run: dotnet test BizSeed.slnx -c Release --no-build --no-restore
+      - run: dotnet publish BizSeed.Host/BizSeed.Host.csproj -c Release --no-restore -o publish -p:UseAppHost=false

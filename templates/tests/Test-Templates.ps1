@@ -1,0 +1,163 @@
+# Consume only the packed artifact. No platform project references or repository-scoped NuGet cache.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Feed,
+    [Parameter(Mandatory)][string]$HostLock
+)
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$Feed = (Resolve-Path -LiteralPath $Feed).Path
+$expected = (Get-Content -LiteralPath $HostLock -Raw | ConvertFrom-Json -AsHashtable).dependencies.'net10.0'
+$package = Join-Path $Feed 'GenericMcp.Business.Templates.1.0.0-preview.2.nupkg'
+$box = [IO.Directory]::CreateTempSubdirectory('mcp-templates-').FullName
+$prior = @{}
+foreach ($key in 'DOTNET_CLI_HOME','MCP_BUSINESS_FEED','MCP_CATALOG_OUTPUT','NUGET_PACKAGES','MCP_FIXTURE_SCORE_FIVE') {
+    $prior[$key] = [Environment]::GetEnvironmentVariable($key)
+}
+
+function Test-ResolvedPackages([string]$Path, [string]$Hosting) {
+    $actual = (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -AsHashtable).dependencies.'net10.0'
+    $names = @($expected.Keys | Where-Object { $_ -match '^ModelContextProtocol(\.|$)' })
+    if ($names.Count -lt 3 -or (Compare-Object $names @($actual.Keys | Where-Object { $_ -match '^ModelContextProtocol(\.|$)' }))) {
+        throw "Different MCP package set in $Path"
+    }
+    foreach ($name in $names) {
+        if ($actual[$name].resolved -cne $expected[$name].resolved -or
+            $actual[$name].contentHash -cne $expected[$name].contentHash) {
+            throw "$name differs from the generic host in $Path"
+        }
+    }
+    if ($actual['GenericMcp.Business.Hosting'].resolved -cne $Hosting) { throw "Wrong Hosting version in $Path" }
+    foreach ($name in $actual.Keys | Where-Object { $_ -like 'GenericMcp.*' -and $actual[$_].type -ne 'Project' }) {
+        $archive = Join-Path $Feed "$name.$($actual[$name].resolved).nupkg"
+        $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA512).Hash
+        if ([Convert]::ToBase64String([Convert]::FromHexString($hash)) -cne $actual[$name].contentHash) {
+            throw "$name differs from the supplied feed"
+        }
+    }
+}
+
+function Test-Rule([string]$Project, $Profile, [bool]$Dual) {
+    # Synthetic baseline only. Real tasks and expected snapshots are supplied by an independent approver.
+    $binding = $Profile.tools[-1]
+    $service = $Profile.service
+    $file = if ($Dual) { "$($Project)_$($binding.name).Domain/Policy.cs" } else { "$Project.Domain/Policy.cs" }
+    git init -q
+    git config user.name 'Template fixture'
+    git config user.email 'template@example.invalid'
+    git config core.autocrlf false
+    git add -- .
+    git commit -qm baseline
+    $task = @{
+        specVersion = if ($Dual) { '1.1' } else { '1.0' }
+        taskId = 'template-test'
+        changeClass = 'R'
+        base = (git rev-parse HEAD)
+        service = $service
+        tool = "$($service)__$($binding.name)"
+        snapshot = (Get-FileHash "$env:MCP_CATALOG_OUTPUT/$service.json").Hash.ToLowerInvariant()
+        allowedFiles = @($file)
+        capabilities = @(@{ target=$binding.target; from=$binding.from; to='id'; maxCalls=1 })
+    }
+    $task | ConvertTo-Json -Depth 6 | Set-Content "$box/task.json" -Encoding utf8NoBOM
+    (Get-Content $file -Raw).Replace('score >= 5','score >= 6') | Set-Content $file
+    git commit -qam 'Change one threshold inside fixed examples'
+    $vector = $env:MCP_FIXTURE_SCORE_FIVE | ConvertFrom-Json -AsHashtable
+    $vector[$binding.name] = 'ineligible'
+    $env:MCP_FIXTURE_SCORE_FIVE = $vector | ConvertTo-Json -Compress
+    $result = & "$box/tools/mcpbiz" verify --task "$box/task.json" --format json
+    Write-Output $result
+    if (($result | ConvertFrom-Json).status -cne 'PASS') { throw "Rule verification failed for $Project" }
+}
+
+function Test-Consumer([string]$Project, [string]$Service, [int]$Count, [bool]$Dev, [bool]$Docker, [bool]$Workflow) {
+    Push-Location $Project
+    try {
+        $solution = "$Project.slnx"
+        $files = Get-ChildItem -Recurse -File -Force
+        if (@($files | Where-Object Extension -eq '.slnx').Count -ne 1 -or
+            ($files | Where-Object { $_.Extension -eq '.sln' -or $_.Name -eq 'packages.lock.json' })) {
+            throw 'Unexpected solution or prebuilt package lock'
+        }
+        foreach ($required in $solution,'SPEC.md','AGENTS.md','spec.lock.json','capabilities.lock.json',
+                               'task.schema.json','result.schema.json','.gitignore','NuGet.Config') {
+            if (!(Test-Path -LiteralPath $required)) { throw "Missing $required" }
+        }
+        if (($files | Select-String 'BizSeed|serviceSeed|(?:first|second)(?:Key|Target|Tool)Seed|InventoryMcp|check_stock|ToolSeed')) {
+            throw "Residual placeholders in $Project"
+        }
+        if ((Test-Path development) -ne $Dev -or (Test-Path Dockerfile) -ne $Docker -or
+            (Test-Path .dockerignore) -ne $Docker -or (Test-Path .github/workflows/build.yml) -ne $Workflow) {
+            throw "Unexpected optional files in $Project"
+        }
+        $projects = ([xml](Get-Content $solution -Raw)).Solution.Project
+        if ($projects.Count -ne (2 + $Count + [int]$Dev)) { throw "Project count mismatch in $solution" }
+        foreach ($item in $projects) {
+            if (!(Test-Path -LiteralPath $item.Path)) { throw "Missing project $($item.Path)" }
+        }
+        $profile = Get-Content capabilities.lock.json -Raw | ConvertFrom-Json
+        if ($profile.service -cne $Service -or $profile.tools.Count -ne $Count) { throw 'Unexpected bindings' }
+        $vector = @{}
+        foreach ($binding in $profile.tools) { $vector[$binding.name] = 'eligible' }
+        $env:MCP_FIXTURE_SCORE_FIVE = $vector | ConvertTo-Json -Compress
+        dotnet restore $solution
+        dotnet restore $solution --locked-mode
+        $hosting = if ($Count -eq 2) { '1.0.0-preview.2' } else { '1.0.0-preview.1' }
+        foreach ($entry in $projects | Where-Object Path -NotLike '*.Domain.csproj') {
+            Test-ResolvedPackages (Join-Path (Split-Path $entry.Path) 'packages.lock.json') $hosting
+        }
+        dotnet build $solution -c Release --no-restore -warnaserror
+        dotnet test $solution -c Release --no-build --no-restore
+        dotnet publish "$Project.Host/$Project.Host.csproj" -c Release --no-restore -o publish -p:UseAppHost=false
+        if (!(Test-Path "publish/$Project.Host.dll") -or
+            (Get-ChildItem publish -Recurse | Where-Object Name -Match 'LocalHost|\.Tests\.|fixtures|records\.json')) {
+            throw 'Unexpected production payload'
+        }
+        if ($Project -ne 'Minimal') { Test-Rule $Project $profile ($Count -eq 2) }
+        Write-Output "PASS $Project ($Service)"
+    } finally { Pop-Location }
+}
+
+Push-Location $box
+try {
+    $env:DOTNET_CLI_HOME = $box
+    $env:NUGET_PACKAGES = "$box/cache"
+    $env:MCP_BUSINESS_FEED = $Feed
+    $env:MCP_CATALOG_OUTPUT = "$box/observed"
+    Write-Output "Template evidence: $box"
+    $zip = [IO.Compression.ZipFile]::OpenRead($package)
+    try {
+        $paths = $zip.Entries.FullName
+        if (@($paths -match '/\.template\.config/template\.json$').Count -ne 4 -or
+            @($paths -match '\.slnx$').Count -ne 4 -or
+            ($paths -match '/(obj|bin|TestResults|\.git)/|\.sln$|packages\.lock\.json$|\.dll$|\.Local\.json$|\.secret\.yaml$')) {
+            throw 'Invalid package layout'
+        }
+    } finally { $zip.Dispose() }
+    dotnet new install $package
+    dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.2 --tool-path "$box/tools" --source $Feed
+    dotnet new mcpbiz -n Minimal --service minimal --local-dev false --docker false --no-update-check
+    dotnet new mcpbiz -n Approval --service orderaudit --tool check_order --key orderId --target get_orders --ci github --no-update-check
+    dotnet new mcpbiz-dual -n Pair --service pair --tool1 check_order --key1 orderId --target1 get_orders --tool2 rate_item --target2 get_stock_items --key2 itemId --no-update-check
+    dotnet new mcpbiz-isolated -n Route --logical-service depot --slot 1 --tool order_route --target get_orders --key orderId --no-update-check
+    dotnet new mcpbiz-isolated -n Signal --logical-service depot --slot 2 --tool stock_signal --target get_stock_items --key itemId --local-dev false --no-update-check
+    dotnet new mcpbiz -n Reject --service bad_service --tool bad__tool --key bad_field --target unapproved --no-update-check
+    $bad = Get-Content Reject/capabilities.lock.json -Raw | ConvertFrom-Json
+    foreach ($value in $bad.service, $bad.tools[0].name, $bad.tools[0].from, $bad.tools[0].target) {
+        if ($value -cne 'InvalidTemplateInput') { throw 'Invalid value was substituted literally' }
+    }
+    $PSNativeCommandUseErrorActionPreference = $false
+    $rejection = dotnet msbuild Reject/Reject.Host/Reject.Host.csproj -target:CheckTemplateInputs 2>&1
+    $code = $LASTEXITCODE
+    $PSNativeCommandUseErrorActionPreference = $true
+    if (!$code -or !($rejection -match 'Invalid MCP parameter')) { throw "Unexpected invalid input result: $rejection" }
+    Write-Output 'PASS invalid parameter rejection'
+    Test-Consumer Minimal minimal 1 $false $false $false
+    Test-Consumer Approval orderaudit 1 $true $true $true
+    Test-Consumer Pair pair 2 $true $true $false
+    Test-Consumer Route depotunit1 1 $true $true $false
+    Test-Consumer Signal depotunit2 1 $false $true $false
+} finally {
+    Pop-Location
+    foreach ($key in $prior.Keys) { [Environment]::SetEnvironmentVariable($key,$prior[$key]) }
+}

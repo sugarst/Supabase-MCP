@@ -1,0 +1,8 @@
+<Project>
+  <Target Name="CheckTemplateInputs" BeforeTargets="CoreCompile">
+    <Error Condition="$([System.String]::Copy('BizSeed:serviceSeed:firstToolSeed:firstTargetSeed:firstKeySeed:secondToolSeed:secondTargetSeed:secondKeySeed').Contains('InvalidTemplateInput'))"
+           Text="Invalid MCP parameter. Check project, service, local tool, get_ target and UUID parameter names." />
+    <Error Condition="'firstToolSeed' == 'secondToolSeed' Or 'firstKeySeed' == 'secondKeySeed'"
+           Text="Two distinct tool names and two distinct UUID parameter names are required." />
+  </Target>
+</Project>

@@ -20,7 +20,7 @@ export default defineConfig({
         { label: '项目概览', slug: 'index' },
         { label: '开源协作', items: ['english', 'contributing', 'security', 'licenses'] },
         { label: '设计与实践', items: [{ autogenerate: { directory: '../docs' } }] },
-        { label: '部署与组件', items: ['deployment', 'core', 'generated'] },
+        { label: '部署与组件', items: ['deployment', 'core', 'business-templates', 'generated'] },
       ],
       customCss: ['./src/docs.css'],
     }),

@@ -1,0 +1,68 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "status": {
+      "enum": [
+        "PASS",
+        "REJECTED",
+        "BLOCKED",
+        "PATCH_ONLY"
+      ]
+    },
+    "code": {
+      "enum": [
+        0,
+        2,
+        3,
+        4
+      ]
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "taskId": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "taskHash": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "commit": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "snapshot": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "status",
+    "code",
+    "changes",
+    "reason",
+    "taskId",
+    "taskHash",
+    "commit",
+    "snapshot"
+  ]
+}

@@ -43,9 +43,10 @@ jobs:
           dotnet build GenericMcp.slnx -c Release --no-restore -warnaserror
           dotnet test GenericMcp.slnx -c Release --no-build --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
           dotnet pack src/GenericMcp.Core -c Release --no-build --no-restore -o artifacts/phase2/feed
-          for project in Contracts Client Hosting Sdk Testing Analyzers Cli Templates; do
+          for project in Contracts Client Hosting Sdk Testing Analyzers Cli; do
             dotnet pack "sdk/GenericMcp.Business.$project" -c Release --no-build --no-restore -o artifacts/phase2/feed
           done
+          dotnet pack templates/GenericMcp.Business.Templates.csproj -c Release --no-build --no-restore -o artifacts/phase2/feed
       - name: Install frozen catalog validator dependencies
         run: npm --prefix tools/GenericMcp.Catalog ci --ignore-scripts --no-fund --no-audit
       - name: Restore independent workloads from local package
@@ -68,6 +69,7 @@ jobs:
         shell: pwsh
         run: |
           dotnet pack sdk/GenericMcp.Business.Hosting -c Release --no-restore -p:MultiReadPreview=true -o artifacts/phase2/feed
+          ./templates/tests/Test-Templates.ps1 -Feed artifacts/phase2/feed -HostLock src/GenericMcp.Host/packages.lock.json
           $output = $env:MCP_CATALOG_OUTPUT
           $box = Join-Path $env:RUNNER_TEMP ("partner-"+[guid]::NewGuid())
           ./tests/f4/Test-Partner.ps1 -Feed artifacts/phase2/feed -Box $box

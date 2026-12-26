@@ -1,0 +1,83 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "specVersion": {
+      "const": "1.1"
+    },
+    "taskId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "changeClass": {
+      "const": "R"
+    },
+    "base": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "service": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{0,23}$"
+    },
+    "tool": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*__[a-z][a-z0-9_]*$"
+    },
+    "snapshot": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "allowedFiles": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_]*_[a-z][a-z0-9_]{0,63}\\.Domain/[A-Za-z][A-Za-z0-9_]*\\.cs$"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "capabilities": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "target",
+          "from",
+          "to",
+          "maxCalls"
+        ],
+        "properties": {
+          "target": {
+            "type": "string",
+            "pattern": "^get_[a-z][a-z0-9_]*$"
+          },
+          "from": {
+            "type": "string",
+            "minLength": 1
+          },
+          "to": {
+            "const": "id"
+          },
+          "maxCalls": {
+            "const": 1
+          }
+        }
+      }
+    }
+  },
+  "required": [
+    "specVersion",
+    "taskId",
+    "changeClass",
+    "base",
+    "service",
+    "tool",
+    "snapshot",
+    "allowedFiles",
+    "capabilities"
+  ]
+}

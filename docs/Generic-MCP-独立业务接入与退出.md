@@ -52,7 +52,7 @@ dotnet publish samples/InventoryMcp/InventoryMcp.Host -c Release --no-restore -o
 
 ### B15 业务并发与共享资源预算
 
-每个业务服务须由平台负责人在 [隔离档位登记](../catalog/business/isolation-services.json) 中独立批准 `read-v1`。这项登记与授权、工具 Schema 和业务实现分开。业务 AI 只修改获批领域规则和指定测试，不得调整限额、修改 Secret、增加请求、并行查找、后台工作或重试。遇到容量不足应返回 BLOCKED。定开约束由 NuGet 模板中的 `SPEC.md` 交付，源文件位于 `sdk/GenericMcp.Business.Templates/content/SPEC.md`。
+每个业务服务须由平台负责人在 [隔离档位登记](../catalog/business/isolation-services.json) 中独立批准 `read-v1`。这项登记与授权、工具 Schema 和业务实现分开。业务 AI 只修改获批领域规则和指定测试，不得调整限额、修改 Secret、增加请求、并行查找、后台工作或重试。遇到容量不足应返回 BLOCKED。定开约束由 NuGet 模板中的 `SPEC.md` 交付，源文件位于 `templates/content/legacy-inventory/SPEC.md`。
 
 [受保护的预算文件](../catalog/business/isolation.v1.json) 给出每项数值。现行读服务每 Pod 1 个执行名额、每用户每分钟 12 次、主容器最多 1 CPU 和 512 MiB。多个工具共享服务名额。业务边车另对委托读取设置并发上限 1、连接超时 2 秒、读取空闲超时 8 秒，禁止代理重试。只挂载准入所需的身份键，避免后加载的 KeyPerFile 改写限额。订单旧入口另保留两个历史凭据键。
 

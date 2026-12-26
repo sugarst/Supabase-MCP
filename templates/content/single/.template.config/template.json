@@ -1,0 +1,147 @@
+{
+  "author": "GenericMcp",
+  "identity": "GenericMcp.Business.single",
+  "name": "Business MCP (single, read-only)",
+  "shortName": "mcpbiz",
+  "preferNameDirectory": true,
+  "tags": {
+    "language": "C#",
+    "type": "project"
+  },
+  "sources": [
+    {
+      "exclude": [ "**/.template.config/**", "**/bin/**", "**/obj/**", "**/packages.lock.json" ],
+      "modifiers": [
+        {
+          "condition": "(!docker)",
+          "exclude": [
+            "Dockerfile",
+            ".dockerignore"
+          ]
+        },
+        {
+          "condition": "(ci != \"github\")",
+          "exclude": [
+            ".github/**"
+          ]
+        },
+        {
+          "condition": "(!local-dev)",
+          "exclude": [
+            "development/**"
+          ]
+        }
+      ]
+    }
+  ],
+  "forms": {
+    "name": {
+      "identifier": "replace",
+      "pattern": "\\A(?!(?!(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])\\z)[A-Za-z][A-Za-z0-9_]*\\z)[\\s\\S]*\\z",
+      "replacement": "InvalidTemplateInput"
+    },
+    "service": {
+      "identifier": "replace",
+      "pattern": "\\A(?![a-z][a-z0-9]{0,23}\\z)[\\s\\S]*\\z",
+      "replacement": "InvalidTemplateInput"
+    },
+    "tool": {
+      "identifier": "replace",
+      "pattern": "\\A(?!(?!.*__)[a-z][a-z0-9_]{0,63}\\z)[\\s\\S]*\\z",
+      "replacement": "InvalidTemplateInput"
+    },
+    "target": {
+      "identifier": "replace",
+      "pattern": "\\A(?!get_[a-z][a-z0-9_]{0,59}\\z)[\\s\\S]*\\z",
+      "replacement": "InvalidTemplateInput"
+    },
+    "key": {
+      "identifier": "replace",
+      "pattern": "\\A(?![a-z][a-zA-Z0-9]{0,63}\\z)[\\s\\S]*\\z",
+      "replacement": "InvalidTemplateInput"
+    }
+  },
+  "symbols": {
+    "safename": {
+      "type": "derived",
+      "valueSource": "name",
+      "valueTransform": "name",
+      "replaces": "BizSeed",
+      "fileRename": "BizSeed"
+    },
+    "service": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "Lowercase service ID (1-24 characters)",
+      "isRequired": true
+    },
+    "safeservice": {
+      "type": "derived",
+      "valueSource": "service",
+      "valueTransform": "service",
+      "replaces": "serviceSeed"
+    },
+    "tool": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "Local read-only tool name",
+      "defaultValue": "check_record"
+    },
+    "safetool": {
+      "type": "derived",
+      "valueSource": "tool",
+      "valueTransform": "tool",
+      "replaces": "firstToolSeed"
+    },
+    "target": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "Approved Generic MCP lookup",
+      "defaultValue": "get_demo_records"
+    },
+    "safetarget": {
+      "type": "derived",
+      "valueSource": "target",
+      "valueTransform": "target",
+      "replaces": "firstTargetSeed"
+    },
+    "key": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "UUID argument bound to id",
+      "defaultValue": "recordId"
+    },
+    "safekey": {
+      "type": "derived",
+      "valueSource": "key",
+      "valueTransform": "key",
+      "replaces": "firstKeySeed"
+    },
+    "local-dev": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "true",
+      "description": "Include a loopback-only development host"
+    },
+    "docker": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "true",
+      "description": "Include runtime Dockerfile"
+    },
+    "ci": {
+      "type": "parameter",
+      "datatype": "choice",
+      "choices": [
+        {
+          "choice": "none"
+        },
+        {
+          "choice": "github"
+        }
+      ],
+      "defaultValue": "none",
+      "description": "Optional locked build workflow"
+    }
+  }
+}

@@ -1,0 +1,9 @@
+<Solution>
+  <Project Path="BizSeed_firstToolSeed.Domain/BizSeed_firstToolSeed.Domain.csproj" />
+  <Project Path="BizSeed_secondToolSeed.Domain/BizSeed_secondToolSeed.Domain.csproj" />
+  <Project Path="BizSeed.Host/BizSeed.Host.csproj" />
+  <Project Path="BizSeed.Tests/BizSeed.Tests.csproj" />
+  <!--#if (local-dev) -->
+  <Project Path="development/BizSeed.LocalHost/BizSeed.LocalHost.csproj" />
+  <!--#endif -->
+</Solution>

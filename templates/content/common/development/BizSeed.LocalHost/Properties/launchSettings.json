@@ -1,0 +1,5 @@
+{
+  "profiles": {
+    "LocalMock": { "commandName": "Project", "launchBrowser": false }
+  }
+}

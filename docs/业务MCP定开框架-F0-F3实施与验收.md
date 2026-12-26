@@ -75,7 +75,7 @@ dotnet restore
 dotnet test -c Release --no-restore
 ```
 
-审核后提交初始仓库及包锁。按模板中的 `SPEC.md`、[任务 Schema](../sdk/GenericMcp.Business.Templates/content/task.schema.json) 和 [报告 Schema](../sdk/GenericMcp.Business.Templates/content/result.schema.json) 派发任务。模板中必须能读到 `spec.lock.json` 和 `capabilities.lock.json`。用已批准业务基线的完整 Git 提交和原始 SDK 输出字节的 SHA-256 填写外部任务文件。这里的原始字节摘要与 F0 规范化快照摘要分别计算。
+审核后提交初始仓库及包锁。按模板中的 `SPEC.md`、[任务 Schema](../templates/content/legacy-inventory/task.schema.json) 和 [报告 Schema](../templates/content/legacy-inventory/result.schema.json) 派发任务。模板中必须能读到 `spec.lock.json` 和 `capabilities.lock.json`。用已批准业务基线的完整 Git 提交和原始 SDK 输出字节的 SHA-256 填写外部任务文件。这里的原始字节摘要与 F0 规范化快照摘要分别计算。
 
 在干净的独立业务仓根执行 `& "$HOME/mcp-tools/mcpbiz" verify --task $approvedTask --format json`。退出码 0 表示通过，2 表示违反边界或测试失败，3 表示能力或任务不支持，4 表示未取得完整证据。后三者均禁止发版。检查器从 Git 提交导出源码，先排除新增测试运行冻结验收，再单独运行补充测试。外部系统应固定验证器和任务版本，禁止用业务仓自报的结果放行。
 

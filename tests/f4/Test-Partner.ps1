@@ -9,7 +9,7 @@ $env:NUGET_PACKAGES="$Box/cache"
 $env:MCP_CATALOG_OUTPUT="$Box/evidence"
 Push-Location $Box
 try {
-    dotnet new install "$env:MCP_BUSINESS_FEED/GenericMcp.Business.Templates.1.0.0-preview.1.nupkg"
+    dotnet new install "$env:MCP_BUSINESS_FEED/GenericMcp.Business.Templates.1.0.0-preview.2.nupkg"
     dotnet new genericmcp-business -n Partner --service partner -o consumer
     Set-Location consumer
     git init -q

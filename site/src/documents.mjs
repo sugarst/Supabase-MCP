@@ -10,6 +10,7 @@ export const readmes = {
   'THIRD_PARTY_NOTICES.md': 'licenses',
   'deploy/k3s/README.md': 'deployment',
   'src/GenericMcp.Core/README.md': 'core',
+  'templates/README.md': 'business-templates',
   'src/GenericMcp.Tools/Generated/README.md': 'generated',
 };
 
