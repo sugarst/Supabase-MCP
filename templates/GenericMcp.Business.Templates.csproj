@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0-preview.2</Version>
+    <Description>Independent read-only business MCP project templates for .NET 10</Description>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+    <PackageType>Template</PackageType>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <ExcludedContent>content/**/bin/**;content/**/obj/**;content/**/TestResults/**;content/**/.git/**;content/**/publish/**</ExcludedContent>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" PackagePath="/" />
+    <!-- Expand shared files into self-contained template roots, never into the consumer's parent. -->
+    <None Include="content/common/**/*" Exclude="$(ExcludedContent)"
+          PackagePath="content/single/;content/dual/;content/isolated/" />
+    <None Include="content/read/**/*" Exclude="$(ExcludedContent)"
+          PackagePath="content/single/;content/isolated/" />
+    <None Include="content/single/**/*" Exclude="$(ExcludedContent)" PackagePath="content/single/" />
+    <None Include="content/isolated/**/*" Exclude="$(ExcludedContent)" PackagePath="content/isolated/" />
+    <None Include="content/dual/**/*" Exclude="$(ExcludedContent)" PackagePath="content/dual/" />
+    <None Include="content/legacy-inventory/**/*" Exclude="$(ExcludedContent)" PackagePath="content/legacy-inventory/" />
+    <!-- Only ship known source and configuration files, including required dotfiles. -->
+    <None Update="content/*/*.slnx;content/*/*/*.cs;content/*/*/*.csproj;
+                  content/*/Directory.Build.props;content/*/Directory.Build.targets;content/*/Directory.Packages.props;content/*/NuGet.Config;
+                  content/*/SPEC.md;content/*/README.md;content/*/AGENTS.md;content/*/.gitignore;
+                  content/*/.template.config/template.json;content/*/spec.lock.json;content/*/capabilities.lock.json;
+                  content/*/task.schema.json;content/*/result.schema.json;content/*/*.Host/appsettings.json;
+                  content/common/Dockerfile;content/common/.dockerignore;content/common/global.json;
+                  content/common/.github/workflows/build.yml;content/common/development/fixtures/records.json;
+                  content/common/development/BizSeed.LocalHost/Program.cs;content/common/development/BizSeed.LocalHost/*.csproj;
+                  content/common/development/BizSeed.LocalHost/Properties/launchSettings.json"
+          Pack="true" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,185 @@
+{
+  "author": "GenericMcp",
+  "identity": "GenericMcp.Business.dual",
+  "name": "Business MCP (dual, read-only)",
+  "shortName": "mcpbiz-dual",
+  "preferNameDirectory": true,
+  "tags": {
+    "language": "C#",
+    "type": "project"
+  },
+  "sources": [
+    {
+      "exclude": [ "**/.template.config/**", "**/bin/**", "**/obj/**", "**/packages.lock.json" ],
+      "modifiers": [
+        {
+          "condition": "(!docker)",
+          "exclude": [
+            "Dockerfile",
+            ".dockerignore"
+          ]
+        },
+        {
+          "condition": "(ci != \"github\")",
+          "exclude": [
+            ".github/**"
+          ]
+        },
+        {
+          "condition": "(!local-dev)",
+          "exclude": [
+            "development/**"
+          ]
+        }
+      ]
+    }
+  ],
+  "forms": {
+    "name": {
+      "identifier": "replace",
+      "pattern": "\\A(?!(?!(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])\\z)[A-Za-z][A-Za-z0-9_]*\\z)[\\s\\S]*\\z",
+      "replacement": "InvalidTemplateInput"
+    },
+    "service": {
+      "identifier": "replace",
+      "pattern": "\\A(?![a-z][a-z0-9]{0,23}\\z)[\\s\\S]*\\z",
+      "replacement": "InvalidTemplateInput"
+    },
+    "tool": {
+      "identifier": "replace",
+      "pattern": "\\A(?!(?!.*__)[a-z][a-z0-9_]{0,63}\\z)[\\s\\S]*\\z",
+      "replacement": "InvalidTemplateInput"
+    },
+    "target": {
+      "identifier": "replace",
+      "pattern": "\\A(?!get_[a-z][a-z0-9_]{0,59}\\z)[\\s\\S]*\\z",
+      "replacement": "InvalidTemplateInput"
+    },
+    "key": {
+      "identifier": "replace",
+      "pattern": "\\A(?![a-z][a-zA-Z0-9]{0,63}\\z)[\\s\\S]*\\z",
+      "replacement": "InvalidTemplateInput"
+    }
+  },
+  "symbols": {
+    "safename": {
+      "type": "derived",
+      "valueSource": "name",
+      "valueTransform": "name",
+      "replaces": "BizSeed",
+      "fileRename": "BizSeed"
+    },
+    "service": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "Lowercase service ID (1-24 characters)",
+      "isRequired": true
+    },
+    "safeservice": {
+      "type": "derived",
+      "valueSource": "service",
+      "valueTransform": "service",
+      "replaces": "serviceSeed"
+    },
+    "tool1": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "Local read-only tool name",
+      "isRequired": true
+    },
+    "safetool1": {
+      "type": "derived",
+      "valueSource": "tool1",
+      "valueTransform": "tool",
+      "replaces": "firstToolSeed",
+      "fileRename": "firstToolSeed"
+    },
+    "target1": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "Approved Generic MCP lookup",
+      "isRequired": true
+    },
+    "safetarget1": {
+      "type": "derived",
+      "valueSource": "target1",
+      "valueTransform": "target",
+      "replaces": "firstTargetSeed"
+    },
+    "key1": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "UUID argument bound to id",
+      "isRequired": true
+    },
+    "safekey1": {
+      "type": "derived",
+      "valueSource": "key1",
+      "valueTransform": "key",
+      "replaces": "firstKeySeed"
+    },
+    "tool2": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "Local read-only tool name",
+      "isRequired": true
+    },
+    "safetool2": {
+      "type": "derived",
+      "valueSource": "tool2",
+      "valueTransform": "tool",
+      "replaces": "secondToolSeed",
+      "fileRename": "secondToolSeed"
+    },
+    "target2": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "Approved Generic MCP lookup",
+      "isRequired": true
+    },
+    "safetarget2": {
+      "type": "derived",
+      "valueSource": "target2",
+      "valueTransform": "target",
+      "replaces": "secondTargetSeed"
+    },
+    "key2": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "UUID argument bound to id",
+      "isRequired": true
+    },
+    "safekey2": {
+      "type": "derived",
+      "valueSource": "key2",
+      "valueTransform": "key",
+      "replaces": "secondKeySeed"
+    },
+    "local-dev": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "true",
+      "description": "Include a loopback-only development host"
+    },
+    "docker": {
+      "type": "parameter",
+      "datatype": "bool",
+      "defaultValue": "true",
+      "description": "Include runtime Dockerfile"
+    },
+    "ci": {
+      "type": "parameter",
+      "datatype": "choice",
+      "choices": [
+        {
+          "choice": "none"
+        },
+        {
+          "choice": "github"
+        }
+      ],
+      "defaultValue": "none",
+      "description": "Optional locked build workflow"
+    }
+  }
+}

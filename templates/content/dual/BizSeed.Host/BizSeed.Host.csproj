@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <PackageReference Include="GenericMcp.Business.Sdk" />
+    <PackageReference Include="GenericMcp.Business.Hosting" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" />
+    <ProjectReference Include="../BizSeed_firstToolSeed.Domain/BizSeed_firstToolSeed.Domain.csproj" />
+    <ProjectReference Include="../BizSeed_secondToolSeed.Domain/BizSeed_secondToolSeed.Domain.csproj" />
+    <InternalsVisibleTo Include="BizSeed.Tests" />
+    <!--#if (local-dev) -->
+    <InternalsVisibleTo Include="BizSeed.LocalHost" />
+    <!--#endif -->
+  </ItemGroup>
+</Project>

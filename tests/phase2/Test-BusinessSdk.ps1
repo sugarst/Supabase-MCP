@@ -1,9 +1,10 @@
 # A third consumer built solely from the packed template and NuGet feed.
+param([string]$Feed = "$PSScriptRoot/../../artifacts/phase2/feed")
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $box = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("mcp-template-"+[guid]::NewGuid()))).FullName
-$feed = "$root/artifacts/phase2/feed"
+$feed = (Resolve-Path -LiteralPath $Feed).Path
 $prior = @{}
 foreach ($key in 'DOTNET_CLI_HOME','MCP_BUSINESS_FEED','MCP_CATALOG_OUTPUT','NUGET_PACKAGES','FIXTURE_RESERVE') {
     $prior[$key] = [Environment]::GetEnvironmentVariable($key)
@@ -14,7 +15,7 @@ try {
     $env:MCP_BUSINESS_FEED = $feed
     $env:NUGET_PACKAGES = "$box/cache"
     $env:MCP_CATALOG_OUTPUT = "$box/observed"
-    dotnet new install "$feed/GenericMcp.Business.Templates.1.0.0-preview.1.nupkg"
+    dotnet new install "$feed/GenericMcp.Business.Templates.1.0.0-preview.2.nupkg"
     dotnet new genericmcp-business -n Warehouse --service warehouse -o consumer
     dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.2 --tool-path "$box/bin" --source $feed
     Set-Location consumer

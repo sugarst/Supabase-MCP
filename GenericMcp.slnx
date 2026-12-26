@@ -1,7 +1,7 @@
 <Solution>
   <Folder Name="/sdk/">
     <Project Path="sdk/GenericMcp.Business.Cli/GenericMcp.Business.Cli.csproj" />
-    <Project Path="sdk/GenericMcp.Business.Templates/GenericMcp.Business.Templates.csproj" />
+    <Project Path="templates/GenericMcp.Business.Templates.csproj" />
     <Project Path="sdk/GenericMcp.Business.Sdk/GenericMcp.Business.Sdk.csproj" />
     <Project Path="sdk/GenericMcp.Business.Testing/GenericMcp.Business.Testing.csproj" />
     <Project Path="sdk/GenericMcp.Business.Analyzers/GenericMcp.Business.Analyzers.csproj" />

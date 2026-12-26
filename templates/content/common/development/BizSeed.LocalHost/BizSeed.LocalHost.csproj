@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <IsPublishable>false</IsPublishable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../BizSeed.Host/BizSeed.Host.csproj" />
+    <Compile Include="../../BizSeed.Tests/FixtureWire.cs" Link="FixtureWire.cs" />
+    <Compile Include="../../BizSeed.Tests/RegisterFixture.cs" Link="RegisterFixture.cs" />
+    <Content Include="../fixtures/records.json" Link="fixtures/records.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../capabilities.lock.json" Link="capabilities.lock.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
