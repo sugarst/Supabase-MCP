@@ -1,12 +1,14 @@
 # MCP 统一认证 M2 · 个人访问令牌
 
+> **使用范围**　M2 的内网管理 API 面向受控客户端。开发 k3s 的浏览器门户及 WorkBuddy 操作见[登录与接入指南](access.md)。下文的实测数据来自隔离副本。
+
 > [专项技术方案](MCP-统一认证与开发者接入体验改造技术方案.md) · [M1 身份状态与撤权](MCP-统一认证-M1-身份状态与撤权.md) · 实施基线 `42606fb`
 
 ## 1. 适用范围
 
 M2 为固定 Bearer 客户端增加个人访问令牌（PAT）。同一个 `/mcp` 入口可以同时接收桌面 OAuth 和 PAT。用户撤销单枚 PAT 不会退出桌面登录。一个环境内，同一身份绑定、同一资源的多枚 PAT 共用一份独立的长期授权，两端短令牌由委托服务按需续期。
 
-**当前仅在隔离 k3s 验证。** 两个应用开关和数据库开关默认关闭。没有变更正式入口、发布镜像或对外开放管理路由。浏览器自助接入见 [M3 开发者门户](MCP-统一认证-M3-开发者门户.md)。
+**本节记录 M2 隔离验证。** 两个应用开关和数据库开关默认关闭。后续在开发 k3s 启用 PAT，管理 API 仍不直接向外开放。浏览器自助接入见 [M3 开发者门户](MCP-统一认证-M3-开发者门户.md)。
 
 | 使用场景 | 凭据及边界 |
 | --- | --- |
@@ -15,19 +17,19 @@ M2 为固定 Bearer 客户端增加个人访问令牌（PAT）。同一个 `/mcp
 | 受信任的管理客户端 | 通过受控内网 HTTPS 传桌面 OAuth Bearer。拒绝浏览器 Origin、Cookie 和 MCP 会话头，写请求使用 JSON |
 | 业务 MCP、网关和 Generic | 只接收原协议中的短期令牌或一次性委托票据。PAT 原文不会被转发 |
 
-默认 7 天，申请上限 30 天，实际截止时间不超过长期授权。每份授权最多 5 枚有效 PAT，每枚最多 16 个传输映射。桌面与 PAT 短会话共享原有每绑定 16 个活动会话上限。签发不包含未来新增的工具。CSV 必须明确勾选。
+PAT 的 `ttlDays` 默认为 7，可选 1～30 的整数，截止时间不超过所属长期授权。每份授权最多 5 枚未过期 PAT。每枚 PAT 最多 16 个传输映射，每个映射到创建后 8 小时或 PAT 到期时失效，取较早者。映射和短会话分别计时。每枚 PAT 最多关联一个短会话，和桌面、门户会话共享每绑定 16 个活动会话的额度。新增工具不会自动加入旧 PAT，CSV 必须明确勾选。
 
 ## 2. 申请与管理
 
-[管理处理器](../src/GenericMcp.Delegation.Host/PersonalManagement.cs)在 M2 的内网 API 上只接受已经校验的外部 OAuth 身份。签发、授权及轮换要求近期登录（5 分钟内）且桌面绑定仍然有效。查询和撤销不要求原 Supabase 短会话仍然有效。所有请求禁止在查询串中携带凭据。真实密钥、授权码、口令不得传给助手或出现在日志中。
+[管理处理器](../src/GenericMcp.Delegation.Host/PersonalManagement.cs)的 `/console/api/*` 只接受 `WEB_CLIENT` 的 OAuth 用户，M4 额外登记的客户端无管理权限。查询令牌和撤销需要有效的管理身份、活动绑定和未被阻断的主体，无需原 Supabase 短会话仍有效。能力预览、授权开始与完成、签发和轮换还要求 `PAT_ISSUANCE_ENABLED=true`、原登录时间在 5 分钟内且本次绑定会话有效。刷新访问令牌不会重置登录时间。请勿在查询串或日志中携带凭据。
 
 | 请求 | 行为 |
 | --- | --- |
 | `POST /console/api/authorization/start` | 发送 `{}`。服务端生成一次性状态与 PKCE S256，返回固定 realm 下的登录地址。挑战按桌面会话密封，3 分钟有效，新发起会替代前一挑战 |
 | `POST /console/api/authorization/complete` | 受控客户端验证回调地址、issuer 与 state，提交 `state`、`code`、`email`、`password`。服务端一次性消费挑战，向 Keycloak 换取离线授权，独立登录 GoTrue。验证同一主体、账号、租户以及独立会话后返回 201。禁止提交自行提供的刷新令牌 |
-| `GET /console/api/capabilities` | 获取实时 `releaseDigest`、工具及各自可选资源。提交时重新核对，能力预览不能单独作为授权证明 |
-| `POST /console/api/tokens` | 传入下方请求体及唯一 `Idempotency-Key`（标准带连字符 UUID）。201 只返回一次明文。相同请求键重发只返回标识和 `replay` |
-| `GET /console/api/tokens` | 返回本人有效 PAT 的名称、编号、权限、版本、绝对截止时间、最近使用时间和中断状态，无密文和校验值 |
+| `GET /console/api/capabilities` | 获取实时 `releaseDigest`、工具、可选资源及依赖映射 `dependencies`。提交时重新核对，能力预览不能单独作为授权证明 |
+| `POST /console/api/tokens` | 传入下方请求体和新的 `Idempotency-Key`。首次成功返回 201、`id`、`version` 和一次性 `token`。通过前置检查的幂等重放返回 200、原编号和 `replay: true` |
+| `GET /console/api/tokens` | 返回本人未过期 PAT（包括授权已中断的记录） 的名称、编号、权限、版本、绝对截止时间、最近使用时间和中断状态，无密文和校验值 |
 | `POST /console/api/tokens/{id}/rotate` | 请求体 `{"version":1}`，传新幂等键。事务内替换，版本加一，继承原范围和剩余期限。旧版本、旧票据和旧句柄失效，旧版本竞争者返回 409 |
 | `DELETE /console/api/tokens/{id}` | 幂等撤销单枚，返回 204。对不存在或非本人标识也统一返回 204，不泄露归属 |
 | `DELETE /console/api/authorization` | 移除本人该资源下的长期授权及所有相关 PAT、会话和映射。保留桌面会话和脱敏历史。此操作不代替在上游管理台撤销其他客户端授权 |
@@ -45,22 +47,28 @@ M2 为固定 Bearer 客户端增加个人访问令牌（PAT）。同一个 `/mcp
 
 令牌值采用 `mcp_pat_v1_<32位小写十六进制公开编号>.<64位小写十六进制秘密>`。客户端拿到明文后立即存入系统安全存储。如果响应丢失，用原幂等键核对编号，再撤销或轮换，不能重新读取明文。不同操作使用不同幂等键。
 
+名称去除首尾空白后为 1～64 个字符，不含控制字符。`tools` 需有 1～128 个不重复的工具，每个工具选择非空、不重复且获准的资源子集。创建与轮换的幂等键为非零、带连字符的 UUID，按主体和请求编号去重。不同操作即使针对不同令牌也不能复用同一键。轮换产生**新编号**，旧编号及其映射失效。
+
 ## 3. 运行时与撤销边界
 
 - [校验密钥](../src/GenericMcp.Delegation.Host/PersonalKeys.cs)独立于密封密钥。校验值用 HMAC-SHA-256 绑定版本、环境、资源和完整令牌，固定时间比较。未知编号也执行校验。过期、被替换或撤销返回 401。保留前缀错误、关闭或校验失败都不会降级到 OAuth。
 - [运行时](../src/GenericMcp.Delegation.Host/PersonalRuntime.cs)在访问时校验绑定、策略摘要、授权、PAT、上游用户和租户。Keycloak 剩余 35 秒、GoTrue 剩余 20 秒时触发各自的按需续期。密封上下文绑定授权、主体、租户、资源、提供方及代次。仅在请求到来时刷新，空闲超过提供方期限仍需重新授权。参见 [Keycloak 离线访问](https://www.keycloak.org/docs/latest/server_admin/index.html)和 [Supabase 刷新令牌轮换](https://supabase.com/docs/guides/auth/sessions)。
-- [025 数据库迁移](migrations/025_personal_tokens.sql)使用 PostgreSQL 主体事务锁、每个提供方的代次与刷新租约。抢占后在事务外调用提供方，凭原租约及代次提交。任一端轮换都会清理旧短会话和未用票据，保留同一 PAT 的传输映射。响应丢失时标记中断。持有者退出后，下次读取发现租约超过 30 秒同样中断。不得重放旧刷新令牌。修复前先撤销整份授权，重新验证并签发所需 PAT。
+- [025 数据库迁移](migrations/025_personal_tokens.sql)使用 PostgreSQL 主体事务锁、每个提供方独立的代次与刷新租约。同一份授权同时最多有一个刷新持有者，两端都接近过期时先刷新 Keycloak，再重新读取并判断 GoTrue。取得租约后在事务外调用提供方，凭原租约及代次提交。任一端轮换都会清理旧短会话和未用票据，保留同一 PAT 的传输映射。响应丢失时标记中断。持有者退出后，下次读取发现租约超过 30 秒同样中断。不得重放旧刷新令牌。仅使用 M2 内网接口时可撤销整份授权后重新建立并补发。已启用 [M3 门户](MCP-统一认证-M3-开发者门户.md)时，先核对原授权能否重新授权。撤销整份授权会永久删除其下的全部 PAT。
+
+- [027 在途读取协调](migrations/027_delegation_reservations.sql)让同一长期授权下的所有 PAT 共用刷新边界。`POST /mcp` 在 `pat_open` 时登记会话与凭据代次，任一关联会话尚有有效记录时，两端 `pat_claim` 都要等待重试。正常结束通过 `finish` 释放，异常退出最多阻塞刷新 25 秒。它与 30 秒的刷新租约用途不同，不授予读取权限，也不延迟撤权。
 - [权限计算](../src/GenericMcp.Delegation.Host/ReleasePolicy.cs)按受控发布、当前企业身份、Generic 实时能力、长期授权和 PAT 快照取交集，Generic 最终仍使用真实用户受 RLS 约束的身份。策略摘要变化时拒绝原令牌。只允许核对时，`generic__get_orders` 仅能出现在绑定参数、业务工具、工作负载和受众的内部票据中。直接调用仍返回 403。只允许元数据时，`CanRead` 为假，仍可查看获批结构。
-- [传输入口](../src/GenericMcp.Delegation.Host/DelegationEndpoint.cs)为 PAT 生成随机 `mcp_s1_` 句柄。数据库只存句柄摘要和绑定到该 PAT 的密封上游会话。两个副本可互换。无有效映射、换 PAT 或混用 OAuth 返回 404，按 [Streamable HTTP 会话规则](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)重新握手。DELETE 仅结束该客户端映射。M2 保守拒绝 PAT 传入 `Last-Event-ID`，不允许跨凭据继续读旧事件。长响应按 M1 周期复核，断开后重新握手，不自动重放调用。
+- [传输入口](../src/GenericMcp.Delegation.Host/DelegationEndpoint.cs)为 PAT 生成随机 `mcp_s1_` 句柄。数据库只存句柄摘要和绑定到该 PAT 的密封上游会话。两个副本可互换。无有效映射、换 PAT 或混用 OAuth 返回 404，按 [Streamable HTTP 会话规则](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)重新握手。DELETE 仅结束该客户端映射。PAT 初始化不带 `Mcp-Session-Id`，后续请求携带唯一句柄。传入 `Last-Event-ID` 或重复会话头返回 400。长响应按 M1 周期复核，断开后重新握手，不自动重放调用。
 - 管理端撤销在本地数据库事务提交后阻止新的授权、兑换和刷新写回。已交给后端的请求可能完成。Keycloak 外部操作仍依赖 M1 的事件完整性。避免仅依靠禁用再启用上游账号执行永久撤权。
+
+**失败分流**　过期、撤销或已标记中断的授权在下次令牌查找时返回 401。首次发现租户变化、过期租约、策略摘要不符或数据库关闭 PAT 时可能返回 403。配额不足返回 429，持续争用超过等待上限返回 503。策略摘要变化后，轮换或保留原编号的重新授权都不能更新旧策略。核对发布后撤销旧委托，在新策略下重新授权并签发。
 
 ## 4. 部署、紧急停止和回退
 
-1. 先完成 [M1 事件读取和主体保护](MCP-统一认证-M1-身份状态与撤权.md)。仅在专用身份库执行缺少的迁移。已有 024 的环境使用 `psql -X -v ON_ERROR_STOP=1 -f docs/migrations/025_personal_tokens.sql`。空库使用[统一安装脚本](migrations/platform/install.sql)。既有 OAuth 登录不需要转成 PAT。
+1. 按 [M1](MCP-统一认证-M1-身份状态与撤权.md) 完成事件读取和主体保护。025 是 PAT 功能的历史增量。部署当前版本时，已有 024 的库还须按顺序补齐 [025](migrations/025_personal_tokens.sql)、[026](migrations/026_portal_sessions.sql)、[027](migrations/027_delegation_reservations.sql)，每项只执行一次。空库用[平台安装脚本](migrations/platform/install.sql)。先完成迁移并排空旧签发实例和在途请求，再让新版接流。
 2. 在 Keycloak 为受托机密客户端配置固定 HTTPS 回调、标准授权码流程、PKCE S256、所需受众、`offline_access` 及获批的只读 scope。保留 `mcp_auth_time` 映射，启用刷新轮换，禁止复用旧刷新凭据。确认 GoTrue 允许独立会话并启用轮换。离线会话绝对时限、空闲时限和个人令牌期限分开核对。上游配置需由本环境所有者批准。
-3. 在各副本部署相同发布清单、密封密钥及以下参数。密钥仅从 Secret 供给，禁止写入仓库。先验证 `GET /healthz` 为 204，核对目标环境、短令牌时限、两种登录的工具基线和只读权限。
-4. 由 DBA 在已启用 M1 强制保护的目标库执行 `UPDATE mcp_identity.guard_policy SET pat_enabled=true WHERE singleton AND required;` 并核对更新一行。先通过受控测试客户端验证，再考虑向试点用户开放。不要向网关、Generic 或业务服务分发校验密钥。
-5. 需要暂停新增时将 `PAT_ISSUANCE_ENABLED` 关掉，保留已授权访问。需要紧急停止时，先提交 `UPDATE mcp_identity.guard_policy SET pat_enabled=false WHERE singleton;`，再关闭各副本 `PAT_ACCEPT_ENABLED` 和签发开关。前者是可逆的临时阻断。若怀疑泄露，应在恢复前永久撤销受影响凭据或整份授权。
+3. 先完成数据库 `guard_policy.required=true` 的切换，再在各副本配置相同的清单、密钥和参数。任一 PAT 开关或门户开启都会执行 `pat_keys` 检查，要求数据库强制保护已开启，且全部未过期令牌的校验密钥可用。委托 `GET /healthz` 返回 204 不代表数据库已允许 PAT 使用。
+4. 已启用强制保护后，由 DBA 在目标库首次执行 `UPDATE mcp_identity.guard_policy SET pat_enabled=true WHERE singleton AND required;` 并核对更新一行。通过受控客户端验证签发、真实读取、越权拒绝和撤销，再开放试点。不要向网关、Generic 或业务服务分发校验密钥。
+5. 暂停新增时关闭 `PAT_ISSUANCE_ENABLED`，同时停止轮换、授权及管理端能力预览。紧急停止时先提交 `UPDATE mcp_identity.guard_policy SET pat_enabled=false WHERE singleton;` 阻断 PAT 请求，再关闭接收与签发。数据库开关可逆，保留可用的受控管理入口以便查看和撤销。应用三个开关全部关闭后，`/console/api/*` 不再分派。泄露时应在恢复前永久撤销受影响的凭据。
 6. 回退保留数据库迁移、强制保护、密钥和撤销历史，仅回到支持 M1 的 OAuth 服务。不要通过重放旧数据库快照或开放旧版入口绕过撤权。每个环境使用独立身份库、环境标识和密钥。
 
 | 参数 | 说明 |
@@ -69,8 +77,8 @@ M2 为固定 Bearer 客户端增加个人访问令牌（PAT）。同一个 `/mcp
 | `PAT_ENVIRONMENT` | 固定环境标识。已启用版本治理时必须匹配 `CATALOG_ENVIRONMENT` |
 | `PAT_ISSUANCE_ENABLED`、`PAT_ACCEPT_ENABLED` | 独立的签发和接入开关，默认均为 `false` |
 | `DELEGATED_CLIENT`、`DELEGATED_SECRET` | 专用机密客户端及其独立密钥，和桌面、换票、事件查询账户分开 |
-| `DELEGATED_REDIRECT` | 签发时要求固定 HTTPS 回调，不能从请求体指定 |
-| `PAT_HMAC_KEY`、`PAT_PREVIOUS_HMAC_KEY` | 独立随机 256 位密钥，以 64 个小写十六进制字符注入。轮换时先保证各副本都能够验证新旧版本，再签发新版本。旧密钥仍被有效 PAT 引用时禁止退役 |
+| `DELEGATED_REDIRECT` | 签发或门户开启时要求固定 HTTPS 回调，不能从请求体指定 |
+| `PAT_HMAC_KEY`、`PAT_PREVIOUS_HMAC_KEY` | 独立随机 256 位密钥，以 64 个小写十六进制字符注入。轮换时先保证各副本都能够验证新旧版本，再签发新版本。验证旧令牌不会自动改写校验值。待旧令牌轮换、撤销或过期且就绪检查通过后再退役旧密钥 |
 | `SEAL_KEY`、`PREVIOUS_SEAL_KEY` | 沿用已有密封密钥环。健康检查包含活动登录、长期授权、PKCE 挑战及传输句柄所需密钥 |
 
 ## 5. 复跑
