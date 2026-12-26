@@ -64,7 +64,8 @@ public static class Catalog
         return new JsonArray(yaml.Documents.Select(doc => ConvertNode(doc.RootNode,0)).ToArray());
     }
 
-    internal static JsonArray Render(string directory, string? expectedHash=null)
+    internal static JsonArray Render(string directory) => Render(directory,out _);
+    internal static JsonArray Render(string directory,out string digest)
     {
         var info = new ProcessStartInfo("kubectl") { RedirectStandardOutput=true, UseShellExecute=false,
             StandardOutputEncoding=Encoding.UTF8 };
@@ -75,7 +76,7 @@ public static class Catalog
         if (!child.WaitForExit(60000)) { child.Kill(true); throw new TimeoutException(); }
         Require(child.ExitCode == 0,"offline rendering failed");
         var yaml = text.GetAwaiter().GetResult();
-        if (expectedHash!=null) Require(Hash(Encoding.UTF8.GetBytes(yaml))==expectedHash,"rendered YAML drift");
+        digest=Hash(Encoding.UTF8.GetBytes(yaml));
         return Documents(yaml);
     }
 

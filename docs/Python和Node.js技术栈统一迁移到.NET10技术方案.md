@@ -1,6 +1,6 @@
 # Python 和 Node.js 技术栈统一迁移到 .NET 10 技术方案
 
-**修订稿 v1.2 · P0、P1 已交付，P2～P5 处于对照验收阶段，P6 保留兼容入口**
+**修订稿 v1.3 · P0、P1 已交付，P2～P5 已扩展离线验证，P6 在真实验收前保留兼容入口**
 
 适用对象为平台、工具链、测试、发布与文档站点维护团队。盘点基线为 [main 92ad0c9](https://github.com/sugarst/Supabase-MCP/commit/92ad0c9a639b6864897c206cb26cbef5abb40bdb)（PR #13）。基线描述迁移前的仓库。以第 4 节的逐项验收结果判定能否退役旧工具，已落地的入口、证据与缺口见第 6、7 节。
 
@@ -302,30 +302,42 @@ dotnet run --file tools/scripts/ReviewHistory.cs -- --locations
 
 ## 7. P2～P6 过渡期运行手册
 
-**切换状态**。本轮只将独立业务消费者和预览兼容性脚本的 `baseline --business-only` 改到 .NET。其余发布、桌面登录和集群操作仍以原批准流程为准。任何一次演练都不得将两个版本同时指向同一写入目标。开发者在根目录按第 5.1 节还原并构建 Release，再运行下表命令。不能把本地模拟和旧回执复核计入新环境验收。
+**切换状态**。独立业务消费者和预览兼容性脚本使用 `baseline --business-only`。CI 的业务候选生成和演练已改用 .NET，Node.js 和 Python 继续独立比对。发布、桌面登录和集群操作仍按原批准流程执行。禁止两个版本同时写入同一目标。先在根目录按第 5.1 节还原并构建 Release。下述模拟和历史回执复核均不计入真实验收。
 
 | 阶段 | 可执行内容及本地证据 | 仍需完成 |
 |---|---|---|
-| P2 | [Test-Deployment.ps1](../tests/migration/Test-Deployment.ps1) 在 Windows 和断网 Linux 容器用合成样本覆盖 Secret 已存在、SQL 展开、事务边界、Storage、错误脱敏、OCI 摘要、源站端口及审批漂移。另在真实本地 OCI 归档副本上绑定合成目标，.NET 与 Python 计算的候选版本一致。`Release.cs inspect` 只核对现有候选 | 补齐完整外部命令失败与取消测试。在一次性数据库验证初始化，独立执行站点构建、服务端预检、Harbor 上传、滚动、在线验证和恢复 |
-| P3 | [Publish.ps1](../tools/GenericMcp.WorkBuddy/Publish.ps1) 写入 `artifacts/workbuddy/<唯一目录>`。Windows 解包核对 SHA-256，限制 PATH 后运行 `--check-policy`，篡改策略应失败。回环测试覆盖自动发现、刷新、重试和拒绝 | 仅绑定 `phase2-readonly-v1`。在干净 Windows x64 上完成两种真实登录、退出、原生客户端与 PAT 验收，批准 ZIP 摘要及回退包后才能替换旧交付路径 |
-| P4a | `capture` 采集快照，`check` 依据固定版本的 JSON Schema 校验输入、冻结清单和 SDK 快照，`baseline` 校验业务基线，`check-overlays` 校验 shadow 与 enforce。已与现有报告对照并跑通独立 Order、Inventory 的临时目录验证，F1 二进制与源码兼容性复核通过 | 继续对照异常输入和候选编译结果，变更 schema 须复审受支持的关键字及摘要。不能将冻结档案的哈希检查当成源文件重新编译 |
-| P4b | `verify-bundle DIR SHA256` 校验归档。`implementation REQUEST [APPROVED]` 调用本地 `kubectl kustomize`，核对渲染前后的清单、服务和 B15 约束。演练复算业务 4 版与仅库存 3 版的变更、镜像、退役项和计划摘要 | 新业务包、合作方进出、审批 SQL 和旧客户端包生成仍使用 Node。禁止用离线报告直接激活发布 |
-| P4c | `GenericMcp.Release <临时账本路径>` 从标准输入读取单个 JSON 请求。`migrate / status / propose / platform / begin / reconcile` 在离线链路完成验证，错误批准被拒绝。演练清空临时目录前交叉读取两份账本，比对计划、补丁、未决与生效状态 | 备份副本上两个并发写入者仅一个成功，重新打开后仍能复核未决计划。还需进程中断和正式恢复演练。没有切换现用写入方。正式切换前须清空未决或完成受控对账 |
-| P5 | `Integration.Runner verify ROOT BUILDS FEED [--b15-only]` 只读复核。历史 B15 子集通过，缺少隔离证据的旧样本被两套实现拒绝。`K3s.Runner inspect BUNDLE [APPROVED_HASH]` 对 1 份 F4 正样本和 6 份反例与旧入口一致。`gate [目录]`、`window`、`realm` 分别处理性能、探针日志及实验身份配置 | 完整回执、P0 容器、Phase 1、M0～M4、合作方与生命周期集群驱动和逐用例映射仍待补齐。保留原有 CI 断言。实验配置只经管道传送合成数据，禁止写入公开日志 |
-| P6 | [Test-Retirement.ps1](../tests/migration/Test-Retirement.ps1) 逐组核对已跟踪的候选项目，报告旧文件和潜在调用位置。主解决方案新增 9 个项目，清单覆盖 33 份锁，第三方清单为 NuGet 110 项、npm 367 项 | `-RequireComplete` 在尚有旧入口时必须失败。当前保留 57 个迁移范围内的源文件和 2 个 Catalog npm 清单。逐组完成切换和回退、清理工作流与依赖，最后用无 Python 与无 Node 环境分别验证 |
+| P2 | [Test-Deployment.ps1](../tests/migration/Test-Deployment.ps1) 在 Windows 和断网 Linux 容器用合成样本覆盖 Secret 已存在、SQL 展开、事务边界、Storage、错误脱敏、OCI 摘要、源站端口及审批漂移。另在真实本地 OCI 归档副本上绑定合成目标，.NET 与 Python 计算的候选版本一致。`Release.cs inspect` 只核对现有候选。另覆盖准备和发布全过程的 15 个单步故障、取消及子进程超时，模拟 Harbor HTTP 与外部命令 | 在一次性数据库验证初始化，独立执行站点构建、服务端预检、Harbor 上传、滚动、在线验证和恢复 |
+| P3 | [Publish.ps1](../tools/GenericMcp.WorkBuddy/Publish.ps1) 写入 `artifacts/workbuddy/<唯一目录>`。Windows 解包核对 SHA-256，限制 PATH 后运行 `--check-policy`，篡改策略应失败。回环测试覆盖自动发现、刷新、重试、错误 state、错误签发方、拒绝和两种模式的 PKCE 绑定。测试用临时端口，桌面回调仍固定为 18763 | 仅绑定 `phase2-readonly-v1`。在干净 Windows x64 上完成两种真实登录、退出、原生客户端与 PAT 验收，批准 ZIP 摘要及回退包后才能替换旧交付路径 |
+| P4a | `capture` 采集快照，`check` 依据固定版本的 JSON Schema 校验输入、冻结清单和 SDK 快照，并重新编译只读版的 9 个文件进行字节比对，`baseline` 校验业务基线，`check-overlays` 校验 shadow 与 enforce。已与现有报告对照并跑通独立 Order、Inventory 的临时目录验证，F1 二进制与源码兼容性复核通过 | 变更 schema 须复审受支持的关键字及摘要 |
+| P4b | `business` 生成业务、仅库存、合作方三种组合。未锁镜像和锁定镜像各 14 版，共 712 个文件与旧入口逐字节一致。`rehearse` 核对 7 版演练。`governed` 对照 3 份业务和 7 份合作方计划、渲染摘要、审批 SQL 与观测状态。`verify-bundle`、`implementation` 复核既有归档和 B15 | `plan` 和 `activation` 只生成审核材料。兼容包仍携带旧客户端脚本，编译不会执行它们。发布前须有真实独立审批及业务镜像证据 |
+| P4c | `GenericMcp.Release <临时账本路径>` 从标准输入读取单个 JSON 请求。`migrate / status / propose / platform / begin / reconcile` 在离线链路完成验证，错误批准被拒绝。演练清空临时目录前交叉读取两份账本，比对计划、补丁、未决与生效状态。备份副本上两个并发写入者仅一个成功。独立子进程提交未决计划后直接退出，重开后核对相同记录并拒绝重复写入 | 仍需正式恢复演练。没有切换现用写入方。正式切换前须清空未决或完成受控对账 |
+| P5 | `Integration.Runner` 检查 P0 缓存、Phase 1 回放、Phase 2 账本和 B15 回执。`K3s.Runner` 复核 M0～M4 历史回执、执行内存编排和 F4 离线试跑。`gate`、`window`、`realm` 保留独立入口 | 完整在线回执、控制器安装、容器运行、网络与 TLS、真实撤权、浏览器、并发生效及回退限于隔离环境。仍由旧驱动负责，保留原 CI 断言 |
+| P6 | [Test-Retirement.ps1](../tests/migration/Test-Retirement.ps1) 与 [Test-Offline.ps1](../tests/migration/Test-Offline.ps1) 分别核对已跟踪的候选项目和受限 PATH 的离线链路。主解决方案新增 9 个项目，清单覆盖 33 份锁，第三方清单为 NuGet 110 项、npm 367 项 | `-RequireComplete` 在尚有旧入口时必须失败。当前保留 57 个迁移范围内的源文件和 2 个 Catalog npm 清单。逐组完成切换和回退、清理工作流与依赖，最后用无 Python 与无 Node 环境分别验证 |
 
 ### 7.1 离线对照
 
-按 CI 准备 `MCP_CATALOG_OUTPUT` 中的 SDK 快照、`report.json` 及一次 `rehearse.mjs` 的输出。以下命令使用 PowerShell，`$review` 是本次演练生成的唯一 `review.json` 路径。不要混用多次运行的证据。去掉 `--compare-node --compare-python python3` 时，演练读取已有归档，仅依赖 .NET 和本地 Kustomize 渲染。这里的 `check --compare-node` 读取同一目录的既有 Node 报告，不启动 Node。
+按 CI 准备 `MCP_CATALOG_OUTPUT` 中的 SDK 快照和 `report.json`，包含已核准的 `partner.json`。以下 PowerShell 命令从仓库根目录运行，启用原生命令失败即停。`check --compare-node` 只读取同一目录已有的 Node 报告。`Test-Candidates.ps1` 调用旧工具做交叉验证，`Test-Offline.ps1` 则在临时副本中仅保留 .NET、Git 和本地 `kubectl kustomize` 所需的 PATH。后者不执行兼容脚本，不访问集群。
 
 ```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
 ./tests/migration/Test-Deployment.ps1
+./tests/migration/Test-Candidates.ps1
+./tests/migration/Test-Offline.ps1
 ./tests/migration/Test-Retirement.ps1
 dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- check $env:MCP_CATALOG_OUTPUT --compare-node
 dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- baseline
 dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- check-overlays
+$catalog = 'tools/GenericMcp.Catalog/bin/Release/net10.0/GenericMcp.Catalog.dll'
+$review = dotnet $catalog rehearse
 dotnet run --project tests/GenericMcp.Integration.Runner -c Release --no-build -- rehearse $review --compare-node --compare-python python3
 ```
+
+在新的证据目录中执行 `dotnet $catalog release NEW_DIR` 可重建冻结只读版。同一 CLI 的 `business`、`business --inventory-only`、`business --partners` 生成独立的版本目录。设置 `MCP_CATALOG_IMAGES` 指向经审核的组件名到 `sha256:…` 摘要映射时，目录追加 `-pinned`。写入前验证登记、合约、受保护的隔离预算和快照。每一版写到同级临时目录，完成后再改名。拒绝已有目标、链接和受保护的 `catalog` 目录。失败后保留完成的版本供复核，重新演练使用新目录。
+
+1. `plan REQUEST` 从 JSON 文件读取 `profile`、`revision`、`directory`、`previous`、`environment`、`visibility`。首版 `previous` 为 `null`，后续传前版 `directory` 和 `manifestSha256`。绑定当前 Git 提交、镜像锁、清单、退役项、容量和权限差异。
+2. `activation REQUEST APPROVAL` 重算计划。审批文件必须含 `planSha256`、`businessApproval`、`dataApproval`。拒绝脏工作树、计划漂移和复用同一审批引用。仅输出事务文本，审批引用的真实性仍由发布流程核实。
+3. `governed DIR COMMIT business` 和 `governed DIR COMMIT partners` 供合成实验使用。输入为 `owner.json`、`images.json`、`refs.json`、`proofs.json`、`locks.json` 和指定的 SDK 证据。只允许复用内容、归属和顺序均未变化的连续合作方前缀。合成批准不能用于正式发布。
 
 ### 7.2 采集与独立 F4 导出
 
@@ -338,11 +350,27 @@ $runner = 'tests/GenericMcp.K3s.Runner/bin/Release/net10.0/GenericMcp.K3s.Runner
 $stageHash = dotnet $runner stage $bundle --approved $approved --platform $locks --evidence $snapshots --destination $destination
 if ($LASTEXITCODE -ne 0) { throw '导出失败' }
 dotnet $runner verify-stage $destination $stageHash
+dotnet $runner trial $destination $stageHash
+dotnet $runner verify-stage $destination $stageHash
 ```
 
-导出从 `git archive HEAD` 获取平台工具源码与配置，按原始字节复制受检业务 JSON，合并隔离配置及锁定信息。`source.json` 绑定平台提交、业务批准摘要和目录内容。将 `$stageHash` 留在受控目录外部，复核时不能从待验目录重新计算并自行批准。该格式仅供 .NET 离线复核，不交给 Python 的 `lifecycle.py run`。已验证独立还原、基线、单工具和双单元登记、额外文件与清单重写拒绝。集群执行、清理和回退仍按原流程。
+导出从 `git archive HEAD` 获取平台工具源码与配置，按原始字节复制受检业务 JSON，合并隔离配置及锁定信息。`source.json` 绑定平台提交、业务批准摘要和目录内容。将 `$stageHash` 留在受控目录外部，复核时不能从待验目录重新计算并自行批准。该格式仅供 .NET 离线复核，不交给 Python 的 `lifecycle.py run`。已验证独立还原、基线、单工具和双单元登记、额外文件与清单重写拒绝。导出包含四个受信客户端模板文件作为兼容包数据，不复制 Catalog 的 node_modules。`trial` 在临时目录和内存账本中重建计划，验证镜像补丁前置条件、未决对账、规则版本回退、无关服务不变和撤出。无规则变更时仅检查登记与撤出。演练前后都复核原目录。
 
-### 7.3 退出与回退
+### 7.3 集群编排与回执复核
+
+| 旧入口或测试 | .NET 离线入口与断言 | 证据边界 |
+|---|---|---|
+| `prepare.py`、`boundary.py`、`routes.py`、`phase1/run.mjs` | `Integration.Runner containers [ARTIFACTS]` 校验入口、路由、权限及中继配置，按实际顺序生成 SQL、客户端和清理步骤。传入包含 `p0` 和 `phase2` 的缓存根目录时，额外核对 8 个锁定文件、4 个 OCI 索引、清单及各层。`phase1 DIR` 复核 Supabase 和 Keycloak 的文本及脱敏 Inspector 回放 | 不下载、不创建容器。未提供缓存时 `cacheVerified=false`。控制器和七条哨兵路径仍需实测 |
+| `business.test.mjs`、`catalog.test.mjs`、`delivery.test.mjs`、`partners.test.mjs` | `GovernanceTests` 校验注册、快照和容量，`CandidateTests` 校验审批及写入失败，`Test-Candidates.ps1` 对照完整文件、计划和 SQL，拒绝篡改与跳过审核 | 旧测试继续执行，单个归档的哈希不能替代重编译 |
+| `test_business_release.py`、`rehearse_implementations.py`、`verify_governed.py` | `Integration.Runner rehearse` 验证账本竞争和恢复，`verify ROOT BUILDS FEED [--b15-only]` 只读复核交付、故障和审计回执 | 本地历史样本只通过 B15 子集，缺失隔离证据时拒绝 |
+| `test_lifecycle.py`、`lifecycle*.py`、`governed-release.mjs` | `LifecycleTests`、`inspect`、`stage`、`trial` 复核原始字节、重复字段、任务、构建差异、单服务与双单元边界。`BenchmarksTests` 对照性能及窗口 | 合作方上线、真实并发与故障恢复另验 |
+| `m0.py`～`m4.py`、`realm.mjs` | `LabTests.WholePlan` 覆盖五种配置。`RejectDriftAndCleanUp`、`CancellationStillCleansUp`、`RefuseForeignCleanup`、`SavedReceiptsBindImagesOwnerAndProbeSequence` 覆盖篡改、取消、归属变化和回执错配 | 模拟只检查配置与执行顺序。探针只核对脚本摘要，不能证明浏览器、数据库或网络的实际结果 |
+
+`dotnet $runner simulate m4 $inputs $archive` 使用对应批次的 `images.json` 和已固定的 M0 平台归档。M1、M2、M4 还读取 `adapter` 发布目录，M3、M4 需要 `template-images.json` 和 `proofs.json`。输出仅含 `offlineOnly`、配置名、清理状态以及步骤摘要。内存执行器固定临时命名空间 UID，为每步设置时限，取消后独立清理，归属变化时拒绝删除。
+
+`dotnet $runner report m4 $inputs $namespace` 从独立保存的批次标识复核回执。M0 校验关联与撤权时限，M1 校验重启后撤权，M2 校验 PAT 权限，M3 增加门户与恢复，M4 增加原生客户端和发现开关回退。两个命令均支持 `m0`～`m4`，禁止将模拟输出作为 `report` 的输入。保存 TRX 和旧套件报告，未逐项确认等价的原测试继续保留。
+
+### 7.4 退出与回退
 
 1. 对照 [Inventory.csv](../tests/migration/Inventory.csv) 确认责任人与每个消费方。先在隔离环境验证候选、故障与回退，保存第 5.2 节要求的脱敏证据。
 2. 切换前固定制品与环境。账本停止写入并核对 `status`，任何未决记录先以真实观测对账。部署状态不明时，禁止重新执行写命令。

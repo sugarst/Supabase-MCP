@@ -1,4 +1,7 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.AspNetCore.WebUtilities;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -6,6 +9,54 @@ using Microsoft.AspNetCore.Builder;
 public sealed class BridgeTests
 {
     private static readonly ClientPolicy Policy = new("phase2-readonly-v1", ["openid", "order.check"], ["read", "once"], ["read"]);
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task BrowserCallback(bool discovery, bool denied)
+    {
+        var gateway = new Gateway();
+        using var upstream = new HttpClient(gateway) { BaseAddress = Gateway.Origin };
+        using var client = new HttpClient(new HttpClientHandler { UseProxy = false });
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        stop.CancelAfter(TimeSpan.FromSeconds(15));
+        string? challenge = null;
+        async Task Launch(Uri request, Uri local)
+        {
+            var q = QueryHelpers.ParseQuery(request.Query);
+            Assert.Equal("S256", q["code_challenge_method"].ToString());
+            Assert.Equal("http://127.0.0.1:18763/callback", q["redirect_uri"].ToString());
+            Assert.Equal(discovery, q.ContainsKey("resource"));
+            challenge = q["code_challenge"];
+            var state = q["state"].ToString();
+            var issuer = "https://example.invalid/realms/mcp-pilot";
+            async Task Send(string query, HttpStatusCode status)
+            {
+                using var response = await client.GetAsync(local.AbsoluteUri + "?" + query, stop.Token);
+                Assert.Equal(status, response.StatusCode);
+                Assert.True(response.Headers.CacheControl?.NoStore);
+            }
+            await Send($"state=other&iss={issuer}&code=ignored", HttpStatusCode.BadRequest);
+            await Send($"state={state}&iss=https://other.invalid&code=ignored", HttpStatusCode.BadRequest);
+            if (discovery) await Send($"state={state}&code=ignored", HttpStatusCode.BadRequest);
+            var result = denied ? "error=access_denied" : "code=accepted";
+            await Send($"state={state}&iss={issuer}&{result}", HttpStatusCode.OK);
+        }
+        var task = new Login(upstream, Policy, discovery).Browser(stop.Token, Launch);
+        if (denied)
+        {
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+            Assert.False(stop.IsCancellationRequested);
+            Assert.Equal(0, gateway.Rotations);
+            return;
+        }
+        Assert.Equal("new", (await task).Access);
+        var form = QueryHelpers.ParseQuery(gateway.Refresh);
+        Assert.Equal("accepted", form["code"].ToString());
+        Assert.Equal(discovery, form.ContainsKey("resource"));
+        Assert.Equal(challenge, WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(form["code_verifier"].ToString()))));
+    }
 
     private sealed class Gateway : HttpMessageHandler
     {

@@ -17,6 +17,7 @@ internal static class Stage
         "tests/GenericMcp.Delegation.Tests/entry-contract.json","tests/k3s/lifecycle-client.mjs",
         ":(exclude)deploy/k3s/provision.py",":(exclude)deploy/k3s/Provision.cs",
         "tools/GenericMcp.Catalog/*.cs","tools/GenericMcp.Catalog/*.csproj","tools/GenericMcp.Catalog/packages.lock.json",
+        "tools/workbuddy/Start-WorkBuddy.ps1","tools/workbuddy/relay.mjs","tools/workbuddy/discover.mjs","tools/workbuddy/oauth.mjs",
         "tools/GenericMcp.Governance","tools/GenericMcp.Release","samples/OrderExtension/OrderExtension.targets",
         "samples/InventoryMcp/database","samples/OrderExtension/database","src/GenericMcp.Host/appsettings.json"
     ];

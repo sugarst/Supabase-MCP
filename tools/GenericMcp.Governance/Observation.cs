@@ -10,6 +10,15 @@ public static class Observation
     private static readonly string Prefix = File.ReadAllText(FilePath("service.conf"))
         .ReplaceLineEndings("\n").Split("__AUDIT_LOCATIONS__")[0];
 
+    public static void VerifySources()
+    {
+        Require(JsonNode.DeepEquals(Policy, Read("catalog/business/isolation.v1.json")) &&
+            JsonNode.DeepEquals(Unit, Read("catalog/business/isolation.tool-v1.json")) &&
+            File.ReadAllText(FilePath("service.conf")).ReplaceLineEndings("\n") ==
+                File.ReadAllText("deploy/k3s/business/service.conf").ReplaceLineEndings("\n"),
+            "policy sources changed, rebuild required");
+    }
+
     public static void Hash(string value) => Require(Regex.IsMatch(value, @"\A[a-f0-9]{64}\z"), "expected sha256");
     public static void Image(string value) => Require(Regex.IsMatch(value, @"\A[^\s@]+@sha256:[a-f0-9]{64}\z"), "immutable image required");
     private static bool IsUnit(string name) => Regex.IsMatch(name, @"\A[a-z][a-z0-9]{0,18}unit[12]\z");
@@ -22,12 +31,14 @@ public static class Observation
             units.All(x => units.Contains(x[..^1] + (x.EndsWith('1') ? "2" : "1"))) &&
             Unit.Text("strategy") == "Recreate" && Unit.Number("maxSurge") == 0 && Unit.Number("replicas") == 1 &&
             Unit.Number("maxConcurrent") == 1 && Unit.Number("permitsPerMinute") == 6, "B15 tool isolation profile");
-        var pods = (names.Length - units.Length) * (w.Number("replicas") + w.Number("maxSurge"));
-        int peak = pods * w.Number("maxConcurrent") + units.Length;
-        int rate = pods * w.Number("permitsPerMinute") + 2 * units.Length * Unit.Number("permitsPerMinute");
+        Require(new[] { "replicas", "maxSurge", "maxConcurrent", "permitsPerMinute" }.All(key => w.Number(key) > 0),
+            "B15 invalid workload budget");
+        var pods = checked((names.Length - units.Length) * (w.Number("replicas") + w.Number("maxSurge")));
+        int peak = checked(pods * w.Number("maxConcurrent") + units.Length);
+        int rate = checked(pods * w.Number("permitsPerMinute") + 2 * units.Length * Unit.Number("permitsPerMinute"));
         Require(Policy.Number("version") == 1 && Policy.Number("reserved") > 0 && Policy.Number("reservedPerMinute") > 0 &&
-            peak + Policy.Number("reserved") <= Math.Min(Policy.Number("pool"), Policy.Number("genericConcurrency")) &&
-            rate + Policy.Number("reservedPerMinute") <= Policy.Number("genericPerMinute"), "B15 shared capacity exceeded");
+            (long)peak + Policy.Number("reserved") <= Math.Min(Policy.Number("pool"), Policy.Number("genericConcurrency")) &&
+            (long)rate + Policy.Number("reservedPerMinute") <= Policy.Number("genericPerMinute"), "B15 shared capacity exceeded");
         var result = new JsonObject { ["policy"]=Policy.DeepClone(), ["services"]=new JsonArray(names.Select(n => (JsonNode)n).ToArray()), ["peak"]=peak };
         if (units.Length != 0)
         {

@@ -3,6 +3,32 @@ using static Canonical;
 
 try
 {
+    if (args is ["trial",var export,var stageHash])
+    {
+        Console.WriteLine(Encode(Trial.Run(export,stageHash)));
+        return 0;
+    }
+    if (args is ["simulate",var mode,var inputs,var archive])
+    {
+        var name="mcp-verify-"+mode+"-00000000";
+        LabEvidence.Owner(mode,name);
+        var images=Read(Path.Combine(inputs,"images.json"));
+        LabEvidence.Digests(images);
+        var items=LabDeployment.Render(mode,archive,inputs,images);
+        var plan=LabPlan.Build(mode,name,images,items);
+        var target=new LabSimulation();
+        using var cancel=new CancellationTokenSource();
+        Console.CancelKeyPress+=(_,e)=>{e.Cancel=true;cancel.Cancel();};
+        await LabRun.Run(target,mode,name,plan,cancel.Token);
+        Console.WriteLine(Encode(Candidate.ObjOf(new {offlineOnly=true,profile=mode,cleaned=target.Cleaned,steps=target.Trace})));
+        return 0;
+    }
+    if (args is ["report",var profile,var folder,var ns])
+    {
+        var result=LabEvidence.Verify(profile,folder,ns);
+        Console.WriteLine(Encode(new JsonObject {["profile"]=profile,["sha256"]=Digest(result),["offlineOnly"]=true}));
+        return 0;
+    }
     if (args is ["stage",var bundle,"--approved",var digest,"--platform",var platform,"--evidence",var evidence,"--destination",var dest])
     {
         Console.WriteLine(Stage.Create(bundle,digest,platform,evidence,dest));
@@ -36,18 +62,19 @@ try
     if (args is ["gate"] or ["gate",_])
     {
         var results = new JsonObject();
-        foreach (var mode in new[]{"direct","order","read"})
-            results.Add(mode,Read(Path.Combine(args.Length==2 ? args[1] : "artifacts/p2lab",mode+".json")));
+        foreach (var metric in new[]{"direct","order","read"})
+            results.Add(metric,Read(Path.Combine(args.Length==2 ? args[1] : "artifacts/p2lab",metric+".json")));
         var failures = Benchmarks.Assess(results);
         Console.WriteLine(Encode(new JsonObject { ["failures"]=failures }));
         return failures.Count==0 ? 0 : 1;
     }
-    Console.Error.WriteLine("GenericMcp.K3s.Runner inspect BUNDLE [APPROVED_HASH] | gate [directory] | window < probe.log | realm < synthetic.json > lab.json");
-    Console.Error.WriteLine("stage BUNDLE --approved HASH --platform LOCKS --evidence SNAPSHOTS --destination NEW_DIR | verify-stage DIR STAGE_HASH");
+    Console.Error.WriteLine("GenericMcp.K3s.Runner simulate PROFILE INPUTS M0_ARCHIVE | report PROFILE INPUTS NAMESPACE");
+    Console.Error.WriteLine("inspect BUNDLE [APPROVED_HASH] | gate [directory] | window < probe.log | realm < synthetic.json > lab.json");
+    Console.Error.WriteLine("stage BUNDLE --approved HASH --platform LOCKS --evidence SNAPSHOTS --destination NEW_DIR | verify-stage DIR STAGE_HASH | trial DIR STAGE_HASH");
     return 2;
 }
-catch (Exception)
+catch (Exception error)
 {
-    Console.Error.WriteLine("Invalid or incomplete lab evidence.");
+    Console.Error.WriteLine(error is InvalidDataException ? error.Message : "Invalid or incomplete lab evidence.");
     return 1;
 }

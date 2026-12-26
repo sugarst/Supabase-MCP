@@ -6,5 +6,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="GenericMcp.K3s.Tests" />
     <ProjectReference Include="../../tools/GenericMcp.Governance/GenericMcp.Governance.csproj" />
+    <ProjectReference Include="../../tools/GenericMcp.Catalog/GenericMcp.Catalog.csproj" />
+    <ProjectReference Include="../../tools/GenericMcp.Release/GenericMcp.Release.csproj" />
   </ItemGroup>
 </Project>

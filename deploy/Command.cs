@@ -1,14 +1,25 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
 internal static class Command
 {
     public static string Here([CallerFilePath] string path = "") => Path.GetDirectoryName(path)!;
 
+    public static HttpMessageHandler RegistryTransport(string ca)
+    {
+        var chain = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust };
+        chain.CustomTrustStore.ImportFromPemFile(ca);
+        var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false };
+        handler.SslOptions.CertificateChainPolicy = chain;
+        return handler;
+    }
+
     public static async Task<string> Run(string program, string[] arguments, string? input = null,
         int seconds = 120, string? cwd = null, bool capture = true, CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(program)
         {
             UseShellExecute = false,
@@ -32,6 +43,7 @@ internal static class Command
             if (input != null) await stdin.WriteAsync(input.AsMemory(), deadline.Token);
         await process.WaitForExitAsync(deadline.Token);
         await stderr;
+        deadline.Token.ThrowIfCancellationRequested();
         if (process.ExitCode != 0) throw new IOException($"{program} exited with {process.ExitCode}");
         return await stdout;
     }

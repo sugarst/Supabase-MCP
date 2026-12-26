@@ -7,7 +7,6 @@ using System.Formats.Tar;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -167,10 +166,7 @@ async Task Candidate(bool prepare)
 
 async Task Upload(string version, string digest, string mediaType, byte[] manifest, string[] layers, Func<string,byte[]> blob)
 {
-    var chain = new X509ChainPolicy { TrustMode = X509ChainTrustMode.CustomRootTrust };
-    chain.CustomTrustStore.ImportFromPemFile(Env("MCP_HARBOR_CA"));
-    using var handler = new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false };
-    handler.SslOptions.CertificateChainPolicy = chain;
+    using var handler = Command.RegistryTransport(Env("MCP_HARBOR_CA"));
     var host = new Uri("https://" + registry);
     using var client = new HttpClient(handler) { BaseAddress = host, Timeout = TimeSpan.FromSeconds(120) };
     async Task<HttpResponseMessage> Request(HttpMethod method, string path, int[] expected,

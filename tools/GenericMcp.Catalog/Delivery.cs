@@ -150,59 +150,72 @@ public static class Delivery
                 var expected = stage.Obj("plan");
                 var hash = expected.Obj("record").Text("manifestSha256");
                 var current = Catalog.Verify(dir,hash);
-                var manifest = current.Obj("manifest");
-                var identity = current.Obj("identity-plan.json");
-                var isolation = current.Obj("isolation.json");
-                var images = Images(current);
-                var priorImages = previous==null ? new JsonObject() : Images(previous);
-                var generic = current.Obj("generic.json");
-                var visibility = new JsonObject();
-                if (profile=="inventory-only" && revision==1)
-                    foreach (var entry in generic.Obj("tables")) visibility[entry.Key]=true;
-                static string[] Names(JsonObject? b) =>
-                    b?.Obj("identity-plan.json").Items("workloads").Select(w=>w.Text("name")).ToArray() ?? [];
-                static string[] Paths(JsonObject? b) =>
-                    b?.Obj("identity-plan.json").Items("workloads").SelectMany(w=>w.Items("audit")).Select(a=>a.Text("path")).ToArray() ?? [];
-                var workloads = Names(current);
-                var rendered = Catalog.Render(dir,stage.Text("renderedSha256"));
-                Catalog.Verify(dir,hash);
-                var deployments = rendered.Where(o=>o!.Text("kind")=="Deployment").Select(o=>o!.AsObject()).ToArray();
-                Require(deployments.Select(o=>o.Obj("metadata").Text("name")).Order(StringComparer.Ordinal)
-                    .SequenceEqual(workloads.Concat(["delegation","gateway","generic"]).Order(StringComparer.Ordinal)),"workload drift");
-                var containers = deployments.SelectMany(d=>d.Obj("spec").Obj("template").Obj("spec").Items("containers")).ToArray();
-                Require(containers.Select(c=>c.Text("name")).ToHashSet().SetEquals(images.Select(p=>p.Key)) &&
-                    containers.All(c=>c.Text("image")=="registry.example.invalid/mcp/"+c.Text("name")+"@"+images.Text(c.Text("name"))),
-                    "rehearsal image drift");
-                Observation.Isolation(Names(previous).Union(workloads));
-                Require(current.Obj("delegation.json").Number("revision")==revision &&
-                    JsonNode.DeepEquals(Observation.Isolation(workloads),isolation),"invalid offline transition");
-                Require(JsonNode.DeepEquals(Sorted(identity.Items("retired").Select(p=>p.Text("path"))),
-                    Except(Paths(previous),Paths(current))),"unexpected retirement");
-                if (previous!=null && JsonNode.DeepEquals(previous["generic.json"],generic) && !Paths(previous).SequenceEqual(Paths(current)))
-                    foreach (var name in new[] { "generic","delegation","gateway","edge","postgrest" })
-                        Require(images.Text(name)==priorImages.Text(name),"unexpected shared image change");
-                var record = new JsonObject
-                {
-                    ["environment"]="rehearsal", ["releaseId"]=manifest.Text("releaseId"), ["revision"]=revision,
-                    ["previousId"]=previous?.Obj("manifest").Text("releaseId"), ["previousManifestSha256"]=priorDigest,
-                    ["manifestSha256"]=hash, ["policySha256"]=manifest.Obj("sha256").Text("delegation.json"),
-                    ["genericSha256"]=manifest.Obj("sha256").Text("generic.json"), ["sourceCommit"]=commit, ["visibility"]=visibility
-                };
-                var plan = new JsonObject
-                {
-                    ["record"]=record, ["dirty"]=true, ["profile"]=profile, ["isolation"]=isolation.DeepClone(),
-                    ["images"]=images, ["previousImages"]=priorImages, ["changes"]=Difference(previous,current),
-                    ["retired"]=identity["retired"]!.DeepClone(), ["identity"]=identity.DeepClone()
-                };
-                plan["planSha256"]=Digest(plan);
-                foreach (var (key,value) in plan)
-                    Require(JsonNode.DeepEquals(expected[key],value),$"{profile} revision {revision}: {key} disagreement");
-                Require(expected.Count==plan.Count && stage.Number("files")==manifest.Obj("sha256").Count &&
-                    JsonNode.DeepEquals(stage["tools"],current["workbuddy.json"]!["tools"]),"unexpected review fields");
+                var actual=Build(dir,current,hash,previous,priorDigest,profile,revision,commit,"rehearsal",true);
+                Require(JsonNode.DeepEquals(stage,actual),$"{profile} revision {revision}: review drift");
                 priorDigest=hash;
                 previous=current;
             }
             Require(revision==(profile=="business"?4:3),"incomplete rehearsal");
         }
+    }
+
+    internal static JsonObject Build(string dir,JsonObject current,string hash,JsonObject? previous,string? priorDigest,
+        string profile,int revision,string commit,string environment,bool dirty,JsonObject? requested=null)
+    {
+        Require(Regex.IsMatch(commit,@"\A[0-9a-f]{40}\z") && Regex.IsMatch(environment,@"\A[a-z][a-z0-9-]{0,47}\z"),
+            "invalid commit or environment");
+        var manifest = current.Obj("manifest");
+        var identity = current.Obj("identity-plan.json");
+        var isolation = current.Obj("isolation.json");
+        var images = Images(current);
+        var priorImages = previous==null ? new JsonObject() : Images(previous);
+        var generic = current.Obj("generic.json");
+        var visibility = requested?.DeepClone().AsObject() ?? new JsonObject();
+        if (requested==null && profile=="inventory-only" && revision==1)
+            foreach (var entry in generic.Obj("tables")) visibility[entry.Key]=true;
+        static string[] Names(JsonObject? b) =>
+            b?.Obj("identity-plan.json").Items("workloads").Select(w=>w.Text("name")).ToArray() ?? [];
+        static string[] Paths(JsonObject? b) =>
+            b?.Obj("identity-plan.json").Items("workloads").SelectMany(w=>w.Items("audit")).Select(a=>a.Text("path")).ToArray() ?? [];
+        var workloads = Names(current);
+        var rendered = Catalog.Render(dir,out var renderedSha256);
+        Catalog.Verify(dir,hash);
+        var deployments = rendered.Where(o=>o!.Text("kind")=="Deployment").Select(o=>o!.AsObject()).ToArray();
+        Require(deployments.Select(o=>o.Obj("metadata").Text("name")).Order(StringComparer.Ordinal)
+            .SequenceEqual(workloads.Concat(["delegation","gateway","generic"]).Order(StringComparer.Ordinal)),"workload drift");
+        var containers = deployments.SelectMany(d=>d.Obj("spec").Obj("template").Obj("spec").Items("containers")).ToArray();
+        Require(containers.Select(c=>c.Text("name")).ToHashSet().SetEquals(images.Select(p=>p.Key)) &&
+            containers.All(c=>c.Text("image")=="registry.example.invalid/mcp/"+c.Text("name")+"@"+images.Text(c.Text("name"))),
+            "rehearsal image drift");
+        Observation.Isolation(Names(previous).Union(workloads));
+        Require(current.Obj("delegation.json").Number("revision")==revision &&
+            JsonNode.DeepEquals(Observation.Isolation(workloads),isolation),"invalid offline transition");
+        Require(JsonNode.DeepEquals(Sorted(identity.Items("retired").Select(p=>p.Text("path"))),
+            Except(Paths(previous),Paths(current))),"unexpected retirement");
+        if (previous!=null && JsonNode.DeepEquals(previous["generic.json"],generic) && !Paths(previous).SequenceEqual(Paths(current)))
+            foreach (var name in new[] { "generic","delegation","gateway","edge","postgrest" })
+                Require(images.Text(name)==priorImages.Text(name),"unexpected shared image change");
+        if (previous!=null) Require(previous.Obj("delegation.json").Number("revision")<revision,"non-monotonic transition");
+        foreach (var (table,enabled) in visibility)
+        {
+            Require(Regex.IsMatch(table,@"\A[a-z][a-z0-9_]{0,62}\z") && enabled is JsonValue flag && flag.TryGetValue<bool>(out var shown)
+                && (generic.Obj("tables").ContainsKey(table) || !shown && previous?.Obj("generic.json").Obj("tables").ContainsKey(table)==true),
+                "invalid visibility");
+        }
+        var record = new JsonObject
+        {
+            ["environment"]=environment, ["releaseId"]=manifest.Text("releaseId"), ["revision"]=revision,
+            ["previousId"]=previous?.Obj("manifest").Text("releaseId"), ["previousManifestSha256"]=priorDigest,
+            ["manifestSha256"]=hash, ["policySha256"]=manifest.Obj("sha256").Text("delegation.json"),
+            ["genericSha256"]=manifest.Obj("sha256").Text("generic.json"), ["sourceCommit"]=commit, ["visibility"]=visibility
+        };
+        var plan = new JsonObject
+        {
+            ["record"]=record, ["dirty"]=dirty, ["profile"]=profile, ["isolation"]=isolation.DeepClone(),
+            ["images"]=images, ["previousImages"]=priorImages, ["changes"]=Difference(previous,current),
+            ["retired"]=identity["retired"]!.DeepClone(), ["identity"]=identity.DeepClone()
+        };
+        plan["planSha256"]=Digest(plan);
+        return Candidate.ObjOf(new {plan, tools=current["workbuddy.json"]!["tools"], renderedSha256,files=manifest.Obj("sha256").Count});
     }
 }

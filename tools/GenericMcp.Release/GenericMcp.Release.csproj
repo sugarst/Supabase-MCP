@@ -7,6 +7,7 @@
     <PackageReference Include="Microsoft.Data.Sqlite" />
     <InternalsVisibleTo Include="GenericMcp.Governance.Tests" />
     <InternalsVisibleTo Include="GenericMcp.Integration.Runner" />
+    <InternalsVisibleTo Include="GenericMcp.K3s.Runner" />
     <ProjectReference Include="../GenericMcp.Governance/GenericMcp.Governance.csproj" />
   </ItemGroup>
 </Project>

@@ -7,5 +7,7 @@
     <ProjectReference Include="../GenericMcp.Governance/GenericMcp.Governance.csproj" />
     <PackageReference Include="YamlDotNet" />
     <InternalsVisibleTo Include="GenericMcp.Governance.Tests" />
+    <InternalsVisibleTo Include="GenericMcp.K3s.Runner" />
+    <InternalsVisibleTo Include="GenericMcp.Integration.Runner" />
   </ItemGroup>
 </Project>

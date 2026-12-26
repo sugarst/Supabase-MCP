@@ -12,7 +12,7 @@ internal static class FrozenProfile
     private static string[] Strings(JsonObject parent,string name) =>
         parent[name]!.AsArray().Select(node=>node!.GetValue<string>()).Order(StringComparer.Ordinal).ToArray();
 
-    public static JsonObject Check(string evidence)
+    public static JsonObject Check(string evidence,string? destination=null)
     {
         Catalog.Baseline(evidence,false);
         var registry = Read("catalog/phase2-readonly.json");
@@ -27,10 +27,6 @@ internal static class FrozenProfile
             .SequenceEqual(files.Obj("sha256").Select(p=>p.Key).Append("manifest.json").Order(StringComparer.Ordinal)),
             "unexpected frozen release files");
         var digest = Digest(registry);
-        Require(Catalog.Hash(File.ReadAllBytes("catalog/registry.schema.json"))==
-            "0a1a65c01ed71840258ac2bc39779616a1e63609040884bcdca1d0e4a6d3f735","unreviewed schema change");
-        Require(Catalog.Hash(File.ReadAllBytes(Release+"manifest.json"))==
-            "6c08c7edfac5e8571b5904768049e8e259ea8e09ebf4c3e718eba743039c5665","unreviewed frozen release");
         Require(digest==files.Text("registrySha256") && digest==File.ReadAllText("catalog/phase2-readonly.sha256").Trim(),
             "registry mismatch");
         foreach (var pair in files.Obj("sha256"))
@@ -124,6 +120,10 @@ internal static class FrozenProfile
         var sql=Regex.Replace(File.ReadAllText("docs/migrations/018_workload_audit.sql"),"--.*$","",RegexOptions.Multiline);
         var seeds=Regex.Matches(sql,@"(?i)insert\s+into\s+mcp_private\.audit_workloads\s+values\s*\(\s*'([^']+)'\s*,\s*'([^']+)'\s*\)\s*;");
         Require(seeds.Count==1 && seeds[0].Groups[1].Value=="order" && seeds[0].Groups[2].Value=="check_order","audit seed drift");
+        var generated=ReadOnlyRelease.Compile(registry);
+        foreach (var (name,content) in generated)
+            Require(Candidate.Sha(content)==Catalog.Hash(File.ReadAllBytes(Release+name)),"recompiled release drift: "+name);
+        if (destination!=null) Candidate.Write(destination,generated);
         return new JsonObject { ["status"]="passed", ["differences"]=new JsonArray(), ["profile"]=registry.Text("profile"),
             ["sha256"]=digest, ["candidate"]=files, ["tools"]=new JsonArray(tools.Keys.Order(StringComparer.Ordinal).Select(s=>(JsonNode)s).ToArray()),
             ["rejectedArguments"]=tools.Values.Sum(t=>t["rejectedArguments"]!.AsArray().Count) };

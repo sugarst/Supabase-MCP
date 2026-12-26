@@ -70,7 +70,7 @@ internal sealed class Login(HttpClient http, ClientPolicy policy, bool discovery
         throw new Rejected(502);
     }
 
-    public async Task<Ticket> Browser(CancellationToken cancel)
+    public async Task<Ticket> Browser(CancellationToken cancel, Func<Uri, Uri, Task>? launch = null)
     {
         var scopes = await Discover(cancel);
         var state = Loopback.Random();
@@ -83,14 +83,14 @@ internal sealed class Login(HttpClient http, ClientPolicy policy, bool discovery
         };
         if (discovery) query["resource"] = origin + "/mcp";
         var result = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var callback = Loopback.Listen(18763);
+        await using var callback = Loopback.Listen(launch == null ? 18763 : 0);
         callback.Run(async context =>
         {
             var req = context.Request;
             var q = req.Query;
             context.Response.Headers.CacheControl = "no-store";
             context.Response.Headers["Referrer-Policy"] = "no-referrer";
-            if (req.Method != "GET" || req.Host.Value != "127.0.0.1:18763" || req.Path.Value != "/callback" ||
+            if (req.Method != "GET" || req.Host.Value != $"127.0.0.1:{context.Connection.LocalPort}" || req.Path.Value != "/callback" ||
                 q["state"].Count != 1 || q["state"] != state ||
                 ((discovery || q.ContainsKey("iss")) && q["iss"] != origin + Realm))
             {
@@ -106,8 +106,11 @@ internal sealed class Login(HttpClient http, ClientPolicy policy, bool discovery
         string code;
         try
         {
-            using var browser = Process.Start(new ProcessStartInfo(QueryHelpers.AddQueryString(origin + Endpoint + "/auth", query))
-                { UseShellExecute = true });
+            var url = new Uri(QueryHelpers.AddQueryString(origin + Endpoint + "/auth", query));
+            if (launch != null)
+                await launch(url, new Uri(callback.Urls.Single() + "/callback"));
+            else
+                Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true })?.Dispose();
             code = await result.Task.WaitAsync(TimeSpan.FromMinutes(10), cancel);
         }
         finally { await callback.StopAsync(); }

@@ -3,6 +3,38 @@ using System.Text.Json.Nodes;
 using static Canonical;
 
 // Only use synthetic review data. No operation accepts an operator database or deploys a resource.
+if (args is ["interrupt-fixture"])
+{
+    // Child of CheckCompetition only. Never accept a database path or open an existing journal.
+    if (!Path.GetFileName(Environment.CurrentDirectory).StartsWith("mcp-rehearsal-",StringComparison.Ordinal) ||
+        !Console.IsInputRedirected) return 2;
+    const string db="interrupted.db";
+    using (File.Open(db,FileMode.CreateNew)) { }
+    var begin=Parse(await Console.In.ReadToEndAsync());
+    using var isolated=new Ledger(db);
+    isolated.Run(new()
+    {
+        ["action"]="migrate", ["approval"]="offline-rehearsal",
+        ["observed"]=begin["observed"]!.DeepClone(), ["objects"]=begin["objects"]!.DeepClone()
+    });
+    isolated.Run(begin);
+    // Simulate a writer exiting after the durable decision, without Dispose or reconciliation.
+    Environment.Exit(73);
+}
+if (args is ["containers"] or ["containers", _] or ["phase1", _])
+{
+    try
+    {
+        var output=args[0]=="phase1" ? ContainerLab.Phase1(args[1]) : ContainerLab.Preflight(args.ElementAtOrDefault(1));
+        Console.WriteLine(Encode(output));
+        return 0;
+    }
+    catch (Exception)
+    {
+        Console.Error.WriteLine("Invalid or missing offline container inputs.");
+        return 1;
+    }
+}
 if (args is ["verify", _, _, _] or ["verify", _, _, _, "--b15-only"])
 {
     try { Console.WriteLine(Encode(Receipts.Verify(args[1],args[2],args[3],args.Length==5))); return 0; }
@@ -14,7 +46,7 @@ if (args is ["verify", _, _, _] or ["verify", _, _, _, "--b15-only"])
 }
 if (args is not (["rehearse", _] or ["rehearse", _, "--compare-node"] or ["rehearse", _, "--compare-node", "--compare-python", _]))
 {
-    Console.Error.WriteLine("Usage: GenericMcp.Integration.Runner rehearse review.json [--compare-node [--compare-python PYTHON]] | verify ROOT BUILDS FEED [--b15-only]");
+    Console.Error.WriteLine("Usage: GenericMcp.Integration.Runner containers [ARTIFACTS] | phase1 DIR | rehearse review.json [--compare-node [--compare-python PYTHON]] | verify ROOT BUILDS FEED [--b15-only]");
     return 2;
 }
 var file = Path.GetFullPath(args[1]);
@@ -171,6 +203,32 @@ static async Task CheckCompetition(string source,string path,JsonObject begin,Js
         ["observed"]=observed["state"]!.DeepClone(),["objects"]=observed["objects"]!.DeepClone()
     };
     Require(reopened.Run(check).Text("status")=="not-applied","unapplied plan must remain pending");
+
+    var info=new ProcessStartInfo("dotnet")
+    {
+        UseShellExecute=false, RedirectStandardInput=true, WorkingDirectory=Path.GetDirectoryName(path)!,
+        StandardInputEncoding=new System.Text.UTF8Encoding(false)
+    };
+    info.ArgumentList.Add(typeof(Receipts).Assembly.Location);
+    info.ArgumentList.Add("interrupt-fixture");
+    using var child=Process.Start(info)!;
+    using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+    try
+    {
+        await child.StandardInput.WriteAsync(json.AsMemory(),deadline.Token);
+        child.StandardInput.Close();
+        await child.WaitForExitAsync(deadline.Token);
+    }
+    finally
+    {
+        if (!child.HasExited) { child.Kill(true); await child.WaitForExitAsync(); }
+    }
+    Require(child.ExitCode==73,"interruption fixture did not reach the pending decision");
+    using var recovered=new Ledger(Path.Combine(info.WorkingDirectory,"interrupted.db"));
+    Require(JsonNode.DeepEquals(head,recovered.Run(new() { ["action"]="status" })) &&
+        recovered.Run(check).Text("status")=="not-applied","pending state lost after writer exit");
+    try { recovered.Run(Parse(json)); throw new InvalidOperationException("duplicate writer after restart"); }
+    catch (InvalidDataException e) when (e.Message=="pending or stale observation") { }
 }
 
 JsonObject Legacy(string path, JsonObject input)
