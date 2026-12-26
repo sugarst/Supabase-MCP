@@ -1,0 +1,29 @@
+Stage,Owner,Directory,Files,Caller,Target,Effect,Success,Failure
+P1,工具链,tools,licenses.py,ci.yml / THIRD_PARTY_NOTICES,Licenses.cs,只读,NuGet 与 npm CSV 一致,缺锁或缺元数据
+P1,工具链,tools,review-history.py,CONTRIBUTING / 发布检查,ReviewHistory.cs,只读,干净索引及完整历史,人工标记或浅克隆
+P2,运维,deploy/k3s,provision.py,部署指南,Provision.cs,集群写入,隔离初始化成功,拒绝重复创建
+P2,站点,deploy/docs,release.py,README 发布流程,Release.cs,发布,准备并发布同一候选,目标或审批变更
+P3,认证,tools/workbuddy,discover.mjs relay.mjs,Start-WorkBuddy.ps1 / business.mjs,WorkBuddy,回环服务,两种登录均通过,策略或来源不一致
+P3,认证,tests/k3s,workbuddy.test.mjs,ci.yml,WorkBuddy.Tests,回环测试,刷新与转发,拒绝越权和重复重试
+P4,发布,tools,business_release.py,受控执行方 / rehearse_implementations.py,Release,SQLite 写入,审批及对账,并发或过时状态
+P4,平台,tools/GenericMcp.Catalog,business.test.mjs catalog.test.mjs delivery.test.mjs partners.test.mjs,ci.yml / npm test,Governance.Tests,测试目录,解包和交付,篡改或输入缺失
+P4,平台,tools/GenericMcp.Catalog,baseline.mjs business.mjs capture.mjs check-overlays.mjs check.mjs delivery.mjs implementation.mjs isolation.mjs rehearse.mjs release.mjs schema.mjs sources.mjs verify.mjs,ci.yml / Test-Standalone.ps1 / governed.py,Catalog,候选目录,校验及生成字节一致,冻结快照漂移
+P4,平台,tests/k3s,governed-release.mjs,lifecycle_run.py / governed.py,K3s.Runner,演练目录,合成审批成功,拒绝错误回执
+P5,测试,tests/governance,test_business_release.py test_platform.py test_release.py test_tool_units.py,ci.yml / unittest,Governance.Tests,测试目录,边界和账本断言,平台混入业务信息
+P5,测试,tests/p0,boundary.py cluster.py prepare.py routes.py sentinels.py,隔离环境验收,Integration.Runner,一次性容器,路由和证书正确,目标不属于实验环境
+P5,测试,tests/phase1,run.mjs,第一阶段验收,Integration.Runner,一次性容器,客户端及回放通过,子进程退出失败
+P5,测试,tests/phase2,rehearse_implementations.py verify_governed.py,ci.yml / 隔离回执复核,Integration.Runner,临时账本及只读复核,回执匹配,证据与制品不符
+P5,测试,tests/k3s,gate.test.mjs test_lifecycle.py,ci.yml,K3s.Tests,测试目录,离线样本通过,多余文件或错批次
+P5,测试,tests/k3s,gate.mjs realm.mjs window.mjs,lab.py / 压测分析,K3s.Runner,配置与判定,同批次性能满足限制,超限或缺窗口
+P5,测试,tests/k3s,business_policy.py business_rollout.py governed.py lab.py lifecycle.py lifecycle_concurrency.py lifecycle_contract.py lifecycle_run.py m0.py m1.py m2.py m3.py m4.py partner.py,统一认证与业务验收,K3s.Runner,隔离集群,M0 至 M4 及业务生命周期,目标错误或回退失败
+Keep,站点,site,astro.config.mjs check.mjs src/content.config.ts src/documents.mjs src/markdown.mjs,npm test,Astro,站点输出,双路径搜索,缺页或断链
+Keep,站点,deploy/docs,verify.mjs,release.py,Node,在线验证,索引可查询,TLS 或页面错误
+Keep,认证,src/GenericMcp.Delegation.Host/Portal,app.js permissions.mjs,门户 / m3-contract.test.mjs,浏览器,用户会话,页面和授权一致,权限不匹配
+Keep,认证,tools/workbuddy,native.mjs oauth.mjs,native.mjs / M4,Node 示例,隔离认证,原生发现,发现响应不一致
+Keep,测试,tests/phase1/edge,index.ts,第一阶段验收,Deno,隔离请求,Edge 互操作,错误响应
+Keep,测试,tests/phase1,client.mjs replay.mjs,run.mjs,Node,隔离请求,回放及调用,客户端失败
+Keep,测试,tests/f4,tool-units.test.mjs,ci.yml,Node,离线断言,工具故障隔离,非预期跨工具影响
+Keep,测试,tests/p0,login.mjs,lab.py,Node,隔离认证,合成登录,登录失败
+Keep,测试,tests/p1,load.mjs write.mjs,第二阶段 P1 验收,Node,隔离负载与写入,成功响应,异常响应
+Keep,测试,tests/phase2,write.mjs,第二阶段验收,Node,隔离写入,按契约确认,未授权写入
+Keep,测试,tests/k3s,auth-relay.mjs bench.mjs business-client.mjs business-policy.mjs client.mjs cross.mjs entry-contract.mjs governed-audit.mjs governed-client.mjs governed-isolation.mjs governed-platform.mjs governed-race.mjs governed-roll.mjs inspector.mjs lifecycle-client.mjs load.mjs m0-client.mjs m0-contract.mjs m0-contract.test.mjs m1-client.mjs m1-contract.mjs m1-contract.test.mjs m2-client.mjs m2-contract.mjs m2-contract.test.mjs m3-browser.mjs m3-contract.test.mjs m4-client.mjs m4-contract.test.mjs order-contract.mjs order-contract.test.mjs parity.mjs partner-client.mjs partner-exit.mjs probe.mjs review.mjs soak.mjs writes.mjs,ci.yml / lab.py / M0 至 M4 / 生命周期,Node,本地断言与隔离探针,协议及浏览器验证,错误回执或外部观察不符

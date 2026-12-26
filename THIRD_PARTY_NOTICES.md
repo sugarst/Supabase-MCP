@@ -4,15 +4,15 @@ Apache-2.0 适用于本项目自有代码及文档。依赖、镜像和商标归
 
 ## 源码依赖审查
 
-[依赖清单](third-party.csv)按生态、名称和版本去重，覆盖主项目、订单示例、测试与文档站，包含传递依赖和 npm 可选平台包。每次更新依赖后应复查差异。审查依据为仓库锁文件与本地包声明，未将这些依赖源码复制进本仓库。
+[依赖清单](third-party.csv)按生态、名称、版本和许可声明去重，覆盖主项目、业务 SDK、订单与库存示例、测试、工具和文档站，包含传递依赖和 npm 可选平台包。每次更新依赖后应复查差异。审查依据为仓库锁文件与本地包声明，未将这些依赖源码复制进本仓库。
 
 | 范围 | 发现 | 处理 |
 | --- | --- | --- |
-| NuGet 100 组 | MIT 76（含一项许可 URL）、Apache-2.0 20、BSD-3-Clause 3、PostgreSQL 1 | MCP SDK、Keycloak Admin SDK 和 OpenTelemetry 使用 Apache-2.0，Supabase 客户端为 MIT，Npgsql 使用 PostgreSQL。保留适用声明 |
+| NuGet 103 组 | MIT 79（含一项许可 URL）、Apache-2.0 20、BSD-3-Clause 3、PostgreSQL 1 | MCP SDK、Keycloak Admin SDK 和 OpenTelemetry 使用 Apache-2.0，Supabase 客户端为 MIT，Npgsql 使用 PostgreSQL。保留适用声明 |
 | npm 367 组 | 包含 MIT、Apache-2.0、ISC、BSD、BlueOak、CC0、0BSD 等声明 | 仅从锁文件还原。静态站点可能包含浏览器端脚本、字体、搜索资源，发布时检查实际产物 |
 | 有额外条件的 npm 包 | lightningcss 系列 12 项 MPL-2.0，elkjs 1 项 EPL-2.0，sharp 平台与 libvips 14 项含 LGPL-3.0-or-later | 保留各自条款。避免直接发布 node_modules。若交付这些组件或修改版，按实际链接与分发方式审查源码获取、修改声明及可重新链接要求。参见 [MPL](https://www.mozilla.org/MPL/2.0/)、[EPL](https://www.eclipse.org/legal/epl-2.0/)、[LGPL](https://www.gnu.org/licenses/lgpl-3.0.html) |
 
-完成[两套解决方案还原](docs/第二阶段-隔离原型与验收.md#4-在本机复现)后在仓库根目录执行 `python tools/licenses.py`。将输出与 CSV 比对，新增、未知或复合许可逐项复核。此表描述上游声明，不代替二进制发布所需的完整许可证文本。
+按 [CI](.github/workflows/ci.yml) 的顺序还原主解决方案，打包本地依赖，还原 OrderMcp、InventoryMcp 和 `tests/DatabaseChecks`，随后在仓库根目录执行 `dotnet run --file tools/scripts/Licenses.cs`。工具读取项目锁、还原结果、本地 nuspec 和两份 npm 锁文件，无需安装 npm 包。过渡期 CI 同时运行 `python3 tools/licenses.py`，逐字节比对两份输出和清单。新增、未知或复合许可逐项复核。此表描述上游声明，不代替二进制发布所需的完整许可证文本。
 
 ## 运行与测试组件
 

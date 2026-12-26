@@ -37,6 +37,11 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Check migration inventory and compare file-based tools on synthetic inputs
+        shell: pwsh
+        run: |
+          ./tests/migration/Test-Baseline.ps1
+          ./tests/migration/Test-Tools.ps1 -Python python3
       - name: Test main solution including .NET 10 delegation contracts and pack Core
         run: |
           dotnet restore GenericMcp.slnx --locked-mode
@@ -63,7 +68,9 @@ jobs:
           dotnet test samples/InventoryMcp/InventoryMcp.slnx -c Release --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
           dotnet publish src/GenericMcp.Host -c Release --no-restore -p:IncludeStockExample=true -o artifacts/stock-generic
           dotnet restore tests/DatabaseChecks/DatabaseChecks.csproj --locked-mode -p:McpProfile=Platform -p:IncludeStockExample=true
-          python3 tools/licenses.py > "$RUNNER_TEMP/licenses.csv"
+          dotnet run --file tools/scripts/Licenses.cs > "$RUNNER_TEMP/licenses.csv"
+          python3 tools/licenses.py > "$RUNNER_TEMP/legacy-licenses.csv"
+          cmp "$RUNNER_TEMP/legacy-licenses.csv" "$RUNNER_TEMP/licenses.csv"
           diff -u third-party.csv "$RUNNER_TEMP/licenses.csv"
       - name: Build the isolated multi-tool consumer from the opt-in hosting package
         shell: pwsh
@@ -119,6 +126,23 @@ jobs:
           MCP_DOCS_GATEWAY=1 npm --prefix site test
       - name: Check tracked files
         run: git diff --exit-code --stat
+
+  tools-windows:
+    name: tools-windows
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compare file-based tools on synthetic inputs
+        shell: pwsh
+        run: |
+          ./tests/migration/Test-Baseline.ps1
+          ./tests/migration/Test-Tools.ps1
 
   secrets:
     name: secret-scan
