@@ -24,8 +24,10 @@ if (operation is not ("secret" or "database" or "storage") || !File.Exists(confi
     return 2;
 }
 
+using var stop = new CancellationTokenSource();
+Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
 Task<string> Kube(string[] options, string? input = null) =>
-    Command.Run("kubectl", ["--kubeconfig", Path.GetFullPath(config), "-n", "supabase", .. options], input, 90);
+    Command.Run("kubectl", ["--kubeconfig", Path.GetFullPath(config), "-n", "supabase", .. options], input, 90, cancel: stop.Token);
 Task Execute(string script) =>
     Kube(["exec", "-i", "supabase-db-0", "-c", "db", "--", "psql", "-XAtq",
         "-v", "ON_ERROR_STOP=1", "-U", "supabase_admin", "postgres"], script);
@@ -68,6 +70,11 @@ try
     }
     Console.WriteLine($"{operation} complete");
     return 0;
+}
+catch (OperationCanceledException)
+{
+    Console.Error.WriteLine("Provisioning interrupted or timed out. Check the target state before retrying.");
+    return 1;
 }
 catch (Exception e)
 {

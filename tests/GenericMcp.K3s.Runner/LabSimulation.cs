@@ -45,6 +45,7 @@ internal sealed class LabSimulation(string sourceRoot=".") : ILabTarget
 {
     private readonly Dictionary<string,JsonObject> resources=new();
     private readonly HashSet<string> ready=new(), foundations=new(), migrations=new(), checks=new(), probes=new();
+    private readonly Queue<string> verification=new();
     private readonly JsonArray trace=new();
     private readonly string id=Guid.NewGuid().ToString("N");
     private string? current;
@@ -65,6 +66,30 @@ internal sealed class LabSimulation(string sourceRoot=".") : ILabTarget
         profile=ns.Split('-')[2];
         LabEvidence.Owner(profile,ns);
         sequence=LabPlan.Migrations(profile,sourceRoot);
+        // Independent acceptance order. An interrupted or reordered probe sequence must not
+        // produce a successful report even if the same set of probes eventually ran.
+        verification.Enqueue("check-pods/ready");
+        verification.Enqueue("probe/"+(profile is "m3" or "m4"?"m2":profile)+"-client");
+        if (profile=="m1")
+        {
+            verification.Enqueue("restart/delegation");
+            verification.Enqueue("rollout/delegation");
+            verification.Enqueue("assert/revocation-preserved");
+        }
+        if (profile=="m4") verification.Enqueue("probe/m4-client");
+        if (profile is "m3" or "m4")
+        {
+            verification.Enqueue("probe/m3-browser");
+            foreach (var check in new[]{"disabled-and-oauth-available","restored"})
+            {
+                verification.Enqueue("configure/"+(profile=="m4"?"OAUTH_DISCOVERY_ENABLED":"PORTAL_ENABLED"));
+                verification.Enqueue("rollout/delegation");
+                verification.Enqueue("assert/"+check);
+                if (profile=="m4") verification.Enqueue("assert/gateway-trust-unchanged");
+            }
+        }
+        verification.Enqueue("check-pods/ready");
+        verification.Enqueue("collect/same-run");
         current=ns;
         return Task.FromResult(id);
     }
@@ -83,6 +108,8 @@ internal sealed class LabSimulation(string sourceRoot=".") : ILabTarget
         BeforeStep?.Invoke(op);
         var name=op.Target;
         var data=op.Data;
+        if (restricted)
+            Require(verification.TryDequeue(out var expected) && expected==op.Action+"/"+name,"missing or reordered verification");
         switch (op.Action)
         {
             case "apply":
@@ -98,7 +125,7 @@ internal sealed class LabSimulation(string sourceRoot=".") : ILabTarget
                 }
                 else Require(!resources.ContainsKey(name),"duplicate resource");
                 if (name=="Deployment/gateway") gateway=Digest(data);
-                resources[name]=data;
+                resources[name]=data.DeepClone().AsObject();
                 break;
             case "foundation":
                 Require(certificates.Count==7 && (name!="api" || guard),"missing prerequisites");
@@ -171,7 +198,7 @@ internal sealed class LabSimulation(string sourceRoot=".") : ILabTarget
                 else restored=rolledBack;
                 break;
             case "collect":
-                Require(probes.SetEquals(profile switch {
+                Require(verification.Count==0 && probes.SetEquals(profile switch {
                     "m3"=>["m2-client","m3-browser"], "m4"=>["m2-client","m4-client","m3-browser"],
                     _=>[profile+"-client"] }) && (!probes.Contains("m3-browser") || restored) &&
                     (probes.Contains("m0-client") || checks.SetEquals(["empty","upgrade","governed"])),"incomplete simulation");

@@ -99,7 +99,9 @@ internal static class Command
         }
         if (program!="kubectl" || arguments[0]!="--kubeconfig" || arguments[2]!="-n" ||
             arguments[3]!="supabase" || seconds!=90) throw new Exception();
+        if (!cancel.CanBeCanceled) throw new Exception();
         var mode = Environment.GetEnvironmentVariable("MCP_FAKE_KUBE");
+        if (mode=="cancel") throw new OperationCanceledException(cancel);
         if (arguments[4]=="get")
         {
             if (mode=="exists") return Task.FromResult("secret/generic-mcp-data");
@@ -119,11 +121,12 @@ internal static class Command
 '@
     $provision = 'deploy/k3s/Provision.cs'
     foreach ($test in 'empty secret 0 complete','exists secret 1 rotation','database database 0 complete',
-                      'bad database 1 URI','storage storage 0 complete','fail database 1 failed') {
+                      'bad database 1 URI','storage storage 0 complete','fail database 1 failed','cancel database 1 interrupted') {
         $mode,$operation,$code,$expected = $test.Split(' ')
         $env:MCP_FAKE_KUBE = $mode
         Test-Command $provision @('--kubeconfig','fixture.config',$operation) $code $expected
     }
+    $env:MCP_FAKE_KUBE='database'
     Set-Content docs/migrations/009_tool_rbac.sql 'begin;'
     Test-Command $provision @('database','--kubeconfig','fixture.config') 1 'boundaries'
     Write-Output 'PASS provision: target, secret, transaction, storage, failure redaction'

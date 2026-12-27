@@ -116,11 +116,20 @@ public static class Observation
     public static void Live(JsonObject state, JsonArray snapshot)
     {
         State(state);
+        var services = state.Obj("services").Select(k => k.Value!.AsObject()).ToArray();
+        CheckResources(snapshot,services.Select(i => (i.Text("deployment"),i.Text("container"))));
+        foreach (var item in services)
+            Match(snapshot.Single(o => o!.Text("kind")=="Deployment" &&
+                o!.Obj("metadata").Text("name")==item.Text("deployment"))!.AsObject(),item);
+    }
+
+    public static void CheckResources(JsonArray snapshot, IEnumerable<(string Deployment, string Container)> workloads)
+    {
+        var services = workloads.ToArray();
         var objects = snapshot.Select(n => n!.AsObject()).ToArray();
         var deployments = objects.Where(o => o.Text("kind") == "Deployment").ToArray();
         Require(!objects.Any(o => o.Text("kind") == "HorizontalPodAutoscaler"),"B15 unbudgeted autoscaling");
-        var services = state.Obj("services").Select(k => k.Value!.AsObject()).ToArray();
-        foreach (var obj in deployments.Where(o => !services.Any(i => i.Text("deployment") == o.Obj("metadata").Text("name"))))
+        foreach (var obj in deployments.Where(o => !services.Any(i => i.Deployment == o.Obj("metadata").Text("name"))))
         foreach (var c in Pod(obj.Obj("spec")).Items("containers"))
             Require(c["env"] == null || !c.Items("env").Any(e => e.Text("name").Equals("Delegation__WorkloadKey", StringComparison.OrdinalIgnoreCase)),
                 "B15 unregistered business deployment");
@@ -134,12 +143,11 @@ public static class Observation
         var keys = Pod(shared).Items("volumes").Single(v => v.Text("name")=="keys").Obj("secret").Items("items").ToArray();
         Require(keys.Length > 0 && keys.All(k => !k.Text("path").Contains("ratelimit",StringComparison.OrdinalIgnoreCase)),
             "B15 unbounded Generic secret projection");
-        foreach (var item in services)
+        foreach (var (name, container) in services)
         {
-            var name = item.Text("deployment");
             var target = Find(name);
             var spec = target.Obj("spec");
-            Workload(spec,item.Text("container"));
+            Workload(spec,container);
             var w = IsUnit(name) ? Unit : Policy.Obj("workload");
             var running = objects.Where(o => o.Text("kind")=="Pod" && o["metadata"]?["labels"]?["app"]?.ToString()==name).ToArray();
             Require(running.Length <= w.Number("replicas") + w.Number("maxSurge"),"B15 excess live Pods including drain");
@@ -147,15 +155,15 @@ public static class Observation
             {
                 var actual = spec.DeepClone().AsObject();
                 actual["template"] = pod.DeepClone();
-                Workload(actual,item.Text("container"));
+                Workload(actual,container);
             }
             Require(App(spec,"edge").Items("volumeMounts").Any(m => m["readOnly"]?.GetValue<bool>() == true &&
                 m.Text("name") == "edge" && m.Text("mountPath") == "/config"),"B15 edge mount");
             var config = Pod(spec).Items("volumes").Single(v => v.Text("name") == "edge").Obj("configMap").Text("name");
             var proxy = objects.Single(o => o.Text("kind") == "ConfigMap" && o.Obj("metadata").Text("name") == config).Obj("data");
-            Require(proxy.Text("locations.conf").StartsWith(Prefix.Replace("__SERVICE__",name),StringComparison.Ordinal) &&
+            Require(Prefix.Contains($"limit_conn business_reads {w.Number("maxConcurrent")};",StringComparison.Ordinal) &&
+                proxy.Text("locations.conf").StartsWith(Prefix.Replace("__SERVICE__",name),StringComparison.Ordinal) &&
                 proxy.Text("nginx.conf").Contains("proxy_next_upstream off;",StringComparison.Ordinal),"B15 workload proxy drift");
-            Match(target,item);
         }
     }
 }

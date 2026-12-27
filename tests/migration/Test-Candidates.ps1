@@ -10,7 +10,7 @@ $oldImages=$env:MCP_CATALOG_IMAGES
 $box=[IO.Directory]::CreateTempSubdirectory('mcp-candidates-')
 Push-Location $root
 try {
-    $cat='tools/GenericMcp.Catalog/bin/Release/net10.0/GenericMcp.Catalog.dll'
+    $cat=Join-Path $root 'tools/GenericMcp.Catalog/bin/Release/net10.0/GenericMcp.Catalog.dll'
     $legacy=$box.CreateSubdirectory('legacy').FullName
     $candidate=$box.CreateSubdirectory('candidate').FullName
     foreach ($key in 'generic','generic-extended','inventory','stock','order','delegation','discovery','partner') {
@@ -127,10 +127,48 @@ try {
         $null=dotnet $cat @Options 2>&1
         if ($LASTEXITCODE -ne 1) { throw "Unexpected rejection status for $($Options[0])" }
     }
+    $archive=(Get-Content "$candidate/business-trial/plan-1.json" -Raw | ConvertFrom-Json -AsHashtable).archive
+    $archive.epoch=$null
+    $archive | ConvertTo-Json -Depth 10 | Set-Content "$candidate/archive.json"
+    $null=dotnet $cat implementation "$candidate/archive.json"
+    $archive.Remove('epoch')
+    $archive | ConvertTo-Json -Depth 10 | Set-Content "$candidate/archive.json"
+    Assert-Rejected @('implementation',"$candidate/archive.json")
     if ($plan.dirty) { Assert-Rejected @('activation',$request,$decision) }
     $proposal.visibility=@{unknown=$true}
     $proposal | ConvertTo-Json | Set-Content $request
     Assert-Rejected @('plan',$request)
+    # Generate a self-consistent inventory bundle from a changed deployment template.
+    # A matching manifest and capacity record alone must not authorize extra replicas.
+    if ($env:GIT_DIR -or $env:GIT_WORK_TREE -or $env:GIT_INDEX_FILE -or $env:GIT_OBJECT_DIRECTORY) {
+        throw 'Expected a shell without Git repository overrides'
+    }
+    $fixture=$box.CreateSubdirectory('drift').FullName
+    foreach ($dir in 'catalog','deploy/k3s/phase2','deploy/k3s/business','tools/workbuddy') {
+        $null=[IO.Directory]::CreateDirectory("$fixture/$dir")
+        if ($dir -eq 'catalog') {
+            Copy-Item "$root/catalog/business" "$fixture/catalog" -Recurse
+            Copy-Item "$root/catalog/*.json" "$fixture/catalog"
+        } else {
+            Get-ChildItem "$root/$dir" -File | Copy-Item -Destination "$fixture/$dir"
+        }
+    }
+    Push-Location $fixture
+    try {
+        git init -q
+        git -c commit.gpgSign=false -c user.name=fixture -c user.email=fixture@example.invalid commit -qm fixture --allow-empty
+        $template="$fixture/deploy/k3s/business/service.yaml"
+        [IO.File]::WriteAllText($template,[IO.File]::ReadAllText($template).Replace('replicas: 1','replicas: 3'))
+        $PSNativeCommandUseErrorActionPreference=$false
+        $diagnostic=dotnet $cat rehearse "$fixture/review" 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 1 -or $diagnostic -notmatch 'B15 replica or surge drift') {
+            throw "Expected B15 rejection during rehearsal, got $diagnostic"
+        }
+        Write-Output 'PASS rejected rendered replica drift before approval'
+    } finally {
+        $PSNativeCommandUseErrorActionPreference=$true
+        Pop-Location
+    }
     $owner.uid='changed'
     $owner | ConvertTo-Json | Set-Content "$candidate/partners-trial/owner.json"
     Assert-Rejected @('governed',"$candidate/partners-trial",$commit,'partners')
@@ -150,6 +188,7 @@ try {
     $env:MCP_CATALOG_IMAGES=$oldImages
     Pop-Location
     if ($box.Parent.FullName -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -and $box.Name -like 'mcp-candidates-*') {
-        $box.Delete($true)
+        # Git creates read-only loose objects on Windows.
+        Remove-Item -LiteralPath $box.FullName -Recurse -Force
     }
 }

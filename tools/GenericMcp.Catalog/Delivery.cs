@@ -183,6 +183,8 @@ public static class Delivery
         var deployments = rendered.Where(o=>o!.Text("kind")=="Deployment").Select(o=>o!.AsObject()).ToArray();
         Require(deployments.Select(o=>o.Obj("metadata").Text("name")).Order(StringComparer.Ordinal)
             .SequenceEqual(workloads.Concat(["delegation","gateway","generic"]).Order(StringComparer.Ordinal)),"workload drift");
+        Observation.CheckResources(rendered,workloads.Select(name=>(name,name)));
+        Catalog.CheckWorkloadBindings(rendered,workloads);
         var containers = deployments.SelectMany(d=>d.Obj("spec").Obj("template").Obj("spec").Items("containers")).ToArray();
         Require(containers.Select(c=>c.Text("name")).ToHashSet().SetEquals(images.Select(p=>p.Key)) &&
             containers.All(c=>c.Text("image")=="registry.example.invalid/mcp/"+c.Text("name")+"@"+images.Text(c.Text("name"))),

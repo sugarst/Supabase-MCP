@@ -109,6 +109,9 @@ public sealed class LabTests
     [InlineData("guard")]
     [InlineData("probe")]
     [InlineData("rollback")]
+    [InlineData("order")]
+    [InlineData("final-check")]
+    [InlineData("trust")]
     public async Task RejectDriftAndCleanUp(string fault)
     {
         var plan = Plan("m4", Namespace);
@@ -123,8 +126,26 @@ public sealed class LabTests
             case "guard": plan.RemoveAll(p => p.Action == "guard"); break;
             case "probe": plan.RemoveAll(p => p.Target == "m4-client"); break;
             case "rollback": plan.Remove(plan.Last(p => p.Action == "configure")); break;
+            case "order":
+                int a = plan.FindIndex(p => p.Target == "m2-client");
+                int b = plan.FindIndex(p => p.Target == "m4-client");
+                (plan[a], plan[b]) = (plan[b], plan[a]);
+                break;
+            case "final-check": plan.Remove(plan.Last(p => p.Action == "check-pods")); break;
+            case "trust": plan.RemoveAll(p => p.Target == "gateway-trust-unchanged"); break;
         }
         await Assert.ThrowsAsync<InvalidDataException>(() => LabRun.Run(target, "m4", Namespace, plan, TestContext.Current.CancellationToken));
+        Assert.True(target.Cleaned);
+    }
+
+    [Fact]
+    public async Task RestartIsRequiredForPersistence()
+    {
+        const string ns = "mcp-verify-m1-00000000";
+        var plan = Plan("m1", ns);
+        plan.RemoveAll(op => op.Phase == "persistence");
+        var target = new LabSimulation(Repository());
+        await Assert.ThrowsAsync<InvalidDataException>(() => LabRun.Run(target, "m1", ns, plan, TestContext.Current.CancellationToken));
         Assert.True(target.Cleaned);
     }
 

@@ -118,8 +118,31 @@ public static class Catalog
         return result;
     }
 
+    internal static void CheckWorkloadBindings(JsonArray objects, IEnumerable<string> names)
+    {
+        foreach (var name in names)
+        {
+            var spec = objects.Single(o=>o!.Text("kind")=="Deployment" && o!.Obj("metadata").Text("name")==name)!.Obj("spec");
+            var app = spec.Obj("template").Obj("spec").Items("containers").Single(c=>c.Text("name")==name);
+            Require(app.Items("volumeMounts").Single(v=>v.Text("mountPath")=="/identity" && v["readOnly"]?.GetValue<bool>()==true)
+                .Text("name")=="keys","invalid identity mount");
+            if (Regex.IsMatch(name,@"\A[a-z][a-z0-9]{0,18}unit[12]\z"))
+            {
+                var selector = new JsonObject { ["app"]=name };
+                var service = objects.Single(o=>o!.Text("kind")=="Service" && o!.Obj("metadata").Text("name")==name)!;
+                var env = app.Items("env").Where(e=>e.Text("name").StartsWith("Audit__Tools__",StringComparison.Ordinal)).ToArray();
+                var proof = app.Items("env").Where(e=>e.Text("name")=="Delegation__WorkloadKey").ToArray();
+                Require(JsonNode.DeepEquals(spec.Obj("selector")["matchLabels"],selector) &&
+                    JsonNode.DeepEquals(service.Obj("spec")["selector"],selector) && env.Length==1 &&
+                    proof.Length==1 && env.Concat(proof)
+                        .All(e=>e.Obj("valueFrom").Obj("secretKeyRef").Text("name")==name+"-proof"),"unit isolation drift");
+            }
+        }
+    }
+
     public static JsonObject Implementation(JsonObject request, JsonObject? approved = null)
     {
+        Require(request.ContainsKey("epoch"),"explicit archive epoch required");
         var directory = request.Text("directory");
         var trusted = request.Text("manifest");
         var bundle = Verify(directory,trusted);
@@ -148,18 +171,6 @@ public static class Catalog
             var app = spec.Obj("template").Obj("spec").Items("containers").Single(c=>c.Text("name")==name);
             var image = app.Text("image");
             Require(image.Split('@').Last()==images.Text(name) && app.Remove("image"),"image lock drift");
-            Require(app.Items("volumeMounts").Single(v=>v.Text("mountPath")=="/identity" && v["readOnly"]?.GetValue<bool>()==true)
-                .Text("name")=="keys","invalid identity mount");
-            if (Regex.IsMatch(name,@"\A[a-z][a-z0-9]{0,18}unit[12]\z"))
-            {
-                var selector = new JsonObject { ["app"]=name };
-                var service = objects.Single(o=>o!.Text("kind")=="Service" && o!.Obj("metadata").Text("name")==name)!;
-                var env = app.Items("env").Where(e=>e.Text("name").StartsWith("Audit__Tools__",StringComparison.Ordinal)).ToArray();
-                Require(JsonNode.DeepEquals(spec.Obj("selector")["matchLabels"],selector) &&
-                    JsonNode.DeepEquals(service.Obj("spec")["selector"],selector) && env.Length==1 &&
-                    env.Concat(app.Items("env").Where(e=>e.Text("name")=="Delegation__WorkloadKey"))
-                        .All(e=>e.Obj("valueFrom").Obj("secretKeyRef").Text("name")==name+"-proof"),"unit isolation drift");
-            }
             services.Add(name,new JsonObject
             {
                 ["deployment"]=name, ["container"]=name, ["image"]=image, ["sdk"]=sdk.Text(name), ["spec"]=Digest(spec),
@@ -168,6 +179,7 @@ public static class Catalog
         }
         Require(services.Count == sdk.Count && deployments.Keys.ToHashSet().SetEquals(services.Select(p=>p.Key)
             .Concat(["generic","gateway","delegation"])),"unexpected services");
+        CheckWorkloadBindings(objects,services.Select(s=>s.Key));
         var state = new JsonObject
         {
             ["environment"]=request.Text("environment"), ["manifest"]=trusted, ["isolation"]=bundle["isolation.json"]!.DeepClone(),
