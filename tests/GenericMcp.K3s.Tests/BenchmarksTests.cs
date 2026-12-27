@@ -81,6 +81,10 @@ public sealed class BenchmarksTests
     [InlineData("count")]
     [InlineData("partial")]
     [InlineData("nonfinite")]
+    [InlineData("inverted")]
+    [InlineData("short")]
+    [InlineData("empty-batch")]
+    [InlineData("empty-namespace")]
     public void RefusesMismatchedSamples(string problem)
     {
         var runs=Reports();
@@ -89,6 +93,14 @@ public sealed class BenchmarksTests
         switch (problem)
         {
             case "partial": rows.RemoveAt(1); break;
+            case "inverted": rows[0]!["p50"]=501d; break;
+            case "short":
+                foreach (var run in runs) run.Value!["report"]![1]!["n"]=15;
+                break;
+            case "empty-batch":
+            case "empty-namespace":
+                foreach (var run in runs) run.Value![problem[6..]]=" ";
+                break;
             case "count": rows[0]!["n"]=5; break;
             case "nonfinite": rows[0]!["p95"]=double.NaN; break;
             default: read[problem]="other"; break;
@@ -99,7 +111,7 @@ public sealed class BenchmarksTests
     [Fact]
     public void SixContinuousWindowsExcludeWarmup()
     {
-        var lines=Enumerable.Range(0,7).Select(i=>"WINDOW "+System.Text.Json.JsonSerializer.Serialize(new
+        var lines=Enumerable.Range(0,7).Select(i=>(i==6?"PASS ":"WINDOW ")+System.Text.Json.JsonSerializer.Serialize(new
         {
             calls=1+300*i,seconds=300*i,renewed=2*(i*5/7),cycle=0,
             read=new {n=225,p95=130+i},order=new {n=75,p95=150+i}
@@ -107,6 +119,10 @@ public sealed class BenchmarksTests
         var summary=Benchmarks.Window(lines);
         Assert.Equal("""{"calls":1800,"maxOrderP95":156,"maxReadP95":136,"order":450,"read":1350,"renewals":8,"seconds":1800}""",Encode(summary));
         Assert.Throws<InvalidDataException>(()=>Benchmarks.Window(lines.Take(6)));
+        Assert.Throws<InvalidDataException>(()=>Benchmarks.Window(lines.Append("FAIL {}")));
+        Assert.Throws<InvalidDataException>(()=>Benchmarks.Window(lines.Append(lines[^1])));
+        Assert.Throws<InvalidDataException>(()=>Benchmarks.Window(lines.Select(s=>s.Replace("PASS ","WINDOW "))));
+        Assert.Throws<InvalidDataException>(()=>Benchmarks.Window(lines.Select(s=>s.Replace("WINDOW ","PASS "))));
         foreach (var (oldText,bad) in new[]{("600","661"),("\"n\":75","\"n\":74"),("132","501"),("152","2001"),("601","602"),("WINDOW","FAIL")})
         {
             var copy=lines.ToArray();

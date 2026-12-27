@@ -7,7 +7,8 @@ internal static class Benchmarks
     {
         var direct = runs.Obj("direct");
         int[] levels = [1,4,8,16];
-        Require(runs.Count == 3 && direct.Text("batch").Length > 0,"expected three paired reports");
+        Require(runs.Count == 3 && !string.IsNullOrWhiteSpace(direct.Text("batch")) &&
+            !string.IsNullOrWhiteSpace(direct.Text("namespace")),"expected three paired reports");
         foreach (var name in new[] { "direct","read","order" })
         {
             var run = runs.Obj(name);
@@ -44,19 +45,20 @@ internal static class Benchmarks
     public static JsonObject Window(IEnumerable<string> lines)
     {
         var data = lines.Where(l=>l.StartsWith("WINDOW ") || l.StartsWith("PASS ") || l.StartsWith("FAIL "))
-            .Take(7).Select(l=>
+            .Take(8).Select(l=>
             {
                 Require(!l.StartsWith("FAIL "),"probe failed");
-                return Parse(l[(l.IndexOf(' ')+1)..]);
+                return (Final:l.StartsWith("PASS "), Row:Parse(l[(l.IndexOf(' ')+1)..]));
             }).ToArray();
-        Require(data.Length==7,"expected baseline and six windows");
-        var first = data[0];
+        Require(data.Length==7 && !data.Take(6).Any(entry => entry.Final) && data[^1].Final,
+            "expected baseline, five interim windows and one final window");
+        var first = data[0].Row;
         Require(first.Number("calls")==1 && first.Number("seconds") is >=0 and <=5 && first.Number("renewed")==0,"bad baseline");
         int calls=0, seconds=0, read=0, order=0, maxRead=0, maxOrder=0;
         for (int i=1; i<data.Length; i++)
         {
-            var previous=data[i-1];
-            var row=data[i];
+            var previous=data[i-1].Row;
+            var row=data[i].Row;
             var elapsed=checked(row.Number("seconds")-previous.Number("seconds"));
             var n=checked(row.Number("calls")-previous.Number("calls"));
             var reads=row.Obj("read");
@@ -73,7 +75,7 @@ internal static class Benchmarks
             maxRead=Math.Max(maxRead,reads.Number("p95"));
             maxOrder=Math.Max(maxOrder,orders.Number("p95"));
         }
-        int renewed=data[^1].Number("renewed");
+        int renewed=data[^1].Row.Number("renewed");
         Require(seconds>=1800 && renewed>=2,"short interval or insufficient renewals");
         return new JsonObject { ["calls"]=calls, ["seconds"]=seconds, ["renewals"]=renewed,
             ["read"]=read, ["order"]=order, ["maxReadP95"]=maxRead, ["maxOrderP95"]=maxOrder };

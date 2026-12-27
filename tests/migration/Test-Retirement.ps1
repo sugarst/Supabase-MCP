@@ -35,6 +35,16 @@ try {
         'deploy/k3s/Provision.cs','deploy/docs/Release.cs','tests/phase1/Replay.cs'
     )
     foreach ($group in $inventory | Where-Object Stage -in 'P3','P4','P5') {
+        if ($group.Target -eq 'Retired') {
+            if ($group.Directory -ne 'tests/k3s' -or $group.Files -ne 'inspector.mjs probe.mjs soak.mjs') {
+                throw 'Unexpected retirement without a replacement'
+            }
+            continue
+        }
+        if ($group.Target -eq 'OrderMcp.Tests') {
+            $targets += 'samples/OrderMcp/OrderMcp.Tests/OrderMcp.Tests.csproj'
+            continue
+        }
         $base = if ($group.Target -match '(^|\.)(Tests|Runner)$') { 'tests' } else { 'tools' }
         $name = "GenericMcp.$($group.Target)"
         $targets += "$base/$name/$name.csproj"
@@ -46,21 +56,19 @@ try {
     }
 
     # Inventory checks and the restricted-PATH probe name retired runtimes in refusal assertions only.
-    # Keep paths distinct: tests/p1/load.mjs remains a live SDK client and soak uses a local login module.
+    # Keep the SDK clients in tests/p1 and tests/phase1 distinct from the retired lab.
     $retiredModules = @($legacy.Keys | Where-Object { $_ -match '^tests/.+\.mjs$' })
-    if ($retiredModules.Count -ne 34) { throw 'Review retired test modules in Inventory.csv' }
+    if ($retiredModules.Count -ne 40) { throw 'Review retired test modules in Inventory.csv' }
     $modulePattern = ($retiredModules | ForEach-Object {
         $name = Split-Path $_ -Leaf
-        if ($name -in 'load.mjs','login.mjs') { '(?<![\w.-])' + [regex]::Escape($_.Substring('tests/'.Length)).Replace('/', '[/\\]') }
+        if ($name -in 'load.mjs','client.mjs') { '(?<![\w.-])' + [regex]::Escape($_.Substring('tests/'.Length)).Replace('/', '[/\\]') }
         else { '(?<![\w.-])' + [regex]::Escape($name) }
     }) -join '|'
     $references = foreach ($file in $tracked) {
         if ($file -in 'tests/migration/Test-Retirement.ps1','tests/migration/Test-Baseline.ps1','tests/migration/Test-Offline.ps1' -or $file -in $pending) { continue }
         if ($file -notmatch '\.(cs|csproj|ps1|sh|cmd|props|targets|ya?ml|m?js|ts)$|(^|/)Dockerfile[^/]*$|(^|/)package\.json$|^README.*\.md$|^CONTRIBUTING\.md$|^deploy/[^/]+/README\.md$|^docs/access\.md$') { continue }
         $patterns = @($modulePattern,'(?i)\bpython(3(\.\d+)?)?(\.exe)?\b|\.py\b|GenericMcp\.Catalog[/\\][\w.-]+\.mjs|npm.*GenericMcp\.Catalog|workbuddy[/\\](relay|discover)\.mjs')
-        # Relative imports omit the directory that distinguishes these two retired names.
-        if ($file -match '^tests/k3s/[^/]+$') { $patterns += '(?<![\w./\\-])\.[/\\]load\.mjs\b' }
-        if ($file -match '^tests/p0/[^/]+$') { $patterns += '(?<![\w./\\-])\.[/\\]login\.mjs\b' }
+        if ($file -match '^tests/k3s/[^/]+$') { $patterns += '(?<![\w./\\-])\.[/\\](load|client)\.mjs\b' }
         $matchesFound = Select-String -LiteralPath $file -Pattern $patterns
         foreach ($hit in $matchesFound) { "$file#$($hit.LineNumber)" }
     }
