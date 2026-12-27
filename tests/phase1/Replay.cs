@@ -45,7 +45,7 @@ static List<JsonElement> ReadRecording(string path, string name)
     using var reader = new StreamReader(path, new UTF8Encoding(false, true));
     var header = JsonElement.Parse(reader.ReadLine() ?? throw new InvalidDataException(), options);
     if (header.GetProperty("version").GetInt32() != 2 ||
-        header.TryGetProperty("title", out var title) && title.GetString() != name + " | MCP Inspector CLI")
+        header.GetProperty("title").GetString() != name + " | MCP Inspector CLI")
         throw new InvalidDataException();
 
     var events = new List<JsonElement>();

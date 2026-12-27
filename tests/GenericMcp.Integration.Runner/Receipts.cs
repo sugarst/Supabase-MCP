@@ -137,10 +137,9 @@ internal static class Receipts
             next["epoch"]=4;
             var browser=Load("browser");
             var native=Load("native");
-            var audit=Load("audit-gap");
-            Observation.RevocationMetrics(race.Obj("metrics"),audit.Obj("metrics"));
+            Observation.RevocationMetrics(race.Obj("metrics"),Load("audit-gap"));
             Require(DeepEquals(next,race["after"]) &&
-                rows.All(row=>row![1]!.ToString()!=race.Text("rejected")) && audit.Obj("exception").Number("attempts")==1 &&
+                rows.All(row=>row![1]!.ToString()!=race.Text("rejected")) &&
                 browser["stockCheck"]!.GetValue<bool>() &&
                 browser.Number("stockRead")==403 && browser.Number("stockExport")==403 && native.Number("businessTraces")==4 &&
                 native.Number("insufficientScope")==403 && DeepEquals(observed,native["runtimeImages"]) &&

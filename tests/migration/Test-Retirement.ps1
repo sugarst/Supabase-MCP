@@ -51,13 +51,17 @@ try {
     if ($retiredModules.Count -ne 34) { throw 'Review retired test modules in Inventory.csv' }
     $modulePattern = ($retiredModules | ForEach-Object {
         $name = Split-Path $_ -Leaf
-        if ($name -in 'load.mjs','login.mjs') { [regex]::Escape($_.Substring('tests/'.Length)).Replace('/', '[/\\]') }
+        if ($name -in 'load.mjs','login.mjs') { '(?<![\w.-])' + [regex]::Escape($_.Substring('tests/'.Length)).Replace('/', '[/\\]') }
         else { '(?<![\w.-])' + [regex]::Escape($name) }
     }) -join '|'
     $references = foreach ($file in $tracked) {
         if ($file -in 'tests/migration/Test-Retirement.ps1','tests/migration/Test-Baseline.ps1','tests/migration/Test-Offline.ps1' -or $file -in $pending) { continue }
         if ($file -notmatch '\.(cs|csproj|ps1|sh|cmd|props|targets|ya?ml|m?js|ts)$|(^|/)Dockerfile[^/]*$|(^|/)package\.json$|^README.*\.md$|^CONTRIBUTING\.md$|^deploy/[^/]+/README\.md$|^docs/access\.md$') { continue }
-        $matchesFound = Select-String -LiteralPath $file -Pattern $modulePattern,'(?i)\bpython(3(\.\d+)?)?(\.exe)?\b|\.py\b|GenericMcp\.Catalog[/\\][\w.-]+\.mjs|npm.*GenericMcp\.Catalog|workbuddy[/\\](relay|discover)\.mjs'
+        $patterns = @($modulePattern,'(?i)\bpython(3(\.\d+)?)?(\.exe)?\b|\.py\b|GenericMcp\.Catalog[/\\][\w.-]+\.mjs|npm.*GenericMcp\.Catalog|workbuddy[/\\](relay|discover)\.mjs')
+        # Relative imports omit the directory that distinguishes these two retired names.
+        if ($file -match '^tests/k3s/[^/]+$') { $patterns += '(?<![\w./\\-])\.[/\\]load\.mjs\b' }
+        if ($file -match '^tests/p0/[^/]+$') { $patterns += '(?<![\w./\\-])\.[/\\]login\.mjs\b' }
+        $matchesFound = Select-String -LiteralPath $file -Pattern $patterns
         foreach ($hit in $matchesFound) { "$file#$($hit.LineNumber)" }
     }
     $references = @($references | Where-Object { $_ })

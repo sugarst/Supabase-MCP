@@ -133,7 +133,7 @@
 | 20 | `tests/k3s/client.mjs` | 保留 | 既有客户端传输和读断言，暂缓 | 含 send、rpc、tool 和顶层合成用例，其他片段依赖同类注入。七读与订单只适用于指定投影，不能作为纯平台预期 |
 | 21 | `tests/k3s/cross.mjs` | 并入 | Delegation.Tests | 用独立请求上下文验证重复绑定冲突、单会话退出与全量解绑。真实跨副本路由和 TLS 不算离线覆盖 |
 | 22 | `tests/k3s/entry-contract.mjs` | 并入 | Delegation.Tests | 复用 PublicHttpContract、取消测试和原 JSON，用例补齐超时后下一请求恢复。保留 JSON，淘汰未接线的 JS 适配层 |
-| 23 | `tests/k3s/governed-audit.mjs` | 并入 | GenericMcp.Tests、Governance.Tests | 覆盖读成功后结果记录失败、缺口识别、对账和恢复。区分写入前审计失败与读取后记录失败 |
+| 23 | `tests/k3s/governed-audit.mjs` | 并入 | GenericMcp.Tests、Governance.Tests | 覆盖读成功后结果记录失败、缺口识别、对账和恢复。审计缺口 `metrics.gap` 须与 `exception.trace` 的 32 位小写十六进制追踪标识一致，尝试次数为 1 且已恢复。区分写入前审计失败与读取后记录失败 |
 | 24 | `tests/k3s/governed-client.mjs` | 并入 | Delegation.Tests | 用当前批准的工具选择验证最小 PAT、缺少读权限和拒绝未选工具。先处理依赖其共享函数的其他片段 |
 | 25 | `tests/k3s/governed-isolation.mjs` | 并入 | K3s.Tests、Delegation.Tests | 验证取消、假成功、故障工具与对照工具隔离、样本及分位数越界。合成样本不代表真实延迟 |
 | 26 | `tests/k3s/governed-platform.mjs` | 并入 | Delegation.Tests、Governance.Tests | 覆盖平台版本切换、摘要变化、旧授权失效、过时请求拒绝和重新授权，移除固定 12 项假设 |
@@ -184,7 +184,7 @@
 - 保持职责不变。已用 `tests/phase1/Replay.cs` 一换一替换旧脚本，无 `.csproj`、无第三方包、无新子命令。从仓库根目录执行 `dotnet run --file tests/phase1/Replay.cs`。
 - 输入为 `artifacts/phase1/Supabase.cast`、`Keycloak.cast`，输出仍为同目录的 `replay.html`。只把文件读写、JSON 解析、安全嵌入和 HTML 生成迁到 .NET。保留浏览器内事件顺序、时间间隔、两条轨道和重播按钮，离线打开不发网络请求。
 - [ContainerLab.Phase1](../tests/GenericMcp.Integration.Runner/ContainerLab.cs) 校验同目录报告与录制并返回摘要。正式验收先运行已有 `phase1 DIR`，再从同一批已脱敏录制生成页面。渲染器不调用旧脚本、不复制业务报告判定，也不将旧报告格式变成平台准入条件。
-- 缺轨、错误版本、错误事件类型、非法时间或倒序、未脱敏数据、损坏 JSON 应非零退出，错误消息不回显原文。验证中文、引号、尖括号、`</script>` 等按文本显示。两轨均验证后才以同目录临时文件替换输出，失败保留原页面并清理临时文件。
+- 两轨标题须分别为 `Supabase | MCP Inspector CLI`、`Keycloak | MCP Inspector CLI`。缺轨、标题缺失或错配、错误版本、错误事件类型、非法时间或倒序、未脱敏数据、损坏 JSON 应非零退出，错误消息不回显原文。验证中文、引号、尖括号、`</script>` 等按文本显示。两轨均验证后才以同目录临时文件替换输出，失败保留原页面并清理临时文件。
 - 复用 [Test-Tools.ps1](../tests/migration/Test-Tools.ps1) 的隔离目录和合成数据，在 Windows、Linux 验证。不要把 Node 作为新脚本的依赖，浏览器行为另用既有站点或浏览器验收条件确认。
 
 ### 4.2 并入项目只迁移当前仍有效的行为

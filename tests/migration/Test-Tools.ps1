@@ -138,7 +138,10 @@ try {
     $badEvents = @('[', "$last`n$first", '[-1,"o","x"]', '[1e400,"o","x"]', '[2147484,"o","x"]',
         '[0,"i","x"]', '[0,"o",null]', '[0,"o","Bearer sample.marker"]',
         '[0,"o","11111111-1111-1111-1111-111111111111"]')
-    $badInputs = @("{`"version`":1}`n$first", "{`"version`":2,`"version`":2}`n$first", $header)
+    $badInputs = @($header, "{`"version`":2}`n$first")
+    $badInputs += @($header.Replace('Keycloak','Supabase'), $first) -join "`n"
+    $badInputs += @($header.Replace(':2',':1'), $first) -join "`n"
+    $badInputs += @($header.Replace(':2',':2,"version":2'), $first) -join "`n"
     $badInputs += @($header, '[0,"o","Bea"]', '[1,"o","rer sample.marker"]') -join "`n"
     $badInputs += @($header, '[0,"o","11111111-1111-"]', '[1,"o","1111-1111-111111111111"]') -join "`n"
     foreach ($bad in $badInputs + @($badEvents | ForEach-Object { "$header`n$_" })) {

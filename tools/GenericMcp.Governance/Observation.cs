@@ -72,7 +72,11 @@ public static class Observation
         Require(race.Number("stale") is 401 or 403 && race.Number("blocked") == 403 &&
             !race["patHint"]!.GetValue<bool>() && race["inventory"]!.GetValue<bool>() && race["generic"]!.GetValue<bool>(),
             "revocation must preserve unrelated reads");
-        Require(audit["restored"]!.GetValue<bool>() && !string.IsNullOrWhiteSpace(audit.Text("gap")), "missing audit recovery");
+        var metrics = audit.Obj("metrics");
+        var exception = audit.Obj("exception");
+        var gap = metrics.Text("gap");
+        Require(metrics["restored"]!.GetValue<bool>() && Regex.IsMatch(gap, @"\A[0-9a-f]{32}\z") &&
+            exception.Text("trace") == gap && exception.Number("attempts") == 1, "unmatched audit recovery");
     }
     public static void Image(string value) => Require(Regex.IsMatch(value, @"\A[^\s@]+@sha256:[a-f0-9]{64}\z"), "immutable image required");
     private static bool IsUnit(string name) => Regex.IsMatch(name, @"\A[a-z][a-z0-9]{0,18}unit[12]\z");

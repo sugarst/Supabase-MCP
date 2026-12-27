@@ -52,7 +52,12 @@ public sealed class CandidateTests
     public void RevocationRequiresBothIndependentControlsAndAuditRecovery()
     {
         var race = Parse("""{"stale":401,"blocked":403,"patHint":false,"inventory":true,"generic":true}""");
-        var audit = Parse("""{"gap":"sample-trace","restored":true}""");
+        var audit = Parse("""
+            {
+                "metrics":{"gap":"0123456789abcdef0123456789abcdef","restored":true},
+                "exception":{"trace":"0123456789abcdef0123456789abcdef","attempts":1}
+            }
+            """);
         Observation.RevocationMetrics(race, audit);
         race["stale"] = 403;
         Observation.RevocationMetrics(race, audit);
@@ -63,11 +68,20 @@ public sealed class CandidateTests
             else altered[key] = !value!.GetValue<bool>();
             Assert.Throws<InvalidDataException>(() => Observation.RevocationMetrics(altered, audit));
         }
-        audit["restored"] = false;
+        audit.Obj("metrics")["restored"] = false;
         Assert.Throws<InvalidDataException>(() => Observation.RevocationMetrics(race, audit));
-        audit["restored"] = true;
-        audit["gap"] = "";
+        audit.Obj("metrics")["restored"] = true;
+        audit.Obj("exception")["attempts"] = 2;
         Assert.Throws<InvalidDataException>(() => Observation.RevocationMetrics(race, audit));
+        audit.Obj("exception")["attempts"] = 1;
+        audit.Obj("exception")["trace"] = "abcdef0123456789abcdef0123456789";
+        Assert.Throws<InvalidDataException>(() => Observation.RevocationMetrics(race, audit));
+        foreach (var invalid in new[] { "", "sample-trace" })
+        {
+            audit.Obj("metrics")["gap"] = invalid;
+            audit.Obj("exception")["trace"] = invalid;
+            Assert.Throws<InvalidDataException>(() => Observation.RevocationMetrics(race, audit));
+        }
     }
 
     [Theory]
