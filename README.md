@@ -207,6 +207,8 @@ npm --prefix site start
 
 站点位于 `/docs/`，与 MCP 共用域名。页面和搜索索引可能向所有可达用户开放。只发布已脱敏的内容。提交或推送 Git 不触发部署。
 
+.NET 10 迁移期间，可在独立检出目录执行 `dotnet run --file deploy/docs/Release.cs -- prepare`，使用 `inspect` 复核本地 OCI 候选。它与下列流程共用产物目录，不能并行准备。真实发布仍按已批准的单一流程操作，出现部分写入先核实现场。详见[迁移验收记录](docs/Python和Node.js技术栈统一迁移到.NET10技术方案.md)。
+
 1. 使用 Node 24、Docker、Python 3.11+。运行 `npm --prefix site ci`。设置 `MCP_DOCS_ORIGIN` 为 HTTPS 源地址（仅域名及可选端口），`MCP_REGISTRY` 为 Harbor 主机及可选端口。准备可发布版本前还须设置 `MCP_EXPECTED_API`，未设置时只可本地构建。按需在 [清单](deploy/docs/resources.yaml) 调整命名空间、Gateway、镜像拉取 Secret，Harbor 项目为 `infra`。
 2. 运行 `python deploy/docs/release.py prepare`。它检查本地工作区、站点、索引和 Nginx 镜像，输出候选版本。使用 `npm --prefix site run preview -- --base /docs --outDir dist-gateway` 预览。`watch` 只准备本地候选。
 3. 仅在部署机上设置 `MCP_KUBECONFIG`、`MCP_EXPECTED_API`（完整 Kubernetes HTTPS API 地址）、`MCP_HARBOR_USER`、`MCP_HARBOR_PASSWORD_FILE`、`MCP_HARBOR_CA` 和 `MCP_GATEWAY_CA`。文件放在仓库外，使用最小权限。确保域名能解析。每次明确批准目标和版本后才运行 `python deploy/docs/release.py publish <版本号>`。脚本检查目标、预检清单、按摘要部署并验证 HTTPS。改变目标需重新准备。

@@ -51,6 +51,8 @@ pwsh -NoProfile -File .\tools\workbuddy\Start-WorkBuddy.ps1 -Origin https://mcp.
 
 ## WorkBuddy 本机代理自动续期
 
+**Windows x64 验收候选**。由维护人员运行 `./tools/GenericMcp.WorkBuddy/Publish.ps1` 构建自包含 ZIP。核对可信渠道给出的 ZIP 摘要后，解压到新目录，执行 `.\GenericMcp.WorkBuddy.exe --check-policy`。当前仅覆盖 `phase2-readonly-v1`，不混用其他发布包的清单。经批准的测试环境可执行 `.\GenericMcp.WorkBuddy.exe -Origin https://mcp.example.invalid:30443`，自动发现追加 `-AutoDiscover`。直接启动无需 Node、PowerShell 或共享 .NET 运行时。两个代理使用同一组端口，切换前先退出旧进程。常规用户继续使用下方已批准版本。
+
 使用同一可信版本的本机脚本与[客户端清单](../catalog/releases/phase2-readonly-v1/workbuddy.json)，保留仓库目录结构及同目录下的 `manifest.json`。脚本按 `manifest.json` 中的 SHA-256 记录校验 `workbuddy.json`，请从可信发布包一并取得两个文件。
 
 使用只支持固定 Bearer 的客户端时，可在同一台 Windows 电脑上运行本机连接工具。需要 PowerShell 7.4+、Node.js 24+ 和受信任的网关证书。先确认登录源站与当前部署一致。在仓库根目录执行以下命令，将示例源站替换为本页顶部 MCP 地址去掉 `/mcp` 后的部分。

@@ -17,9 +17,18 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/GenericMcp.Delegation.Tests/GenericMcp.Delegation.Tests.csproj" />
+    <Project Path="tests/GenericMcp.Governance.Tests/GenericMcp.Governance.Tests.csproj" />
+    <Project Path="tests/GenericMcp.Integration.Runner/GenericMcp.Integration.Runner.csproj" />
+    <Project Path="tests/GenericMcp.K3s.Runner/GenericMcp.K3s.Runner.csproj" />
+    <Project Path="tests/GenericMcp.K3s.Tests/GenericMcp.K3s.Tests.csproj" />
     <Project Path="tests/GenericMcp.Tests/GenericMcp.Tests.csproj" />
+    <Project Path="tests/GenericMcp.WorkBuddy.Tests/GenericMcp.WorkBuddy.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
+    <Project Path="tools/GenericMcp.Catalog/GenericMcp.Catalog.csproj" />
     <Project Path="tools/GenericMcp.Generator/GenericMcp.Generator.csproj" />
+    <Project Path="tools/GenericMcp.Governance/GenericMcp.Governance.csproj" />
+    <Project Path="tools/GenericMcp.Release/GenericMcp.Release.csproj" />
+    <Project Path="tools/GenericMcp.WorkBuddy/GenericMcp.WorkBuddy.csproj" />
   </Folder>
 </Solution>

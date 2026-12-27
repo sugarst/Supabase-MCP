@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../GenericMcp.Governance/GenericMcp.Governance.csproj" />
+    <PackageReference Include="YamlDotNet" />
+    <InternalsVisibleTo Include="GenericMcp.Governance.Tests" />
+    <InternalsVisibleTo Include="GenericMcp.K3s.Runner" />
+    <InternalsVisibleTo Include="GenericMcp.Integration.Runner" />
+  </ItemGroup>
+</Project>

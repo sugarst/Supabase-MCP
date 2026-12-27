@@ -37,6 +37,13 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Check migration inventory and compare file-based tools on synthetic inputs
+        shell: pwsh
+        run: |
+          ./tests/migration/Test-Baseline.ps1
+          ./tests/migration/Test-Retirement.ps1
+          ./tests/migration/Test-Tools.ps1 -Python python3
+          ./tests/migration/Test-Deployment.ps1
       - name: Test main solution including .NET 10 delegation contracts and pack Core
         run: |
           dotnet restore GenericMcp.slnx --locked-mode
@@ -63,7 +70,9 @@ jobs:
           dotnet test samples/InventoryMcp/InventoryMcp.slnx -c Release --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
           dotnet publish src/GenericMcp.Host -c Release --no-restore -p:IncludeStockExample=true -o artifacts/stock-generic
           dotnet restore tests/DatabaseChecks/DatabaseChecks.csproj --locked-mode -p:McpProfile=Platform -p:IncludeStockExample=true
-          python3 tools/licenses.py > "$RUNNER_TEMP/licenses.csv"
+          dotnet run --file tools/scripts/Licenses.cs > "$RUNNER_TEMP/licenses.csv"
+          python3 tools/licenses.py > "$RUNNER_TEMP/legacy-licenses.csv"
+          cmp "$RUNNER_TEMP/legacy-licenses.csv" "$RUNNER_TEMP/licenses.csv"
           diff -u third-party.csv "$RUNNER_TEMP/licenses.csv"
       - name: Build the isolated multi-tool consumer from the opt-in hosting package
         shell: pwsh
@@ -85,13 +94,24 @@ jobs:
           node tools/GenericMcp.Catalog/check.mjs
           node tools/GenericMcp.Catalog/baseline.mjs
           node tools/GenericMcp.Catalog/check-overlays.mjs
+          dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- check "$MCP_CATALOG_OUTPUT" --compare-node > "$RUNNER_TEMP/catalog-dotnet.json"
+          dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- baseline
+          dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- check-overlays
           npm --prefix tools/GenericMcp.Catalog test
-          node tools/GenericMcp.Catalog/business.mjs
-          node tools/GenericMcp.Catalog/business.mjs --inventory-only
-          node tools/GenericMcp.Catalog/business.mjs --partners
+          dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- business
+          dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- business --inventory-only
+          dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- business --partners
           node --test tools/GenericMcp.Catalog/partners.test.mjs tests/f4/tool-units.test.mjs
-          node tools/GenericMcp.Catalog/rehearse.mjs
+          dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- rehearse
           python3 tests/phase2/rehearse_implementations.py "$MCP_CATALOG_OUTPUT"/rehearsal-*/review.json
+          dotnet run --project tests/GenericMcp.Integration.Runner -c Release --no-build -- rehearse "$MCP_CATALOG_OUTPUT"/rehearsal-*/review.json --compare-node --compare-python python3
+          echo '["synthetic-a","synthetic-b"]' | dotnet run --project tests/GenericMcp.K3s.Runner -c Release --no-build -- realm > "$RUNNER_TEMP/realm.json"
+          node --input-type=module -e "import {configuration} from './tests/k3s/realm.mjs'; import {readFileSync} from 'node:fs'; import assert from 'node:assert/strict'; assert.deepEqual(JSON.parse(readFileSync(process.argv[1])), configuration('synthetic-a','synthetic-b'))" "$RUNNER_TEMP/realm.json"
+      - name: Compare offline archives and governed release plans
+        shell: pwsh
+        run: |
+          ./tests/migration/Test-Candidates.ps1
+          ./tests/migration/Test-Offline.ps1
       - name: Publish delegation and test release safeguards
         run: |
           node --test tests/k3s/gate.test.mjs tests/k3s/order-contract.test.mjs tests/k3s/workbuddy.test.mjs tests/k3s/m0-contract.test.mjs tests/k3s/m1-contract.test.mjs tests/k3s/m2-contract.test.mjs tests/k3s/m3-contract.test.mjs tests/k3s/m4-contract.test.mjs
@@ -119,6 +139,25 @@ jobs:
           MCP_DOCS_GATEWAY=1 npm --prefix site test
       - name: Check tracked files
         run: git diff --exit-code --stat
+
+  tools-windows:
+    name: tools-windows
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compare file-based tools on synthetic inputs
+        shell: pwsh
+        run: |
+          ./tests/migration/Test-Baseline.ps1
+          ./tests/migration/Test-Tools.ps1
+          ./tests/migration/Test-Deployment.ps1
+          ./tools/GenericMcp.WorkBuddy/Publish.ps1
 
   secrets:
     name: secret-scan
