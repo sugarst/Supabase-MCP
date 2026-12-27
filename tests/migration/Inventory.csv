@@ -21,9 +21,15 @@ Keep,站点,deploy/docs,verify.mjs,Release.cs,Node,在线验证,索引可查询,
 Keep,认证,src/GenericMcp.Delegation.Host/Portal,app.js permissions.mjs,门户 / m3-contract.test.mjs,浏览器,用户会话,页面和授权一致,权限不匹配
 Keep,认证,tools/workbuddy,native.mjs oauth.mjs,native.mjs / M4,Node 示例,隔离认证,原生发现,发现响应不一致
 Keep,测试,tests/phase1/edge,index.ts,第一阶段验收,Deno,隔离请求,Edge 互操作,错误响应
-Keep,测试,tests/phase1,client.mjs replay.mjs,run.mjs,Node,隔离请求,回放及调用,客户端失败
+P1,测试,tests/phase1,replay.mjs,第一阶段离线回放,Replay.cs,本地 HTML,双轨脱敏回放,输入无效不替换
+P5,测试,tests/k3s,m0-contract.mjs m1-contract.mjs m2-contract.mjs,LabEvidence.Metrics,K3s.Runner,回执检查,完整且顺序正确,拒绝错误状态和时延
+P5,测试,tests/k3s,m0-contract.test.mjs m1-contract.test.mjs m2-contract.test.mjs,ci.yml,K3s.Tests,合成回执,正反例通过,字段或恢复状态漂移
+Keep,测试,tests/phase1,client.mjs,Inspector 容器内 SDK 客户端,Node,隔离请求,跨语言调用,客户端失败
 Keep,测试,tests/f4,tool-units.test.mjs,ci.yml,Node,离线断言,工具故障隔离,非预期跨工具影响
-Keep,测试,tests/p0,login.mjs,lab.py,Node,隔离认证,合成登录,登录失败
+Keep,测试,tests/p0,login.mjs,旧调用方已退役 / 外部装配待核对,Node,隔离认证,合成登录,登录失败
 Keep,测试,tests/p1,load.mjs write.mjs,第二阶段 P1 验收,Node,隔离负载与写入,成功响应,异常响应
 Keep,测试,tests/phase2,write.mjs,第二阶段验收,Node,隔离写入,按契约确认,未授权写入
-Keep,测试,tests/k3s,auth-relay.mjs bench.mjs business-client.mjs business-policy.mjs client.mjs cross.mjs entry-contract.mjs governed-audit.mjs governed-client.mjs governed-isolation.mjs governed-platform.mjs governed-race.mjs governed-roll.mjs inspector.mjs lifecycle-client.mjs load.mjs m0-client.mjs m0-contract.mjs m0-contract.test.mjs m1-client.mjs m1-contract.mjs m1-contract.test.mjs m2-client.mjs m2-contract.mjs m2-contract.test.mjs m3-browser.mjs m3-contract.test.mjs m4-client.mjs m4-contract.test.mjs order-contract.mjs order-contract.test.mjs parity.mjs partner-client.mjs partner-exit.mjs probe.mjs review.mjs soak.mjs writes.mjs,ci.yml / lab.py / M0 至 M4 / 生命周期,Node,本地断言与隔离探针,协议及浏览器验证,错误回执或外部观察不符
+Keep,测试,tests/k3s,m0-client.mjs m1-client.mjs m2-client.mjs m3-browser.mjs m4-client.mjs,LabPlan / LabSimulation / ClusterTarget,Node,协议及浏览器采集,满足对应检查,语法或契约不符
+Keep,测试,tests/k3s,m3-contract.test.mjs m4-contract.test.mjs order-contract.mjs order-contract.test.mjs,ci.yml / Node 测试,Node,门户和原生客户端及订单契约,满足对应检查,语法或契约不符
+Keep,测试,tests/k3s,lifecycle-client.mjs,Stage / tests/f4/tool-units.test.mjs,Node,生命周期夹具,满足对应检查,语法或契约不符
+Keep,测试,tests/k3s,auth-relay.mjs bench.mjs business-client.mjs business-policy.mjs client.mjs cross.mjs entry-contract.mjs governed-audit.mjs governed-client.mjs governed-isolation.mjs governed-platform.mjs governed-race.mjs governed-roll.mjs inspector.mjs load.mjs parity.mjs partner-client.mjs partner-exit.mjs probe.mjs review.mjs soak.mjs writes.mjs,ci.yml 仅检查语法 / 外部装配待核对,Node,保留的隔离夹具,满足对应检查,语法或契约不符

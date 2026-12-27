@@ -32,7 +32,7 @@ try {
     }
     $targets = @(
         'tools/scripts/Licenses.cs','tools/scripts/ReviewHistory.cs',
-        'deploy/k3s/Provision.cs','deploy/docs/Release.cs'
+        'deploy/k3s/Provision.cs','deploy/docs/Release.cs','tests/phase1/Replay.cs'
     )
     foreach ($group in $inventory | Where-Object Stage -in 'P3','P4','P5') {
         $base = if ($group.Target -match '\.(Tests|Runner)$') { 'tests' } else { 'tools' }
@@ -46,11 +46,15 @@ try {
     }
 
     # Inventory checks and the restricted-PATH probe name retired runtimes in refusal assertions only.
+    $retiredModules = @($legacy.Keys | Where-Object { $_ -match '^(tests/phase1/replay|tests/k3s/m[0-2]-contract(\.test)?)\.mjs$' })
+    if ($retiredModules.Count -ne 7) { throw 'Missing retired replay or metric module in inventory' }
+    $modulePattern = ($retiredModules | ForEach-Object { [regex]::Escape((Split-Path $_ -Leaf)) }) -join '|'
     $references = foreach ($file in $tracked) {
         if ($file -in 'tests/migration/Test-Retirement.ps1','tests/migration/Test-Baseline.ps1','tests/migration/Test-Offline.ps1' -or $file -in $pending) { continue }
         if ($file -notmatch '\.(cs|csproj|ps1|sh|cmd|props|targets|ya?ml|m?js|ts)$|(^|/)Dockerfile[^/]*$|(^|/)package\.json$|^README.*\.md$|^CONTRIBUTING\.md$|^deploy/[^/]+/README\.md$|^docs/access\.md$') { continue }
         $matchesFound = Select-String -LiteralPath $file -Pattern '(?i)\bpython(3(\.\d+)?)?(\.exe)?\b|\.py\b|GenericMcp\.Catalog[/\\][\w.-]+\.mjs|npm.*GenericMcp\.Catalog|workbuddy[/\\](relay|discover)\.mjs'
         foreach ($hit in $matchesFound) { "$file#$($hit.LineNumber)" }
+        foreach ($hit in Select-String -LiteralPath $file -Pattern $modulePattern) { "$file#$($hit.LineNumber)" }
     }
     $references = @($references | Where-Object { $_ })
     Write-Output "Legacy files including package manifests: $($pending.Count). Potential active references: $($references.Count)."

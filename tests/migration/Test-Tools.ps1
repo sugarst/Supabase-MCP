@@ -10,6 +10,7 @@ $box = [IO.Directory]::CreateTempSubdirectory('MCP 验证 ').FullName
 $repo = "$box/review"
 $licenses = "$box/tools/scripts/Licenses.cs"
 $review = "$box/tools/scripts/ReviewHistory.cs"
+$replay = "$box/tests/phase1/Replay.cs"
 
 function Start-Tool([string]$Dir, [string]$Exe, [string[]]$Arguments) {
     $info = [Diagnostics.ProcessStartInfo]::new($Exe)
@@ -18,6 +19,10 @@ function Start-Tool([string]$Dir, [string]$Exe, [string[]]$Arguments) {
     $info.RedirectStandardOutput = $info.RedirectStandardError = $true
     $info.Environment['DOTNET_NOLOGO'] = '1'
     $info.Environment['DOTNET_CLI_TELEMETRY_OPTOUT'] = '1'
+    if ($Arguments -contains $replay) {
+        $info.FileName = (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source
+        $info.Environment['PATH'] = if ($IsWindows) { "$env:SystemRoot\System32" } else { "$box/bin" }
+    }
     foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
     $process = [Diagnostics.Process]::Start($info)
     $bytes = [IO.MemoryStream]::new()
@@ -48,13 +53,13 @@ function Test-Review([string]$Dir, [int]$Code, [string[]]$Options, [string]$Expe
 }
 
 try {
-    foreach ($folder in 'tools/scripts','tests','sdk','samples',
+    foreach ($folder in 'tools/scripts','tests/phase1','artifacts/phase1','bin','sdk','samples',
                          'site','src/Demo/obj','packages/demo/1.0.0','review') {
         $null = [IO.Directory]::CreateDirectory("$box/$folder")
     }
     foreach ($file in 'global.json','Directory.Build.props','Directory.Build.targets','Directory.Packages.props',
                        'LICENSE','NOTICE',
-                       'tools/scripts/Licenses.cs','tools/scripts/ReviewHistory.cs') {
+                       'tools/scripts/Licenses.cs','tools/scripts/ReviewHistory.cs','tests/phase1/Replay.cs') {
         Copy-Item -LiteralPath "$root/$file" -Destination "$box/$file"
     }
     Set-Content "$box/NuGet.Config" '<configuration><packageSources><clear /></packageSources></configuration>'
@@ -105,6 +110,44 @@ try {
     if ($failure.Output -or !$failure.Error) { throw 'Missing metadata produced incomplete CSV' }
     if (Get-ChildItem "$box/tools/scripts" -Force -Exclude '*.cs') { throw 'Unexpected build outputs in script directory' }
     Write-Output 'PASS licenses: offline cold start, concurrent builds, repeated CSV, required inputs'
+
+    $dir = "$box/artifacts/phase1"
+    $page = "$dir/replay.html"
+    $first = '[0,"o","MCP Inspector CLI > list_tables"]'
+    $last = '[0.75,"o","中文 \"quoted\" <b>&</script>"]'
+    $header = '{"version":2,"title":"Keycloak | MCP Inspector CLI"}'
+    Set-Content "$dir/Supabase.cast" @('{"version":2,"title":"Supabase | MCP Inspector CLI"}',$first,$last)
+    Set-Content $page 'previous'
+    $run = @('run','--file',$replay)
+    $missing = Read-Tool (Start-Tool $box dotnet $run) 1
+    if (!$missing.Error -or (Get-Content $page) -cne 'previous') { throw 'Missing track replaced replay' }
+    Set-Content "$dir/Keycloak.cast" @($header,$first,$last)
+    $null = Read-Tool (Start-Tool $box dotnet $run) 0
+    $html = Get-Content $page -Raw
+    $hash = (Get-FileHash $page).Hash
+    if (($html -split '</script>').Count -ne 2 -or !$html.Contains('textContent=event[2]') -or
+        $html -cnotmatch 'of (\[.*\])\.entries\(\)') { throw 'Unsafe or missing replay data' }
+    $tracks = $Matches[1] | ConvertFrom-Json
+    if (($tracks.name -join ',') -cne 'Supabase,Keycloak') { throw 'Unexpected track order' }
+    foreach ($track in $tracks) {
+        if ($track.events.Count -ne 2 -or $track.events[0][0] -ne 0 -or
+            $track.events[1][0] -ne 0.75 -or $track.events[1][2] -cne '中文 "quoted" <b>&</script>') {
+            throw 'Recording data changed'
+        }
+    }
+    $badEvents = @('[', "$last`n$first", '[-1,"o","x"]', '[1e400,"o","x"]', '[2147484,"o","x"]',
+        '[0,"i","x"]', '[0,"o",null]', '[0,"o","Bearer sample.marker"]',
+        '[0,"o","11111111-1111-1111-1111-111111111111"]')
+    $badInputs = @("{`"version`":1}`n$first", "{`"version`":2,`"version`":2}`n$first", $header)
+    $badInputs += @($header, '[0,"o","Bea"]', '[1,"o","rer sample.marker"]') -join "`n"
+    $badInputs += @($header, '[0,"o","11111111-1111-"]', '[1,"o","1111-1111-111111111111"]') -join "`n"
+    foreach ($bad in $badInputs + @($badEvents | ForEach-Object { "$header`n$_" })) {
+        Set-Content "$dir/Keycloak.cast" $bad
+        $failure = Read-Tool (Start-Tool $box dotnet $run) 1
+        if (!$failure.Error -or $failure.Output -or (Get-FileHash $page).Hash -ne $hash -or
+            (Get-ChildItem $dir -Force -Filter '*.tmp')) { throw 'Invalid recording damaged replay' }
+    }
+    Write-Output 'PASS replay: restricted PATH, two offline tracks, safe HTML and failed replacement'
 
     # The author address is deliberately excluded from the history results.
     git -C $repo init -q

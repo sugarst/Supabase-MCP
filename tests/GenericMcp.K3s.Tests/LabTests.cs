@@ -80,6 +80,138 @@ public sealed class LabTests
         Assert.Equal(profile == "m4", clients.Any(c => c.Text("clientId") == "mcp-native"));
     }
 
+    // Independent receipt fixtures, never derived from the simulator or the validator.
+    private static JsonObject Receipt(string profile) => Parse(profile switch
+    {
+        "m0" => """
+            {"status":"feasibility-only","recovery":"no-reactivation-observed",
+             "steps":["linked","rotated","suspend","resume","revoked","disable","enable","contain","release","data-revoked","tenant","audit"],
+             "metrics":{"keycloakTTL":75,"supabaseTTL":80,"keycloakRefreshAfterRevoke":400,
+             "suspensionStatus":403,"tenantChangeStatus":403,"deniedBeforeExpiry":true,"disabledStatus":403,
+             "disabledRefresh":400,"keycloakFirstStatus":403,"oldAccessAfterEnable":false,"oldMcpAfterEnable":403,
+             "suspendedMcp":403,"unblockedMcp":403,"afterReverify":403,"supabaseUserAfterLogout":403,
+             "supabaseRefreshAfterLogout":400,"supabaseFirstStatus":403,"keycloakDeniedMs":21,
+             "supabaseDeniedMs":13,"suspensionProbeMs":5,"disabledProbeMs":12}}
+            """,
+        "m1" => """
+            {"restart":"preserved","recovery":"enforced","steps":["disable","enable","rapid","block","release","tenant","audit"],
+             "metrics":{"internalRejected":403,"patOff":401,"disabled":403,"restored":403,"oldLink":403,"needsReverify":409,
+             "afterReverify":403,"rapid":403,"rapidOldLink":403,"blocked":403,"released":403,
+             "oldAfterRelease":403,"recovered":1,"tenant":403,"oldRefresh":400}}
+            """,
+        "m2" or "m3" or "m4" => """
+            {"steps":["issued","expire","sample","scoped","restart","renewed","disable","enable","clean"],
+             "recovery":"verified","metrics":{"catalog":8,"rows":36,"crossPat":404,"crossOAuth":404,"direct":403,
+             "wrongScope":403,"replay":403,"tokenLimit":409,"renewals":2,"rotated":401,"revoked":401,"revokedAll":401,
+             "disabled":403,"recovered":1}}
+            """,
+        _ => throw new ArgumentOutOfRangeException(nameof(profile))
+    });
+
+    private static void RejectMetric(string profile, string key, params JsonNode?[] values)
+    {
+        foreach (var value in values)
+        {
+            var result = Receipt(profile);
+            result.Obj("metrics")[key] = value;
+            Assert.Throws<InvalidDataException>(() => LabEvidence.Metrics(profile, result));
+        }
+    }
+
+    [Theory]
+    [InlineData("m0")]
+    [InlineData("m1")]
+    [InlineData("m2")]
+    [InlineData("m3")]
+    [InlineData("m4")]
+    public void RequireCompleteMetricsAndOrderedSteps(string profile)
+    {
+        var valid = Receipt(profile);
+        LabEvidence.Metrics(profile, valid);
+        foreach (var (key, _) in valid.Obj("metrics"))
+        {
+            var partial = Receipt(profile);
+            partial.Obj("metrics").Remove(key);
+            Assert.Throws<InvalidDataException>(() => LabEvidence.Metrics(profile, partial));
+            RejectMetric(profile, key, null, "invalid");
+            if (profile != "m0") RejectMetric(profile, key, 0, 200, 429, 503);
+        }
+        RejectMetric(profile, "access_token", "redacted");
+        RejectMetric(profile, "token", "redacted");
+        foreach (var key in new[] { "steps", "recovery", "metrics" })
+        {
+            var partial = Receipt(profile);
+            partial.Remove(key);
+            Assert.Throws<InvalidDataException>(() => LabEvidence.Metrics(profile, partial));
+        }
+        valid["steps"]![0] = valid["steps"]![1]!.GetValue<string>();
+        Assert.Throws<InvalidDataException>(() => LabEvidence.Metrics(profile, valid));
+        var wrong = Receipt(profile);
+        wrong["recovery"] = "pending";
+        Assert.Throws<InvalidDataException>(() => LabEvidence.Metrics(profile, wrong));
+    }
+
+    [Fact]
+    public void M0RequiresActualDenialBeforeExpiry()
+    {
+        RejectMetric("m0", "deniedBeforeExpiry", false, 1);
+        RejectMetric("m0", "keycloakTTL", 3600);
+        RejectMetric("m0", "supabaseTTL", 3600);
+        foreach (var key in new[] { "suspensionStatus", "tenantChangeStatus", "keycloakRefreshAfterRevoke",
+                     "disabledStatus", "disabledRefresh", "keycloakFirstStatus", "supabaseRefreshAfterLogout",
+                     "supabaseUserAfterLogout", "supabaseFirstStatus", "suspendedMcp", "unblockedMcp", "afterReverify" })
+            RejectMetric("m0", key, 200, 404, 429, 503);
+        foreach (var status in new[] { 400, 401, 403 })
+        {
+            var result = Receipt("m0");
+            result.Obj("metrics")["supabaseRefreshAfterLogout"] = status;
+            LabEvidence.Metrics("m0", result);
+        }
+    }
+
+    [Fact]
+    public void M0RequiresBoundedIntegerDurations()
+    {
+        foreach (var key in new[] { "keycloakDeniedMs", "supabaseDeniedMs", "suspensionProbeMs", "disabledProbeMs" })
+        {
+            foreach (var time in new[] { 0, 3012, 5000 })
+            {
+                var result = Receipt("m0");
+                result.Obj("metrics")[key] = time;
+                LabEvidence.Metrics("m0", result);
+            }
+            RejectMetric("m0", key, -1, 5001, 1.5, double.NaN, double.PositiveInfinity, "1", null);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, "no-reactivation-observed")]
+    [InlineData(true, "provider-restored-platform-denied")]
+    public void M0RequiresContainmentRegardlessOfProviderRecovery(bool restored, string recovery)
+    {
+        var result = Receipt("m0");
+        result.Obj("metrics")["oldAccessAfterEnable"] = restored;
+        result["recovery"] = recovery;
+        LabEvidence.Metrics("m0", result);
+        result.Obj("metrics")["oldMcpAfterEnable"] = 200;
+        Assert.Throws<InvalidDataException>(() => LabEvidence.Metrics("m0", result));
+        result.Obj("metrics")["oldMcpAfterEnable"] = 403;
+        result["recovery"] = restored ? "no-reactivation-observed" : "provider-restored-platform-denied";
+        Assert.Throws<InvalidDataException>(() => LabEvidence.Metrics("m0", result));
+    }
+
+    [Theory]
+    [InlineData(400)]
+    [InlineData(403)]
+    public void M1RequiresDenialOfRefreshChainAcrossRestart(int status)
+    {
+        var result = Receipt("m1");
+        result.Obj("metrics")["oldRefresh"] = status;
+        LabEvidence.Metrics("m1", result);
+        result["restart"] = "pending";
+        Assert.Throws<InvalidDataException>(() => LabEvidence.Metrics("m1", result));
+    }
+
     [Fact]
     public void SavedReceiptsBindImagesOwnerAndProbeSequence()
     {
@@ -92,12 +224,7 @@ public sealed class LabTests
             foreach (var name in LabEvidence.Images) images[name] = "offline/" + name + "@sha256:" + Digest(name);
             Save("images", images);
             Save("checks", new JsonObject { ["namespace"] = ns, ["passed"] = new JsonArray("inventory", "extension", "nonempty", "governed") });
-            var result = Parse("""
-                {"restart":"preserved","recovery":"enforced","steps":["disable","enable","rapid","block","release","tenant","audit"],
-                "metrics":{"internalRejected":403,"patOff":401,"disabled":403,"restored":403,"oldLink":403,"needsReverify":409,
-                "afterReverify":403,"rapid":403,"rapidOldLink":403,"blocked":403,"released":403,
-                "oldAfterRelease":403,"recovered":1,"tenant":403,"oldRefresh":400}}
-                """);
+            var result = Receipt("m1");
             result["namespace"] = ns;
             result["runtimeImages"] = LabEvidence.Digests(images);
             Save("result", result);
@@ -218,16 +345,13 @@ public sealed class LabTests
         foreach (var key in LabEvidence.Images) images[key]="local/"+key+"@sha256:"+Digest(key);
         var evidence=Parse("""
             {"checks":{"passed":["inventory","extension","nonempty","governed"]},
-             "regression":{"steps":["issued","expire","sample","scoped","restart","renewed","disable","enable","clean"],
-             "recovery":"verified","metrics":{"catalog":8,"rows":36,"crossPat":404,"crossOAuth":404,"direct":403,
-             "wrongScope":403,"replay":403,"tokenLimit":409,"renewals":2,"rotated":401,"revoked":401,"revokedAll":401,
-             "disabled":403,"recovered":1}},
              "native":{"anonymous":401,"restricted":7,"insufficientScope":403,"full":8,"expired":401,"renewed":200,
              "sessionEnded":403,"loggedOut":401,"rls":true,"cancelled":true,"businessTraces":4},
              "browser":{"replicas":2,"csrf":403,"cookieOnly":[401,401],"tools":2,"afterExpiry":200,
              "logout":"cookie-revoked-pat-active","lifecycle":true},
              "rollback":{"oauthTools":8,"discovery":[404,200],"gatewayTrustUnchanged":true}}
             """);
+        evidence["regression"] = Receipt("m4");
         foreach (var (key,value) in evidence)
         {
             value!["namespace"]=Namespace;
