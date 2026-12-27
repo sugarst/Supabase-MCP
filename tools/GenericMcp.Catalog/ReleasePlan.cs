@@ -96,7 +96,7 @@ internal static class ReleasePlan
         if (profile=="registered" && index>0)
             Require(prior==Sha(builds[index-1].Files["manifest.json"]),"unexpected registration predecessor");
         var stage=Delivery.Build(directory,current,hash,previous,prior,profile,revision,commit,request.Text("environment"),dirty,
-            request.Obj("visibility"));
+            request.Obj("visibility"),profile=="registered"?request.Text("registrySha256"):null);
         var plan=stage.Obj("plan");
         if (profile=="partners")
         {

@@ -95,9 +95,18 @@ public static class Catalog
             id==result.Obj("identity-plan.json").Text("releaseId") && policy.Text("releaseId")==result.Obj("generic.json").Text("releaseId"),
             "release identity drift");
         var tools = policy.Items("direct").Concat(policy.Items("rules")).Select(item=>item.Text("tool")).Order(StringComparer.Ordinal).ToArray();
-        Require(tools.SequenceEqual(client["tools"]!.AsArray().Select(t=>t!.GetValue<string>())) &&
+        var identity = result.Obj("identity-plan.json");
+        var scopes = policy.Items("direct").SelectMany(t=>Candidate.Strings(t["scopes"]!))
+            .Concat(policy.Obj("metadata").SelectMany(p=>Candidate.Strings(p.Value!)))
+            .Concat(policy.Items("rules").Select(r=>r.Text("scope")))
+            .Where(scope=>scope!=policy.Text("entryScope")).Distinct().Order(StringComparer.Ordinal).ToArray();
+        var retries = Candidate.Strings(client["retryOnSession404"]!);
+        Require(scopes.SequenceEqual(Candidate.Strings(identity["optionalScopes"]!)) &&
+            scopes.Prepend("openid").SequenceEqual(Candidate.Strings(client["scopes"]!)) &&
+            Candidate.Strings(identity["defaultScopes"]!).SequenceEqual([policy.Text("entryScope")]),"client scope drift");
+        Require(tools.SequenceEqual(Candidate.Strings(client["tools"]!)) &&
             tools.SequenceEqual(result.Obj("contracts.json").Select(p=>p.Key).Order(StringComparer.Ordinal)) &&
-            client["retryOnSession404"]!.AsArray().All(t=>tools.Contains(t!.GetValue<string>())),"tool policy drift");
+            retries.Distinct().Count()==retries.Length && retries.All(tools.Contains),"tool policy drift");
         Delivery.Images(result);
         return result;
     }

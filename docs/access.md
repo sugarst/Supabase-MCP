@@ -43,7 +43,7 @@
 
 ## WorkBuddy 本机代理自动续期
 
-Windows x64 使用与当前发布关联的自包含 ZIP。由发行方用审批记录中的清单摘要执行 `./tools/GenericMcp.WorkBuddy/Publish.ps1 -Bundle <候选目录> -ManifestSha256 <批准值>`，用户核对可信渠道的 ZIP 摘要后解压到新目录。禁止混用不同版本的程序和策略。客户端只支持自动发现，服务端必须开启该功能。无需 Node 或共享 .NET 运行时。
+Windows x64 使用与当前发布关联的自包含 ZIP。由发行方用审批记录中的清单摘要执行 `./tools/GenericMcp.WorkBuddy/Publish.ps1 -Bundle <候选目录> -ManifestSha256 <批准值>`，打包会核对清单、策略版本和解压后的文件摘要，Windows 下还会运行客户端自检。仅分发通过检查的最终 ZIP。用户核对可信渠道的 ZIP 摘要后解压到新目录。禁止混用不同版本的程序和策略。客户端只支持自动发现，服务端必须开启该功能。无需 Node 或共享 .NET 运行时。
 
 ```powershell
 .\GenericMcp.WorkBuddy.exe --check-policy

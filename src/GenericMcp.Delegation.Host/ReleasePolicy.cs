@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -32,9 +33,10 @@ internal sealed record ReleasePolicy(string ReleaseId, string EntryScope, Direct
             !Uri.TryCreate(config["GENERIC"], UriKind.Absolute, out var backend) || uri.Host != backend.Host ||
             uri.Authority != backend.Authority || backend.AbsolutePath != "/mcp")
             throw new InvalidOperationException("Invalid catalog activation or capability endpoint.");
-        var text = File.ReadAllText(file);
-        if (Vault.Hash(text) != digest) throw new InvalidOperationException("Catalog digest mismatch.");
-        var profile = JsonSerializer.Deserialize<ReleasePolicy>(text, Json)
+        var bytes = File.ReadAllBytes(file);
+        if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != digest)
+            throw new InvalidOperationException("Catalog digest mismatch.");
+        var profile = JsonSerializer.Deserialize<ReleasePolicy>(bytes, Json)
             ?? throw new InvalidOperationException("Missing release policy.");
         profile.Validate();
         return profile;

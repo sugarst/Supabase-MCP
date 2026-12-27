@@ -200,6 +200,29 @@ public sealed partial class HttpContractTests
         Assert.Empty(await response.Content.ReadAsStringAsync(Ct));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ApprovalCoversOriginalPolicyBytes(bool utf16)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var text = File.ReadAllText(ReleaseFile);
+            File.WriteAllText(path, text, utf16 ? Encoding.Unicode : Encoding.UTF8);
+            Assert.Equal(text, File.ReadAllText(path));
+            var cfg = new ConfigurationBuilder().AddInMemoryCollection().Build();
+            cfg["CATALOG_MODE"] = "enforce";
+            cfg["CATALOG_FILE"] = path;
+            cfg["GENERIC"] = "https://generic:8445/mcp";
+            cfg["CAPABILITIES"] = "https://generic:8445/internal/capabilities";
+            cfg["CATALOG_SHA256"] = cfg["CATALOG_APPROVED_SHA256"] = Vault.Hash(text);
+            var error = Assert.Throws<InvalidOperationException>(() => ReleasePolicy.Load(cfg));
+            Assert.Equal("Catalog digest mismatch.", error.Message);
+        }
+        finally { File.Delete(path); }
+    }
+
     [Fact]
     public void ReleaseRequiresExplicitApprovalAndExactTargetContract()
     {

@@ -99,11 +99,24 @@ internal sealed record ClientPolicy(string ReleaseId, string[] Scopes, string[] 
             throw new InvalidDataException("Unapproved desktop release.");
         var manifest = JsonSerializer.Deserialize<JsonElement>(document, new JsonSerializerOptions { AllowDuplicateProperties = false });
         var hash = manifest.GetProperty("sha256").GetProperty("workbuddy.json").GetString();
-        var policy = JsonSerializer.Deserialize<ClientPolicy>(bytes, JsonSerializerOptions.Web)!;
-        if (hash != Convert.ToHexStringLower(SHA256.HashData(bytes)) || string.IsNullOrWhiteSpace(policy.ReleaseId) ||
+        if (hash != Convert.ToHexStringLower(SHA256.HashData(bytes))) throw new InvalidDataException();
+        return Parse(bytes, manifest.GetProperty("releaseId").GetString());
+    }
+
+    internal static ClientPolicy Parse(byte[] bytes, string? releaseId)
+    {
+        var policy = JsonSerializer.Deserialize<ClientPolicy>(bytes, new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            AllowDuplicateProperties = false,
+            UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+            RespectRequiredConstructorParameters = true,
+            RespectNullableAnnotations = true
+        }) ?? throw new InvalidDataException();
+        if (string.IsNullOrWhiteSpace(policy.ReleaseId) || releaseId != policy.ReleaseId ||
+            policy.Scopes.Any(scope => string.IsNullOrWhiteSpace(scope) || scope.Any(char.IsWhiteSpace)) ||
             policy.Scopes.Distinct().Count() != policy.Scopes.Length ||
             policy.RetryOnSession404.Distinct().Count() != policy.RetryOnSession404.Length ||
-            manifest.GetProperty("releaseId").GetString() != policy.ReleaseId ||
             !policy.Scopes.Contains("openid") || policy.Tools.Length == 0 || policy.Tools.Any(string.IsNullOrWhiteSpace) ||
             policy.Tools.Distinct().Count() != policy.Tools.Length || policy.RetryOnSession404.Except(policy.Tools).Any())
             throw new InvalidDataException();

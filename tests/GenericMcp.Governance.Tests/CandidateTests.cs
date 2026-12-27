@@ -10,9 +10,11 @@ public sealed class CandidateTests
     [InlineData("drift")]
     [InlineData("isolation")]
     [InlineData("stale")]
+    [InlineData("registry")]
     public void ActivationBindsSourceAndTwoApprovals(string mode)
     {
         var plan = Parse("""{"identity":{"workloads":[]},"record":{"revision":1}}""");
+        plan["registrySha256"] = Digest("approved");
         plan["dirty"] = mode == "dirty";
         plan["isolation"] = Observation.Isolation(mode == "isolation" ? ["order"] : []);
         plan["planSha256"] = Digest(plan);
@@ -21,6 +23,7 @@ public sealed class CandidateTests
             ["businessApproval"] = "B/1", ["dataApproval"] = mode == "shared" ? "B/1" : "D/2",
             ["planSha256"] = mode == "stale" ? new string('0', 64) : plan.Text("planSha256")
         };
+        if (mode == "registry") plan["registrySha256"] = Digest("changed");
         if (mode == "drift") plan.Obj("record")["revision"] = 2;
         var before = Digest(plan);
         if (mode == "clean") Assert.Contains("mcp_private.publish_catalog", ReleasePlan.Activation(plan, approval));
@@ -55,6 +58,25 @@ public sealed class CandidateTests
             case "optional": secret["optional"]=true; break;
         }
         Assert.Throws<InvalidDataException>(()=>Catalog.CheckProofs(env,bindings));
+    }
+
+    [Fact]
+    public void RevisionSetIsPublishedTogether()
+    {
+        var parent = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(parent.FullName,"releases");
+            var first = new Business.Revision(1,new() { ["contract.json"]="one" });
+            var second = new Business.Revision(2,new() { ["../invalid"]="two" });
+            Assert.Throws<InvalidDataException>(()=>Candidate.WriteRevisions(path,[first,second]));
+            Assert.Empty(parent.EnumerateFileSystemInfos());
+            Candidate.WriteRevisions(path,[first,new(2,new() { ["contract.json"]="two" })]);
+            Assert.Throws<InvalidDataException>(()=>Candidate.WriteRevisions(path,[first]));
+            Assert.Equal("one",File.ReadAllText(Path.Combine(path,"r1","contract.json")));
+            Assert.Equal("two",File.ReadAllText(Path.Combine(path,"r2","contract.json")));
+        }
+        finally { parent.Delete(true); }
     }
 
     [Fact]

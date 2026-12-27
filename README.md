@@ -62,7 +62,8 @@ Generic 和 Order 默认均为 `Telemetry__Enabled=false`，不注册 OTLP 追�
 
 1. 取得当前 SDK 快照，按[技术方案](docs/Generic-MCP-全新架构与历史兼容清理技术方案.md)准备登记文件和独立审批摘要。执行 `dotnet run --project tools/GenericMcp.Catalog -c Release -- compile REGISTRY SHA256 EVIDENCE NEW_DIR`。
 2. 有表的候选要设置只读内省连接 `MCP_SCHEMA_CONNECTION_STRING`。执行 `dotnet run --project tools/GenericMcp.Generator -- --catalog <候选目录>/generic.json --output <新目录>`。复核列、操作和清单后，用 `./tools/GenericMcp.Generator/Publish-Projection.ps1 -Source <新目录> -Catalog <候选目录>/generic.json -ApprovedSha256 <批准的投影清单摘要> -Destination <新发布目录>` 编译。无表时直接发布平台。
-3. 运行 [CI](.github/workflows/ci.yml) 的离线回归。数据库、集群和桌面端的真实验收须另行记录。
+3. 使用同一份登记文件、快照及镜像锁运行 `plan`。逐版本核对前序清单摘要、工作负载、工具和桌面权限。撤出业务时，保留仍获批的通用读取，排空后再清理对应审计登记。参见[登记与撤出回归](tests/architecture/Test-Projection.ps1)。
+4. 运行 [CI](.github/workflows/ci.yml) 的离线回归。数据库、集群和桌面端的真实验收须另行记录。
 
 ## 本地文档站
 

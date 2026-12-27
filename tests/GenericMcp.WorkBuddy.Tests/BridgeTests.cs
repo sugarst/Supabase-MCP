@@ -10,6 +10,19 @@ public sealed class BridgeTests
 {
     private static readonly ClientPolicy Policy = new("synthetic-r1", ["openid", "order.check"], ["read", "once"], ["read"]);
 
+    [Fact]
+    public void PolicyOnlyAcceptsCurrentReleaseAndRetryableTools()
+    {
+        const string current = """{"releaseId":"r1","scopes":["openid","stock.read"],"tools":["generic__list_tables"],"retryOnSession404":[]}""";
+        static ClientPolicy Read(string json) => ClientPolicy.Parse(Encoding.UTF8.GetBytes(json), "r1");
+        Assert.Single(Read(current).Tools);
+        Assert.Throws<InvalidDataException>(() => Read(current.Replace("r1", "r2")));
+        Assert.Throws<InvalidDataException>(() => Read(current.Replace("stock.read", "stock.read stock.export")));
+        Assert.Throws<InvalidDataException>(() => Read(current.Replace("[]", """["removed__tool"]""")));
+        Assert.Throws<JsonException>(() => Read(current.Replace("{", "{\"tools\":[],", StringComparison.Ordinal)));
+        Assert.Throws<JsonException>(() => Read(current.Replace("{", "{\"other\":true,", StringComparison.Ordinal)));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

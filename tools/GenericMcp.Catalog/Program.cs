@@ -7,8 +7,7 @@ try
         case ["compile",var registry,var sha,var inputs,var destination]:
             var locks=Environment.GetEnvironmentVariable("MCP_CATALOG_IMAGES");
             var builds=Registry.Load(registry,sha,inputs).Generate(string.IsNullOrEmpty(locks)?null:Read(locks)).ToArray();
-            Require(!Path.Exists(destination),"candidate directory already exists");
-            foreach (var build in builds) Candidate.Write(Path.Combine(destination,"r"+build.Number),build.Files);
+            Candidate.WriteRevisions(destination,builds);
             break;
         case ["governed",_,_] or ["governed",_,_,"business" or "partners"] or ["governed",_,_,"partners","lifecycle"]:
             Governed.Generate(args[1],args[2],args.Length>3?args[3]:"business",args.Length==5);
@@ -30,8 +29,7 @@ try
             var images=string.IsNullOrEmpty(imageFile)?null:Read(imageFile);
             var root=Path.Combine(evidence,profile+(images==null?"":"-pinned"));
             var releases=new Business(profile,evidence).Generate(images).ToArray();
-            Require(!Path.Exists(root),"candidate directory already exists");
-            foreach (var release in releases) Candidate.Write(Path.Combine(root,"r"+release.Number),release.Files);
+            Candidate.WriteRevisions(root,releases);
             Console.WriteLine("Unapproved offline candidates: "+root);
             break;
         case ["check-consumers",var snapshots]:

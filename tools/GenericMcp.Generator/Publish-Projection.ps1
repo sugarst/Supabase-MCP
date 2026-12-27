@@ -51,8 +51,17 @@ try {
     dotnet publish $projectFile -c Release --no-restore -warnaserror -o $output
     [IO.File]::WriteAllBytes("$($stage.FullName)/catalog.json",$catalogBytes)
     dotnet "$output/GenericMcp.Host.dll" --verify-projection "$($stage.FullName)/catalog.json" $manifest.catalogSha256
-    $null=New-Item -ItemType Directory -Path $Destination -ErrorAction Stop
-    Get-ChildItem -LiteralPath $output -Force | Copy-Item -Destination $Destination -Recurse
+    # Copy next to the destination so the final rename stays on the same volume.
+    $final=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Destination)
+    $parent=[IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($final))
+    $pending=$parent.CreateSubdirectory('.projection-'+[guid]::NewGuid().ToString('N'))
+    try {
+        Get-ChildItem -LiteralPath $output -Force | Copy-Item -Destination $pending.FullName -Recurse
+        [IO.Directory]::Move($pending.FullName,$final)
+    } finally {
+        if ($pending.Parent.FullName -eq $parent.FullName -and $pending.Name -cmatch '^\.projection-[a-f0-9]{32}$' -and
+            [IO.Directory]::Exists($pending.FullName)) { Remove-Item -LiteralPath $pending.FullName -Recurse -Force }
+    }
 } finally {
     if ($stage.Parent.FullName -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -and $stage.Name -like 'mcp-projection-*') {
         Remove-Item -LiteralPath $stage.FullName -Recurse -Force

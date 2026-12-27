@@ -32,6 +32,9 @@ try {
     $reg | ConvertTo-Json -Depth 25 | Set-Content $registry
     Invoke-Candidate empty
     if ((Get-Content "$work/empty/r1/contracts.json" -Raw | ConvertFrom-Json -AsHashtable).Count -ne 3) { throw 'Unexpected empty profile' }
+    $empty="$work/empty/r1/generic.json"
+    $hostDll='src/GenericMcp.Host/bin/Release/net10.0/GenericMcp.Host.dll'
+    dotnet $hostDll --verify-projection $empty (Get-Sha $empty)
     Invoke-Candidate wrongApproval -Reject -Sha ('0'*64)
     Copy-Item -LiteralPath "$Evidence/stock.json" -Destination $inputs
     (Get-Content "$Evidence/inventory.json" -Raw).Replace('"inventory"','"orchid"').Replace('"inventory.check"','"orchid.check"') |
@@ -50,14 +53,53 @@ try {
     $env:MCP_CATALOG_OUTPUT=$inputs
     $images | ConvertTo-Json | Set-Content $env:MCP_CATALOG_IMAGES
     Invoke-Candidate newService
-    $prior="$work/newService/r1"
-    @{profile='registered';registry=$registry;registrySha256=(Get-Sha $registry);directory="$work/newService/r2";revision=2
-        previous=@{directory=$prior;manifestSha256=(Get-Sha "$prior/manifest.json")};environment='offline';visibility=@{}} |
-        ConvertTo-Json | Set-Content "$work/request.json"
-    $plan=dotnet $compiler plan "$work/request.json" | ConvertFrom-Json
-    if (!$plan.planSha256) { throw 'Missing registered plan' }
-    $contracts=Get-Content "$work/newService/r2/contracts.json" -Raw | ConvertFrom-Json -AsHashtable
-    if ($contracts.Count -ne 8 -or !$contracts.Contains('orchid__check_stock')) { throw 'Incorrect service registration' }
+    $previous=$null
+    $registryDigest=Get-Sha $registry
+    foreach ($revision in 1..3) {
+        $directory="$work/newService/r$revision"
+        $active=$revision -eq 2
+        $request=@{profile='registered';registry=$registry;registrySha256=$registryDigest
+            directory=$directory;revision=$revision;previous=$previous;environment='offline';visibility=@{}}
+        $request | ConvertTo-Json -Depth 5 | Set-Content "$work/request.json"
+        $plan=dotnet $compiler plan "$work/request.json" | ConvertFrom-Json
+        if (!$plan.planSha256 -or $plan.registrySha256 -cne $registryDigest) { throw 'Unbound registered plan' }
+        $client=Get-Content "$directory/workbuddy.json" -Raw | ConvertFrom-Json
+        $contracts=Get-Content "$directory/contracts.json" -Raw | ConvertFrom-Json -AsHashtable
+        $tool='orchid__check_stock'
+        if ($contracts.Count -ne (7+[int]$active) -or $contracts.Contains($tool) -ne $active -or
+            ($client.tools -contains $tool) -ne $active -or ($client.retryOnSession404 -contains $tool) -ne $active -or
+            ($client.scopes -contains 'orchid.check') -ne $active) { throw "Incorrect service policy r$revision" }
+        $sdk=@{}
+        if ($active) { $sdk.orchid=$pins['orchid.json'] }
+        $manifest=Get-Sha "$directory/manifest.json"
+        @{directory=$directory;manifest=$manifest;epoch=$revision;environment='offline';sdk=$sdk} |
+            ConvertTo-Json | Set-Content "$work/archive.json"
+        $rendered=dotnet $compiler implementation "$work/archive.json" | ConvertFrom-Json -Depth 80
+        if ($rendered.state.revision -ne $revision -or $rendered.state.active -cne $plan.record.policySha256 -or
+            [bool]$rendered.state.services.orchid -ne $active) { throw "Incorrect rendered workload r$revision" }
+        if ($revision -eq 3) {
+            if ($plan.changes.removed.Count -ne 1 -or $plan.changes.removed[0] -cne $tool -or
+                $plan.retired.Count -ne 1 -or $plan.retired[0].path -cne '/internal/orchid-audit/check_stock' -or
+                !(Select-String -LiteralPath "$directory/after-drain.sql" -SimpleMatch "service='orchid' and tool='check_stock'")) {
+                throw 'Incomplete withdrawal'
+            }
+            $request.previous=$first
+            $request | ConvertTo-Json -Depth 5 | Set-Content "$work/request.json"
+            Assert-Rejected { dotnet $compiler plan "$work/request.json" }
+        }
+        $previous=@{directory=$directory;manifestSha256=$manifest}
+        if ($revision -eq 1) { $first=$previous }
+    }
+    Write-Output 'PASS registered service addition and removal, rendered workloads, desktop policy and audit retirement'
+    # Re-sealing a withdrawn scope in the desktop policy cannot restore it.
+    $stale="$work/stale"
+    Copy-Item -LiteralPath "$work/newService/r3" -Destination $stale -Recurse
+    $client.scopes+='orchid.check'
+    $client | ConvertTo-Json -Depth 8 | Set-Content "$stale/workbuddy.json"
+    $index=Get-Content "$stale/manifest.json" -Raw | ConvertFrom-Json -AsHashtable
+    $index.sha256['workbuddy.json']=Get-Sha "$stale/workbuddy.json"
+    $index | ConvertTo-Json -Depth 8 | Set-Content "$stale/manifest.json"
+    Assert-Rejected { dotnet $compiler verify-bundle $stale (Get-Sha "$stale/manifest.json") }
     Add-Content "$inputs/orchid.json" ' '
     Invoke-Candidate drift -Reject
     $pins['orchid.json']=Get-Sha "$inputs/orchid.json"
@@ -66,6 +108,7 @@ try {
     Invoke-Candidate duplicate -Reject
 
     $catalog="$work/newService/r2/generic.json"
+    Assert-Rejected { dotnet $hostDll --verify-projection $catalog (Get-Sha $catalog) }
     $files=@{}
     foreach ($item in Get-ChildItem samples/InventoryMcp/Generated/*.cs) {
         Copy-Item -LiteralPath $item.FullName -Destination $projection
