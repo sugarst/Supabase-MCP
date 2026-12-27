@@ -5,24 +5,47 @@ using static Canonical;
 public sealed class GovernanceTests
 {
     [Theory]
-    [InlineData("write")]
+    [InlineData(0,0)]
+    [InlineData(0x4D435031,2)]
+    public void RejectsForeignOrUnsupportedLedger(int appId,int version)
+    {
+        var path=Path.GetTempFileName();
+        try
+        {
+            using (var connection=new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False"))
+            {
+                connection.Open();
+                using var cmd=connection.CreateCommand();
+                cmd.CommandText=$"CREATE TABLE journal(id INTEGER); PRAGMA application_id={appId}; PRAGMA user_version={version};";
+                cmd.ExecuteNonQuery();
+            }
+            Assert.Throws<InvalidDataException>(()=>new Ledger(path));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Theory]
+    [InlineData("digest")]
     [InlineData("extra")]
-    [InlineData("scope")]
-    [InlineData("argument")]
+    [InlineData("isolation")]
+    [InlineData("release")]
     [InlineData("missing")]
     public void RejectsInvalidRegistry(string mutation)
     {
         var schema=Read(Path.Combine(AppContext.BaseDirectory,"catalog","registry.schema.json"));
-        var data=Read(Path.Combine(AppContext.BaseDirectory,"catalog","phase2-readonly.json"));
+        var data=Parse("""
+            {"snapshots":{"discovery.json":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+             "isolation":{},"registration":{"contracts":[],"data":{"profile":{"releaseId":"empty","tables":{},"views":{}},"resources":[]},
+             "releases":[{"revision":1,"services":[]}]}}
+            """);
         Assert.True(Registry.Accepts(schema,schema,data));
-        var first=data.Items("tools").First();
         switch (mutation)
         {
-            case "write": first.Obj("sdk").Obj("annotations")["readOnlyHint"]=false; break;
-            case "extra": first["newProperty"]=1; break;
-            case "scope": data["entryScope"]="bad scope"; break;
-            case "argument": first.Obj("sample").Obj("arguments")["bad name"]=true; break;
-            case "missing": data["tools"]!.AsArray().RemoveAt(0); break;
+            case "digest": data.Obj("snapshots")["discovery.json"]="invalid"; break;
+            case "extra": data["extra"]=true; break;
+            case "isolation": data.Obj("isolation")["test"]="unknown"; break;
+            case "release": data.Obj("registration")["releases"]=new JsonArray(); break;
+            case "missing": data.Remove("registration"); break;
         }
         Assert.False(Registry.Accepts(schema,schema,data));
     }
@@ -102,7 +125,7 @@ public sealed class GovernanceTests
         var state = Parse("""{"environment":"lab","revision":1,"epoch":1,"services":{}}""");
         state["isolation"]=Observation.Isolation([]);
         foreach (var field in new[]{"active","platform","manifest"}) state[field]=Digest(field);
-        var input = new JsonObject {["action"]="migrate",["approval"]="offline",["observed"]=state,["objects"]=new JsonArray()};
+        var input = new JsonObject {["action"]="initialize",["approval"]="offline",["observed"]=state,["objects"]=new JsonArray()};
         Assert.Throws<InvalidOperationException>(()=>ledger.Run(input));
         Assert.Null(ledger.Run(status)["active"]);
         state["isolation"]!["peak"]=1;

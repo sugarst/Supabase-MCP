@@ -4,35 +4,67 @@
     "net10.0": {
       "GenericMcp.Business.Sdk": {
         "type": "Direct",
-        "requested": "[1.0.0-preview.1, 1.0.0-preview.1]",
-        "resolved": "1.0.0-preview.1",
-        "contentHash": "B59PX5o7wjvxuKOK0PNXPqyeYp6S6EgIyk1TInr5InZBVFFMBTQe/jUwwQtaxyXUMBxLaw3OOY8yuAb7Kg4FQQ==",
+        "requested": "[1.0.0-preview.3, 1.0.0-preview.3]",
+        "resolved": "1.0.0-preview.3",
+        "contentHash": "7bbmnHmiN1h/hmWDtnJZMm6fc4/WvsEzqhdzgOk60iUe3g4+QVVYyZiTqPZ/NPb5xp9sM9DarO5KNSYlBMBFiQ==",
         "dependencies": {
-          "GenericMcp.Business.Hosting": "1.0.0-preview.1"
+          "GenericMcp.Business.Hosting": "1.0.0-preview.3"
+        }
+      },
+      "ModelContextProtocol": {
+        "type": "Direct",
+        "requested": "[2.5.0, 2.5.0]",
+        "resolved": "2.5.0",
+        "contentHash": "hydlspxh+1M1DcSS0Ayag6XP2/91zi9dHvhlahilul0U1tRIsDGVHQeTappiY8+c+ICPBWha8k85nwCbKwGH7Q==",
+        "dependencies": {
+          "Microsoft.Extensions.Caching.Abstractions": "11.0.1",
+          "Microsoft.Extensions.Hosting.Abstractions": "11.0.1",
+          "ModelContextProtocol.Core": "[2.5.0]"
+        }
+      },
+      "ModelContextProtocol.AspNetCore": {
+        "type": "Direct",
+        "requested": "[2.5.0, 2.5.0]",
+        "resolved": "2.5.0",
+        "contentHash": "lRyNbh5CJ4Emyr8ddaAQQKIxnclpg+troV4+HRfwTpxhbBPwKJl8jLgT3RYX4tbFkJayQyz8+Pn/ComoBwtKuA==",
+        "dependencies": {
+          "ModelContextProtocol": "[2.5.0]"
+        }
+      },
+      "ModelContextProtocol.Core": {
+        "type": "Direct",
+        "requested": "[2.5.0, 2.5.0]",
+        "resolved": "2.5.0",
+        "contentHash": "GoiMvkmhSmjaE8ZpxbVjCXvtbPV7iR8bqmNZ+GwtGA9t17MXzXv2lEsy6BW1JhivkXFAJYhJ5Ph8cd+rc11FTw==",
+        "dependencies": {
+          "Microsoft.Extensions.AI.Abstractions": "11.1.0",
+          "Microsoft.Extensions.Logging.Abstractions": "11.0.1"
         }
       },
       "GenericMcp.Business.Client": {
         "type": "Transitive",
-        "resolved": "1.0.0-preview.1",
-        "contentHash": "RpTlbyLrw+ZgWGUHrgrnhw3dDcIhNEgE4cnX0jlrt/KutmN74OEFqri3a3qVdS9hy1Rh7z1mHAd64hwjaWrV1w==",
+        "resolved": "1.0.0-preview.3",
+        "contentHash": "23D3kYIQ7My5F9PtFK487CZNHo+MAz3G7Izbnlw3aTH1kqka9nsW7AFKfAj8waKK4MmRGl5RdHTe77XdB+2D6g==",
         "dependencies": {
-          "GenericMcp.Business.Contracts": "1.0.0-preview.1",
-          "GenericMcp.Core": "0.4.0",
-          "ModelContextProtocol.Core": "2.5.0"
+          "GenericMcp.Business.Contracts": "1.0.0-preview.3",
+          "GenericMcp.Core": "0.5.0",
+          "ModelContextProtocol.Core": "[2.5.0]"
         }
       },
       "GenericMcp.Business.Contracts": {
         "type": "Transitive",
-        "resolved": "1.0.0-preview.1",
-        "contentHash": "nWAG4mB92zIqtPciqFj/3XTbm+kVM6Bwj47bajS8TzfQ9eNmcrhwbpN6hOP9T94eXvfed/rU53PY4/hyNeRGhw=="
+        "resolved": "1.0.0-preview.3",
+        "contentHash": "Giw52EAl5Mr0d96CDWadO8URRF7dV6Hos8ZqDAjPoRZmHb0hiH2Y6b9q/VhfTthdXbHrb2IfvOww8PdlVu4Tww=="
       },
       "GenericMcp.Business.Hosting": {
         "type": "Transitive",
-        "resolved": "1.0.0-preview.1",
-        "contentHash": "LqsfA8Q79o0MWKMzm3afSS34cbBVQvN6JbL8Hxh+9VLGPJRDRq5Rm/wsq90UmA4So4XdbChpTwMD70T0nqx8FA==",
+        "resolved": "1.0.0-preview.3",
+        "contentHash": "/c3T631gTFe0fGAmsQghA5W8CDuTq/Dhj6805SFj2qfb50Pa03v6cUI2qxrSeZ44eCaMYJ696hX5HoXeZB3T1w==",
         "dependencies": {
-          "GenericMcp.Business.Client": "1.0.0-preview.1",
-          "ModelContextProtocol.AspNetCore": "2.5.0",
+          "GenericMcp.Business.Client": "1.0.0-preview.3",
+          "ModelContextProtocol": "[2.5.0]",
+          "ModelContextProtocol.AspNetCore": "[2.5.0]",
+          "ModelContextProtocol.Core": "[2.5.0]",
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "1.21.0",
           "OpenTelemetry.Extensions.Hosting": "1.21.0"
         }
@@ -151,33 +183,6 @@
           "Microsoft.IdentityModel.Logging": "8.25.0"
         }
       },
-      "ModelContextProtocol": {
-        "type": "Transitive",
-        "resolved": "2.5.0",
-        "contentHash": "hydlspxh+1M1DcSS0Ayag6XP2/91zi9dHvhlahilul0U1tRIsDGVHQeTappiY8+c+ICPBWha8k85nwCbKwGH7Q==",
-        "dependencies": {
-          "Microsoft.Extensions.Caching.Abstractions": "11.0.1",
-          "Microsoft.Extensions.Hosting.Abstractions": "11.0.1",
-          "ModelContextProtocol.Core": "[2.5.0]"
-        }
-      },
-      "ModelContextProtocol.AspNetCore": {
-        "type": "Transitive",
-        "resolved": "2.5.0",
-        "contentHash": "lRyNbh5CJ4Emyr8ddaAQQKIxnclpg+troV4+HRfwTpxhbBPwKJl8jLgT3RYX4tbFkJayQyz8+Pn/ComoBwtKuA==",
-        "dependencies": {
-          "ModelContextProtocol": "[2.5.0]"
-        }
-      },
-      "ModelContextProtocol.Core": {
-        "type": "Transitive",
-        "resolved": "2.5.0",
-        "contentHash": "GoiMvkmhSmjaE8ZpxbVjCXvtbPV7iR8bqmNZ+GwtGA9t17MXzXv2lEsy6BW1JhivkXFAJYhJ5Ph8cd+rc11FTw==",
-        "dependencies": {
-          "Microsoft.Extensions.AI.Abstractions": "11.1.0",
-          "Microsoft.Extensions.Logging.Abstractions": "11.0.1"
-        }
-      },
       "Npgsql": {
         "type": "Transitive",
         "resolved": "10.0.4",
@@ -233,9 +238,9 @@
       },
       "GenericMcp.Core": {
         "type": "CentralTransitive",
-        "requested": "[0.4.0, )",
-        "resolved": "0.4.0",
-        "contentHash": "Ns2Rs1CsOBfd5pNTZl1/NoNh5eG8KamFpMfoXKZMaaOaQSNhM9Q4Y8m4+jyvDnN+lunUdUf0z2DsMQarORfOdA==",
+        "requested": "[0.5.0, )",
+        "resolved": "0.5.0",
+        "contentHash": "yM9x+20+XUaLpvC+OX4nv22RMjrAIQiUL6JeQeYo1dA028VmlN/IgNhZFTjSPNSEh9Z4GglToQtRP7TyzUKPmw==",
         "dependencies": {
           "Microsoft.Bcl.Cryptography": "10.0.16",
           "Microsoft.IdentityModel.JsonWebTokens": "8.25.0",

@@ -1,5 +1,7 @@
 # SOP：新增暴露表
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
 > 目标读者：负责把业务表接入通用 MCP 的开发 / DBA。
 > 前置：按[项目部署说明](../README.md)完成只读首发迁移；按表工具需重新生成（步骤 5）。
 > 首发 Host 只注册已认证的发现和按表读工具。
@@ -7,7 +9,7 @@
 >
 > 新装使用[独立平台基线](Generic-MCP-数据库基线与写入扩展.md)。生成写方法后仍需逐表编写、审核并编译写入适配器。未配置适配器时不能通过通用 DML 写入。
 
-> [009](migrations/009_tool_rbac.sql) 的写策略只覆盖 `orders`。新表须单独定义属主、租户、运行时白名单和列授权，并为每种写操作添加限制性 RLS。通过 `mcp_private.permitted(array['writer'])` 限制新增和更新，删除使用 `mcp_private.permitted(array[]::text[])` 仅允许 admin。用默认用户、writer、admin 分别验证目录与调用，并确认共享 REST 无法直接写入。
+> [009](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/009_tool_rbac.sql) 的写策略只覆盖 `orders`。新表须单独定义属主、租户、运行时白名单和列授权，并为每种写操作添加限制性 RLS。通过 `mcp_private.permitted(array['writer'])` 限制新增和更新，删除使用 `mcp_private.permitted(array[]::text[])` 仅允许 admin。用默认用户、writer、admin 分别验证目录与调用，并确认共享 REST 无法直接写入。
 
 新表如需限制列或按操作配置读取权限，请先阅读[统一授权与列投影](Generic-MCP-统一授权与列投影.md)。在步骤 5 生成时传入 `--catalog`，Host 通过 `Catalog__File` 加载同一份只读清单。使用独立目录预览，避免全量生成清理旧表。
 
@@ -17,7 +19,7 @@
 
 ## 步骤 1：确认表已开启 RLS
 
-示例以 `orders` 为参照。已经安装 [005](migrations/005_read_only_launch.sql) 的订单表无需重复建策略。接入其他表时替换表名、策略名、属主和租户列。先审查所有 SELECT 和 ALL 策略。
+示例以 `orders` 为参照。已经安装 [005](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/005_read_only_launch.sql) 的订单表无需重复建策略。接入其他表时替换表名、策略名、属主和租户列。先审查所有 SELECT 和 ALL 策略。
 
 ```sql
 select relrowsecurity from pg_class where oid = 'public.orders'::regclass;
@@ -53,7 +55,7 @@ grant select on public.orders to mcp_readonly;
 revoke all on public.orders from public, anon;
 ```
 
-只读接入不需要写权限。注意 [002](migrations/002_readonly_role.sql) 包含整个 public 的 SELECT 和默认授权，现有环境应先审查范围。目标环境的 [bootstrap.sql](../deploy/k3s/bootstrap.sql) 采用显式表授权。
+只读接入不需要写权限。注意 [002](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/002_readonly_role.sql) 包含整个 public 的 SELECT 和默认授权，现有环境应先审查范围。目标环境的 [bootstrap.sql](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/bootstrap.sql) 采用显式表授权。
 
 ---
 

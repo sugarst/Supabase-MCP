@@ -1,9 +1,7 @@
 -- All rows and the activation switch roll back at the end of this fixture.
 begin;
-select verify(not has_function_privilege('mcp_delegation_runtime','mcp_identity.apply_v5(text,jsonb)','execute')
-    and not has_function_privilege('mcp_delegation_runtime','mcp_identity.guarded_before_reservations(text,jsonb)','execute')
-    and not has_function_privilege('mcp_delegation_runtime','mcp_identity.legacy_before_reservations(text,jsonb)','execute')
-    and not has_function_privilege('mcp_delegation_runtime','mcp_identity.coordinated(text,jsonb,boolean)','execute')
+select verify(not has_function_privilege('mcp_delegation_runtime','mcp_identity.dispatch_identity(text,jsonb)','execute')
+    and not has_function_privilege('mcp_delegation_runtime','mcp_identity.dispatch_personal(text,jsonb)','execute')
     and not has_table_privilege('mcp_delegation_runtime','mcp_identity.read_reservations','update')
     and not has_table_privilege('mcp_delegation_runtime','mcp_identity.personal_tokens','select')
     and not has_table_privilege('mcp_delegation_runtime','mcp_identity.personal_refresh','update')
@@ -52,7 +50,7 @@ begin
         mcp_identity.apply_guarded('pat_read',q||'{"patEnvironment":"other"}') is null,'snapshot mismatch');
     q := q||jsonb_build_object('reservation',gen_random_uuid());
     perform verify(mcp_identity.apply_guarded('pat_open',q)->>'id'=sid::text,'open');
-    perform verify(mcp_identity.apply('session',q) is null and
+    perform verify(to_regprocedure('mcp_identity.apply(text,jsonb)') is null and
         mcp_identity.apply_guarded('authorized_session',q-'pat') is null,'no legacy sessions');
     if current_setting('m2.governed')::boolean then
         perform verify(mcp_identity.apply_guarded('issue',q) is null,'no unversioned PAT grant');

@@ -4,7 +4,7 @@ using System.ComponentModel;
 using ModelContextProtocol.Server;
 using OrderMcp.Host;
 
-WorkloadHost.Run(WebApplication.CreateBuilder(args), OrderCatalog.Policy, OrderCatalog.Register, "Audit:OrderIngressKey");
+WorkloadHost.Run(WebApplication.CreateBuilder(args), OrderCatalog.Policy, OrderCatalog.Register);
 
 [McpServerToolType]
 internal sealed class OrderTools(BusinessExecution execution)

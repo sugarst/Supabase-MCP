@@ -10,9 +10,9 @@ public sealed class ContractTests
     [Fact]
     public async Task CatalogSnapshotOfDirectReads()
     {
-        var reads = Delegation.Reads.Order(StringComparer.Ordinal).ToArray();
+        var reads = HttpFixture.Reads.Order(StringComparer.Ordinal).ToArray();
         Assert.Equal(reads.Length, reads.Distinct(StringComparer.Ordinal).Count());
-        Assert.All(reads, name => Assert.False(Delegation.Write(name)));
+        Assert.DoesNotContain("get_order_operation", reads);
         if (Environment.GetEnvironmentVariable("MCP_CATALOG_OUTPUT") is { Length: > 0 } output)
         {
             Directory.CreateDirectory(output);
@@ -83,7 +83,6 @@ public sealed class ContractTests
     }
 
     [Theory]
-    [InlineData("get_order_operation")]
     [InlineData("get_")]
     [InlineData("get_products\n")]
     [InlineData("delete_products")]
@@ -113,19 +112,16 @@ public sealed class ContractTests
     {
         var read = new Rule("inventory", "inventory-mcp", "inventory__verify", "inventory.read", "sku", "get_products");
         var second = read with { Tool = "inventory__lookup", Target = "get_stock" };
-        var key = Key();
         void Validate(params Rule[] rules)
         {
-            var values = new Dictionary<string, string?> {
-                ["ISSUER"]="https://example.invalid", ["RESOURCE"]="https://example.invalid/mcp",
-                ["AUTH_URL"]="https://auth.invalid", ["GATEWAY"]="https://gateway.invalid",
-                ["GENERIC"]="https://generic.invalid", ["WEB_CLIENT"]="app", ["EXCHANGE_CLIENT"]="exchange",
-                ["EXCHANGE_SECRET"]=Key(), ["SEAL_KEY"]=Key(), ["ANON_KEY"]=Key(),
-                ["INVENTORY_WORKLOAD_KEY"]=key, ["WORKLOAD_KEY"]=key, ["RULES"]=JsonSerializer.Serialize(rules)
-            };
-            new Settings(new ConfigurationBuilder().AddInMemoryCollection(values).Build()).Validate();
+            var policy = new ReleasePolicy("explicit", "generic.read", [
+                new("generic__get_products","row.get","public.products",["generic.read"],"id"),
+                new("generic__get_stock","row.get","public.stock",["generic.read"],"id")
+            ], rules.Select(r => r with { To = "id", WorkloadKeyRef = "INVENTORY_WORKLOAD_KEY" }).ToArray(), 1);
+            policy.Validate();
         }
         Validate(read,second);
+        Assert.Throws<InvalidOperationException>(() => Validate(read with { Target = "get_order_operation" }));
         var id = Guid.NewGuid().ToString();
         var request = JsonSerializer.SerializeToElement(new { name = "get_products", arguments = new { id } });
         read.Verify(request,id);

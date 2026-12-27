@@ -4,6 +4,30 @@ using static Canonical;
 
 public sealed class LabTests
 {
+    [Fact]
+    public void LabPublicKeysMatchSignerRequirements()
+    {
+        static JsonObject PublicKeys(int bits)
+        {
+            using var rsa=System.Security.Cryptography.RSA.Create(bits);
+            var pub=rsa.ExportParameters(false);
+            return JsonSerializer.SerializeToNode(new { keys=new[] { new { kid="lab-1",kty="RSA",alg="RS256",use="sig",
+                n=System.Buffers.Text.Base64Url.EncodeToString(pub.Modulus!),
+                e=System.Buffers.Text.Base64Url.EncodeToString(pub.Exponent!) } } })!.AsObject();
+        }
+        var valid=PublicKeys(3072);
+        ClusterTarget.ValidatePublicKeys(valid);
+        Assert.Throws<InvalidDataException>(()=>ClusterTarget.ValidatePublicKeys(PublicKeys(2048)));
+        foreach (var (field,value) in new[] { ("d","rejected"),("kid","other"),("alg","other"),("use","enc"),("n","!") })
+        {
+            var invalid=valid.DeepClone().AsObject();
+            invalid["keys"]![0]![field]=value;
+            Assert.Throws<InvalidDataException>(()=>ClusterTarget.ValidatePublicKeys(invalid));
+        }
+        valid["keys"]!.AsArray().Add(valid["keys"]![0]!.DeepClone());
+        Assert.Throws<InvalidDataException>(()=>ClusterTarget.ValidatePublicKeys(valid));
+    }
+
     private static string Repository()
     {
         for (var path = new DirectoryInfo(AppContext.BaseDirectory); path != null; path = path.Parent)
@@ -67,9 +91,7 @@ public sealed class LabTests
             var images = new JsonObject();
             foreach (var name in LabEvidence.Images) images[name] = "offline/" + name + "@sha256:" + Digest(name);
             Save("images", images);
-            var assembly = Path.Combine(box.CreateSubdirectory("adapter").FullName, "GenericMcp.Delegation.Host.dll");
-            File.WriteAllText(assembly, "fixture");
-            Save("checks", new JsonObject { ["namespace"] = ns, ["passed"] = new JsonArray("empty", "upgrade", "governed") });
+            Save("checks", new JsonObject { ["namespace"] = ns, ["passed"] = new JsonArray("inventory", "extension", "nonempty", "governed") });
             var result = Parse("""
                 {"restart":"preserved","recovery":"enforced","steps":["disable","enable","rapid","block","release","tenant","audit"],
                 "metrics":{"internalRejected":403,"patOff":401,"disabled":403,"restored":403,"oldLink":403,"needsReverify":409,
@@ -77,10 +99,19 @@ public sealed class LabTests
                 "oldAfterRelease":403,"recovered":1,"tenant":403,"oldRefresh":400}}
                 """);
             result["namespace"] = ns;
-            result["assemblySha256"] = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(assembly)));
             result["runtimeImages"] = LabEvidence.Digests(images);
             Save("result", result);
             LabEvidence.Verify("m1", box.FullName, ns);
+            var uid=Guid.NewGuid().ToString();
+            var evidence=new JsonObject { ["checks"]=Read(Path.Combine(box.FullName,"checks.json")),["result"]=result.DeepClone() };
+            foreach (var receipt in evidence) receipt.Value!["uid"]=uid;
+            var before=Digest(evidence);
+            LabEvidence.VerifyRun("m1",ns,uid,images,evidence);
+            Assert.Equal(before,Digest(evidence));
+            evidence.Obj("checks")["uid"]="previous";
+            Assert.Throws<InvalidDataException>(()=>LabEvidence.VerifyRun("m1",ns,uid,images,evidence));
+            evidence.Remove("checks");
+            Assert.Throws<InvalidDataException>(()=>LabEvidence.VerifyRun("m1",ns,uid,images,evidence));
             Assert.Throws<InvalidDataException>(() => LabEvidence.Verify("m1", box.FullName, "mcp-verify-m1-87654321"));
             foreach (var field in new[] { "namespace", "assemblySha256", "runtimeImages", "steps", "restart", "recovery", "metrics" })
             {
@@ -100,6 +131,42 @@ public sealed class LabTests
     }
 
     private const string Namespace = "mcp-verify-m4-00000000";
+
+    [Theory]
+    [InlineData("migration")]
+    [InlineData("probe")]
+    [InlineData("deadline")]
+    [InlineData("order")]
+    [InlineData("unbound")]
+    [InlineData("collision")]
+    [InlineData("missing")]
+    public void ApprovalBindsCommandsAndFixturesAcrossRandomNamespaces(string fault)
+    {
+        var review=Plan("m4",Namespace);
+        var plan=Plan("m4","mcp-verify-m4-12345678");
+        var fixtures=new JsonObject();
+        var lab=new JsonObject { ["planSha256"]=LabPlan.Approval(review),["resources"]=fixtures,["images"]=new JsonObject() };
+        foreach (var step in plan.Where(x=>x.Action is "certificate" or "configuration" or "foundation" or "guard" or "fixture"))
+        {
+            var resource=Parse("""{"kind":"ConfigMap","apiVersion":"v1","metadata":{"name":"example"}}""");
+            resource.Obj("metadata")["name"]="test-"+fixtures.Count;
+            fixtures[step.Action+"/"+step.Target]=new JsonObject { ["input"]=Digest(step.Data),["objects"]=new JsonArray(resource) };
+        }
+        ClusterTarget.ValidatePlan(lab,plan);
+        switch (fault)
+        {
+            case "migration": plan.First(o=>o.Action=="migrate").Data!["sha256"]=Digest("other"); break;
+            case "probe": plan.First(o=>o.Action=="probe").Data!["sha256"]=Digest("other"); break;
+            case "deadline": plan[1]=plan[1] with { Seconds=1 }; break;
+            case "order": (plan[1],plan[2])=(plan[2],plan[1]); break;
+            case "unbound": fixtures.Obj("configuration/realm")["input"]=Digest("other"); break;
+            case "collision":
+                fixtures.Obj("configuration/realm").Items("objects").Single().Obj("metadata")["name"]="test-0";
+                break;
+            case "missing": fixtures.Remove("configuration/realm"); break;
+        }
+        Assert.Throws<InvalidDataException>(()=>ClusterTarget.ValidatePlan(lab,plan));
+    }
 
     [Theory]
     [InlineData("migration")]
@@ -138,6 +205,48 @@ public sealed class LabTests
         Assert.True(target.Cleaned);
     }
 
+    [Theory]
+    [InlineData("browser")]
+    [InlineData("native")]
+    [InlineData("rollback")]
+    [InlineData("checks")]
+    [InlineData("uid")]
+    [InlineData("unrelated")]
+    public void LiveCollectionRequiresAllM4Receipts(string fault)
+    {
+        var images=new JsonObject();
+        foreach (var key in LabEvidence.Images) images[key]="local/"+key+"@sha256:"+Digest(key);
+        var evidence=Parse("""
+            {"checks":{"passed":["inventory","extension","nonempty","governed"]},
+             "regression":{"steps":["issued","expire","sample","scoped","restart","renewed","disable","enable","clean"],
+             "recovery":"verified","metrics":{"catalog":8,"rows":36,"crossPat":404,"crossOAuth":404,"direct":403,
+             "wrongScope":403,"replay":403,"tokenLimit":409,"renewals":2,"rotated":401,"revoked":401,"revokedAll":401,
+             "disabled":403,"recovered":1}},
+             "native":{"anonymous":401,"restricted":7,"insufficientScope":403,"full":8,"expired":401,"renewed":200,
+             "sessionEnded":403,"loggedOut":401,"rls":true,"cancelled":true,"businessTraces":4},
+             "browser":{"replicas":2,"csrf":403,"cookieOnly":[401,401],"tools":2,"afterExpiry":200,
+             "logout":"cookie-revoked-pat-active","lifecycle":true},
+             "rollback":{"oauthTools":8,"discovery":[404,200],"gatewayTrustUnchanged":true}}
+            """);
+        foreach (var (key,value) in evidence)
+        {
+            value!["namespace"]=Namespace;
+            value["uid"]="current";
+            if (key!="checks") value["runtimeImages"]=LabEvidence.Digests(images);
+        }
+        LabEvidence.VerifyRun("m4",Namespace,"current",images,evidence);
+        switch (fault)
+        {
+            case "browser": evidence.Obj(fault)["csrf"]=200; break;
+            case "native": evidence.Obj(fault)["rls"]=false; break;
+            case "rollback": evidence.Obj(fault)["gatewayTrustUnchanged"]=false; break;
+            case "checks": evidence.Remove(fault); break;
+            case "uid": evidence.Obj("native")["uid"]="other"; break;
+            case "unrelated": evidence["other"]=new JsonObject(); break;
+        }
+        Assert.Throws<InvalidDataException>(()=>LabEvidence.VerifyRun("m4",Namespace,"current",images,evidence));
+    }
+
     [Fact]
     public async Task RestartIsRequiredForPersistence()
     {
@@ -156,6 +265,94 @@ public sealed class LabTests
         var target = new LabSimulation(Repository()) { BeforeStep = _ => abort.Cancel() };
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => LabRun.Run(target, "m4", Namespace, Plan("m4", Namespace), abort.Token));
         Assert.True(target.Cleaned);
+    }
+
+    [Theory]
+    [InlineData("success")]
+    [InlineData("failure")]
+    [InlineData("cancel")]
+    public async Task DatabaseContainerIsLocalAndRemovedById(string mode)
+    {
+        using var stop=CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var id=new string('a',64);
+        var removed=false;
+        var installed=false;
+        Task<string> Docker(string[] cmd,string? input,CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if (cmd[0]=="create")
+            {
+                Assert.Contains("--network=none",cmd);
+                Assert.Contains("--pull=never",cmd);
+                return Task.FromResult(id);
+            }
+            Assert.Contains(id,cmd);
+            if (cmd[0]=="rm") removed=true;
+            if (input!=null)
+            {
+                Assert.Contains("mcp_identity.apply_guarded",input);
+                installed=true;
+                if (mode=="cancel") { stop.Cancel();token.ThrowIfCancellationRequested(); }
+                if (mode=="failure") throw new InvalidOperationException();
+            }
+            return Task.FromResult("");
+        }
+        Task Run()=>DatabaseContainer.Run("test/postgres@sha256:"+id,Docker,stop.Token,Repository());
+        if (mode=="cancel") await Assert.ThrowsAnyAsync<OperationCanceledException>(Run);
+        else if (mode=="failure") await Assert.ThrowsAsync<InvalidOperationException>(Run);
+        else await Run();
+        Assert.True(installed && removed);
+    }
+
+    [Theory]
+    [InlineData("target")]
+    [InlineData("failure")]
+    [InlineData("owner")]
+    [InlineData("drift")]
+    public async Task ClusterTransportBindsContextAndCleanup(string mode)
+    {
+        var config=Path.GetTempFileName();
+        try
+        {
+            var lab=Parse("""{"server":"https://lab.invalid","profile":"m4","images":{}}""");
+            lab["configSha256"]=Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(config)));
+            var uid=Guid.NewGuid().ToString();
+            JsonObject? resource=null;
+            bool deleted=false;
+            Task<string> Kubectl(string[] args,string? input,CancellationToken stop)
+            {
+                Assert.Equal(config,args[1]);
+                var cmd=args[2];
+                if (cmd=="config") return Task.FromResult("""{"clusters":[{"cluster":{"server":"https://lab.invalid"}}]}""");
+                if (cmd=="create")
+                {
+                    resource=Parse(input!);
+                    resource.Obj("metadata")["uid"]=mode=="owner"?Guid.NewGuid().ToString():uid;
+                    return Task.FromResult(uid);
+                }
+                if (cmd=="get") return Task.FromResult(deleted?"":Encode(resource));
+                if (cmd=="delete")
+                {
+                    Assert.Equal(uid,Parse(input!).Obj("preconditions").Text("uid"));
+                    Assert.Contains("/api/v1/namespaces/"+Namespace,args);
+                    deleted=true;
+                    return Task.FromResult("");
+                }
+                Assert.Equal("-n",cmd);
+                Assert.Equal(Namespace,args[3]);
+                Assert.Equal("apply",args[4]);
+                throw new InvalidOperationException();
+            }
+            if (mode=="target") lab["server"]="https://other.invalid";
+            if (mode=="drift") File.WriteAllText(config,"changed");
+            var target=new ClusterTarget(lab,config,Kubectl);
+            Task Run()=>LabRun.Run(target,"m4",Namespace,Plan("m4",Namespace),TestContext.Current.CancellationToken);
+            if (mode=="failure") await Assert.ThrowsAsync<InvalidOperationException>(Run);
+            else await Assert.ThrowsAsync<InvalidDataException>(Run);
+            Assert.Equal(mode=="failure",deleted);
+            Assert.Equal(mode is "failure" or "owner",resource!=null);
+        }
+        finally { File.Delete(config); }
     }
 
     private sealed class ChangedOwner : ILabTarget

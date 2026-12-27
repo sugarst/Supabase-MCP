@@ -3,7 +3,7 @@
   "additionalProperties": false,
   "properties": {
     "specVersion": {
-      "const": "1.1"
+      "const": "1.2"
     },
     "taskId": {
       "type": "string",

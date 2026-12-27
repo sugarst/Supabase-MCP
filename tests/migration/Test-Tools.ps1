@@ -1,6 +1,5 @@
 #requires -Version 7.4
 # All Git operations and malformed inputs are confined to synthetic, disposable fixtures.
-param([string]$Python = 'python', [switch]$OfflineOnly)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if ($env:GIT_DIR -or $env:GIT_WORK_TREE -or $env:GIT_INDEX_FILE -or $env:GIT_OBJECT_DIRECTORY) {
@@ -46,27 +45,17 @@ function Test-Review([string]$Dir, [int]$Code, [string[]]$Options, [string]$Expe
     $result = Read-Tool (Start-Tool $Dir dotnet (@('run','--file',$review,'--') + $Options)) $Code
     if ($result.Output.TrimEnd() -cnotmatch $Expected) { throw "Unexpected review result for $Options" }
     if ($Expected -eq '^$' -and !$result.Error) { throw 'Missing review error' }
-    if (!$OfflineOnly) {
-        $old = Read-Tool (Start-Tool $Dir $Python (@("$box/tools/review-history.py") + $Options)) $Code
-        if ($old.Output.Replace("`r`n","`n") -cne $result.Output.Replace("`r`n","`n")) {
-            throw "Python review differs for $Options"
-        }
-    }
 }
 
 try {
-    foreach ($folder in 'tools/scripts','tools/GenericMcp.Catalog','tests','sdk','samples/OrderExtension',
+    foreach ($folder in 'tools/scripts','tests','sdk','samples',
                          'site','src/Demo/obj','packages/demo/1.0.0','review') {
         $null = [IO.Directory]::CreateDirectory("$box/$folder")
     }
     foreach ($file in 'global.json','Directory.Build.props','Directory.Build.targets','Directory.Packages.props',
-                       'samples/OrderExtension/OrderExtension.targets','LICENSE','NOTICE',
+                       'LICENSE','NOTICE',
                        'tools/scripts/Licenses.cs','tools/scripts/ReviewHistory.cs') {
         Copy-Item -LiteralPath "$root/$file" -Destination "$box/$file"
-    }
-    if (!$OfflineOnly) {
-        & $Python --version
-        Copy-Item "$root/tools/licenses.py","$root/tools/review-history.py" "$box/tools"
     }
     Set-Content "$box/NuGet.Config" '<configuration><packageSources><clear /></packageSources></configuration>'
     Set-Content "$box/src/Demo/Demo.csproj" '<Project />'
@@ -77,8 +66,7 @@ try {
     Set-Content $lock -Encoding utf8BOM '{"dependencies":{"net10.0":{"Demo":{"type":"Direct","resolved":"1.0.0"},"OurLib":{"type":"Project"},"GenericMcp.Core":{"type":"Direct"},"GenericMcp.Business.Sdk":{"type":"Direct"}},"net10.0/linux-x64":{"Demo":{"type":"Transitive","resolved":"1.0.0"}}}}'
     Set-Content $assets (@{packageFolders=[ordered]@{"$box/empty"=@{};"$box/packages"=@{}}} | ConvertTo-Json)
     Set-Content $nuspec '<package xmlns="urn:test"><metadata><license type="file">a,b.txt</license></metadata></package>'
-    Set-Content $npm '{"packages":{"":{},"node_modules/dep/node_modules/@demo/item":{"version":"1","license":"MIT"},"node_modules/other":{"version":"2"}}}'
-    Set-Content "$box/tools/GenericMcp.Catalog/package-lock.json" '{"packages":{"node_modules/@demo/item":{"version":"1","license":"MIT"},"node_modules/other/node_modules/@demo/item":{"version":"2","license":"MIT"}}}'
+    Set-Content $npm '{"packages":{"":{},"node_modules/dep/node_modules/@demo/item":{"version":"1","license":"MIT"},"node_modules/other":{"version":"2"},"node_modules/other/node_modules/@demo/item":{"version":"2","license":"MIT"}}}'
     $expected = @(
         'ecosystem,name,version,declared_license'
         'npm,@demo/item,1,MIT'
@@ -105,12 +93,8 @@ try {
         }
         $actual = Read-Tool (Start-Tool $box dotnet @('run','--file',$licenses)) 0
         if ($actual.Output -cne $expected) { throw "CSV differs: $case" }
-        if (!$OfflineOnly) {
-            $old = Read-Tool (Start-Tool $box $Python @("$box/tools/licenses.py")) 0
-            if ($actual.Output -cne $old.Output) { throw "Python CSV differs: $case" }
-        }
     }
-    foreach ($file in $lock,$assets,$nuspec,$npm,"$box/tools/GenericMcp.Catalog/package-lock.json") {
+    foreach ($file in $lock,$assets,$nuspec,$npm) {
         [IO.File]::Move($file,"$file.off")
         $failure = Read-Tool (Start-Tool $box dotnet @('run','--file',$licenses)) 1
         if ($failure.Output -or !$failure.Error) { throw 'Missing input produced incomplete CSV' }

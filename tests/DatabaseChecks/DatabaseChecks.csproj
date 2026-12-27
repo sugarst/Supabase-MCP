@@ -4,6 +4,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../samples/InventoryMcp/Generated/*.cs" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../../src/GenericMcp.Host/GenericMcp.Host.csproj" />
     <ProjectReference Include="../../src/GenericMcp.Delegation.Host/GenericMcp.Delegation.Host.csproj" />

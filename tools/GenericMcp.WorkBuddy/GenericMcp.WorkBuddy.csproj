@@ -5,8 +5,16 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="GenericMcp.WorkBuddy.Tests" />
-    <Content Include="../../catalog/releases/phase2-readonly-v1/workbuddy.json;../../catalog/releases/phase2-readonly-v1/manifest.json"
+    <AssemblyMetadata Include="ApprovedManifest" Value="$(ApprovedManifest)" />
+    <Content Include="$(ApprovedBundle)/workbuddy.json;$(ApprovedBundle)/manifest.json" Condition="'$(ApprovedBundle)' != ''"
              Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Start-WorkBuddy.ps1" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <Target Name="RequireApprovedPolicy" BeforeTargets="Publish">
+    <Error Condition="'$(ApprovedManifest)' == '' Or '$(ApprovedBundle)' == ''" Text="Publish with an independently approved manifest." />
+    <GetFileHash Files="$(ApprovedBundle)/manifest.json" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="ObservedManifest" />
+    </GetFileHash>
+    <Error Condition="'$(ObservedManifest)' != '$(ApprovedManifest)'" Text="Unapproved WorkBuddy manifest." />
+  </Target>
 </Project>

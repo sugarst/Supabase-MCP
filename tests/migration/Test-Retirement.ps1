@@ -45,9 +45,9 @@ try {
         }
     }
 
-    # The standalone tool checks intentionally keep referencing historical paths until cutover.
+    # Inventory checks and the restricted-PATH probe name retired runtimes in refusal assertions only.
     $references = foreach ($file in $tracked) {
-        if ($file -eq 'tests/migration/Test-Retirement.ps1' -or $file -in $pending) { continue }
+        if ($file -in 'tests/migration/Test-Retirement.ps1','tests/migration/Test-Baseline.ps1','tests/migration/Test-Offline.ps1' -or $file -in $pending) { continue }
         if ($file -notmatch '\.(cs|csproj|ps1|sh|cmd|props|targets|ya?ml|m?js|ts)$|(^|/)Dockerfile[^/]*$|(^|/)package\.json$|^README.*\.md$|^CONTRIBUTING\.md$|^deploy/[^/]+/README\.md$|^docs/access\.md$') { continue }
         $matchesFound = Select-String -LiteralPath $file -Pattern '(?i)\bpython(3(\.\d+)?)?(\.exe)?\b|\.py\b|GenericMcp\.Catalog[/\\][\w.-]+\.mjs|npm.*GenericMcp\.Catalog|workbuddy[/\\](relay|discover)\.mjs'
         foreach ($hit in $matchesFound) { "$file#$($hit.LineNumber)" }

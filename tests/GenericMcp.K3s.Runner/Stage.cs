@@ -15,11 +15,10 @@ internal static class Stage
         "Directory.Build.props","Directory.Build.targets","Directory.Packages.props","global.json","NuGet.Config","LICENSE","NOTICE",
         "catalog","deploy/k3s","docs/migrations","tests/GenericMcp.K3s.Runner","tests/GenericMcp.Integration.Runner",
         "tests/GenericMcp.Delegation.Tests/entry-contract.json","tests/k3s/lifecycle-client.mjs",
-        ":(exclude)deploy/k3s/provision.py",":(exclude)deploy/k3s/Provision.cs",
+        ":(exclude)deploy/k3s/Provision.cs",
         "tools/GenericMcp.Catalog/*.cs","tools/GenericMcp.Catalog/*.csproj","tools/GenericMcp.Catalog/packages.lock.json",
-        "tools/workbuddy/Start-WorkBuddy.ps1","tools/workbuddy/relay.mjs","tools/workbuddy/discover.mjs","tools/workbuddy/oauth.mjs",
-        "tools/GenericMcp.Governance","tools/GenericMcp.Release","samples/OrderExtension/OrderExtension.targets",
-        "samples/InventoryMcp/database","samples/OrderExtension/database","src/GenericMcp.Host/appsettings.json"
+        "tools/GenericMcp.Governance","tools/GenericMcp.Release",
+        "samples/InventoryMcp/database","tests/fixtures/orders/database","src/GenericMcp.Host/appsettings.json"
     ];
 
     private static string Git(params string[] args)

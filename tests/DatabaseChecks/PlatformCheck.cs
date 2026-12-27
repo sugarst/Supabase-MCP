@@ -50,10 +50,13 @@ internal sealed class PlatformCheck : IAuthProvider
                 ["CATALOG_MODE"] = "enforce", ["CATALOG_FILE"] = file,
                 ["CATALOG_SHA256"] = digest, ["CATALOG_APPROVED_SHA256"] = digest,
                 ["GENERIC"] = "https://generic/mcp", ["CAPABILITIES"] = "https://generic/internal/capabilities",
-                ["GATEWAY"] = "https://gateway/mcp", ["ISSUER"] = "https://issuer",
+                ["GATEWAY"] = "https://gateway/mcp", ["ISSUER"] = "https://issuer/realms/test",
                 ["RESOURCE"] = "https://gateway/mcp", ["AUTH_URL"] = "https://auth",
-                ["WEB_CLIENT"] = "desktop", ["EXCHANGE_CLIENT"] = "exchange",
-                ["EXCHANGE_SECRET"] = "fixture-1", ["ANON_KEY"] = "fixture-2", ["SEAL_KEY"] = "fixture-3"
+                ["IDENTITY_GUARD"] = "true", ["RENEW_SESSIONS"] = "true", ["EVENTS_CLIENT"] = "events",
+                ["EVENTS_SECRET"] = "fixture-4", ["GATEWAY_TOKEN_ISSUER"] = "https://signer",
+                ["GATEWAY_TOKEN_AUDIENCE"] = "https://internal", ["GATEWAY_SIGNING_KID"] = "test",
+                ["GATEWAY_SIGNING_PEM"] = "fixture", ["WEB_CLIENT"] = "desktop", ["EXCHANGE_CLIENT"] = "exchange",
+                ["EXCHANGE_SECRET"] = "fixture-1", ["PUBLISHABLE_KEY"] = "sb_publishable_fixture", ["SEAL_KEY"] = "fixture-3"
             };
             if (revision == 2) config["INVENTORY_WORKLOAD_KEY"] = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
             var settings = new Settings(config);
@@ -71,18 +74,9 @@ internal sealed class PlatformCheck : IAuthProvider
 
     internal static async Task Run(NpgsqlConnection db, NpgsqlConnectionStringBuilder connection, string root)
     {
-        if (Compatibility.Reads.Count + Compatibility.Receipts.Count + Compatibility.Writes.Count + Compatibility.Keys.Count != 0 ||
-            new[] { typeof(ToolCatalog), typeof(DiscoveryTools), typeof(FeatureOptions), typeof(ReleasePolicy) }
+        if (new[] { typeof(ToolCatalog), typeof(DiscoveryTools), typeof(FeatureOptions), typeof(ReleasePolicy) }
             .Any(type => type.Assembly.GetTypes().Any(t => t.Name is "OrdersTools" or "OrderWriteAdapter" or "OrderReceiptTools")))
-            throw new InvalidOperationException("Expected -p:McpProfile=Platform.");
-        var invalid = new FeatureOptions { Extended = true, Crud = new() { Write = true }, WriteAdapter = "orders-v1" };
-        try
-        {
-            BuildProfile.Select(invalid);
-            throw new Exception("Uncompiled adapter was accepted.");
-        }
-        catch (InvalidOperationException) { }
-
+            throw new InvalidOperationException("Unexpected platform extension.");
         var password = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         await using (var grant = new NpgsqlCommand($"alter role mcp_readonly login password '{password}'", db))
             await grant.ExecuteNonQueryAsync();
@@ -97,7 +91,7 @@ internal sealed class PlatformCheck : IAuthProvider
         services.AddSingleton<IAuthProvider>(new PlatformCheck());
         using var transport = new InventoryTransport(db);
         var provider = new SupabaseClientProvider(Options.Create(new SupabaseOptions
-            { Url = "https://fixture.invalid", AnonKey = "sb_publishable_fixture-key" }), transport);
+            { Url = "https://fixture.invalid", PublishableKey = "sb_publishable_fixture-key" }), transport);
         services.AddSingleton<IPostgrestTableGateway>(new SupabaseTableGateway(provider));
         services.AddScoped<ICurrentPrincipalAccessor, HttpCurrentPrincipalAccessor>();
         services.AddSingleton(Options.Create(new DatabaseOptions { ReadOnlyConnectionString = reader.ConnectionString }));
@@ -107,7 +101,7 @@ internal sealed class PlatformCheck : IAuthProvider
         services.AddSingleton<IRateLimiter, ToolRateLimiter>();
         services.AddSingleton<IAuditSink, LoggingAuditSink>();
         services.AddSingleton<ToolGuard>();
-        services.AddToolCatalog(features, LoadProfile(root));
+        services.AddToolCatalog(features, LoadProfile(root), [typeof(GenericMcp.Tools.Generated.Stock.StockItemsTools)]);
         await using var app = builder.Build();
         app.MapAuthenticatedMcp();
         await app.StartAsync();

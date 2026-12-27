@@ -61,9 +61,16 @@ public sealed class IdentityGuardTests
             new Dictionary<string, string?>
             {
                 ["ISSUER"] = Issuer, ["RESOURCE"] = Resource, ["AUTH_URL"] = Auth,
-                ["GATEWAY"] = Resource, ["GENERIC"] = "https://generic.invalid",
+                ["GATEWAY_TOKEN_AUDIENCE"] = "https://internal.invalid", ["GATEWAY"] = Resource, ["GENERIC"] = "https://generic.invalid/mcp",
+                ["GATEWAY_TOKEN_ISSUER"] = "https://signer.invalid", ["GATEWAY_SIGNING_KID"] = "test",
+                ["GATEWAY_SIGNING_PEM"] = "test", ["ORDER_WORKLOAD_KEY"] = new string('e',64),
+                ["CATALOG_FILE"] = HttpFixture.ReleaseFile, ["CATALOG_MODE"] = "enforce",
+                ["CATALOG_SHA256"] = Vault.Hash(File.ReadAllText(HttpFixture.ReleaseFile)),
+                ["CATALOG_APPROVED_SHA256"] = Vault.Hash(File.ReadAllText(HttpFixture.ReleaseFile)),
+                ["CATALOG_ENVIRONMENT"] = "test", ["CATALOG_GENERIC_SHA256"] = new string('a',64),
+                ["CAPABILITIES"] = "https://generic.invalid/internal/capabilities",
                 ["EXCHANGE_CLIENT"] = "exchange", ["EXCHANGE_SECRET"] = "exchange-test",
-                ["ANON_KEY"] = "anon-test", ["SEAL_KEY"] = new string('a', 64),
+                ["PUBLISHABLE_KEY"] = "sb_publishable_test", ["SEAL_KEY"] = new string('a', 64),
                 ["WEB_CLIENT"] = "desktop", ["RENEW_SESSIONS"] = "true", ["DELEGATED_CLIENT"] = "agent",
                 ["IDENTITY_GUARD"] = "true", ["EVENTS_CLIENT"] = "reader", ["EVENTS_SECRET"] = "reader-test"
             }).Build();

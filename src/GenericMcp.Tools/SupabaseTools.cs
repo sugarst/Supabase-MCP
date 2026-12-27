@@ -29,7 +29,6 @@ public sealed class SupabaseTools(
         return await guard.RunAsync(
             toolName: "list_buckets",
             principal,
-            parameters: null,
             rateLimited: true,
             action: async innerCt =>
             {
@@ -51,7 +50,6 @@ public sealed class SupabaseTools(
         return await guard.RunAsync(
             toolName: "list_files",
             principal,
-            parameters: bucket,
             rateLimited: true,
             action: async innerCt =>
             {
@@ -75,7 +73,6 @@ public sealed class SupabaseTools(
         return await guard.RunAsync(
             toolName: "invoke_function",
             principal,
-            parameters: functionName,
             rateLimited: true,
             action: innerCt =>
             {
@@ -112,7 +109,6 @@ public sealed class SupabaseTools(
         return await guard.RunAsync(
             toolName: "auth_list_users",
             principal,
-            parameters: $"max={max}",
             rateLimited: true,
             action: async innerCt =>
             {

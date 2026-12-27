@@ -61,7 +61,7 @@ public sealed partial class HttpContractTests
         response.EnsureSuccessStatusCode();
         var directory = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
         var names = directory.Field("result").Field("tools").EnumerateArray().Select(t => t.Need("name")).Order().ToArray();
-        var expected = Delegation.Reads.Select(t => "generic__" + t).ToList();
+        var expected = HttpFixture.Reads.Select(t => "generic__" + t).ToList();
         if (extra.Contains("inventory.read"))
         {
             expected.AddRange(["generic__get_stock_items", "generic__list_stock_items", "generic__count_stock_items"]);

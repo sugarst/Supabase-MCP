@@ -50,7 +50,6 @@ public sealed class StockItemsTools(
         return await guard.RunAsync(
             toolName: "list_stock_items",
             principal,
-            parameters: $"limit={limit}, offset={offset}",
             rateLimited: true,
             action: async innerCt =>
             {
@@ -93,7 +92,6 @@ public sealed class StockItemsTools(
         return await guard.RunAsync(
             toolName: "count_stock_items",
             principal,
-            parameters: null,
             rateLimited: true,
             action: async innerCt =>
             {
@@ -116,7 +114,6 @@ public sealed class StockItemsTools(
         return await guard.RunAsync(
             toolName: "get_stock_items",
             principal,
-            parameters: $"id={id}",
             rateLimited: true,
             action: async innerCt =>
             {
@@ -152,7 +149,6 @@ public sealed class StockItemsTools(
         return await guard.RunAsync(
             toolName: "export_stock_items_csv",
             principal,
-            parameters: $"limit={limit}",
             rateLimited: true,
             action: async innerCt =>
             {

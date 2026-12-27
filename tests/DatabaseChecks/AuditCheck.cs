@@ -36,7 +36,7 @@ internal static class AuditCheck
             var operation = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(nonce)));
             try
             {
-                await guard.RunAsync("insert_orders", user, null, false, async ct =>
+                await guard.RunAsync("insert_orders", user, false, async ct =>
                 {
                     await using var cmd = new NpgsqlCommand("""
                         begin;

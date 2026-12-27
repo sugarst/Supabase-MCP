@@ -59,7 +59,7 @@ public sealed class CatalogTests
                 Assert.Equal("tools/call", rpc.GetProperty("method").GetString());
                 Assert.Null(Call);
                 Call = rpc.GetProperty("params");
-                var text = await downstream.RunAsync("get_stock_items", Actor, null, false, _ =>
+                var text = await downstream.RunAsync("get_stock_items", Actor, false, _ =>
                     Task.FromResult(JsonSerializer.Serialize(new { id = Id, sku = "hidden", available = 2 })), ct);
                 result = new { content = new[] { new { type = "text", text } } };
             }

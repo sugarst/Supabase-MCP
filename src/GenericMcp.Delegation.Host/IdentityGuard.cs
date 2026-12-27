@@ -5,16 +5,22 @@ using static GenericMcp.Delegation.Rejected;
 
 namespace GenericMcp.Delegation;
 
+internal interface IIdentityGuard
+{
+    bool Ready { get; }
+    Task Check(Login login, CancellationToken ct);
+}
+
 // A successful introspection only describes the current instant. Keycloak admin events
 // supply the history needed to distinguish a fresh login from a restored old session.
 internal sealed partial class IdentityGuard(Settings cfg, State state, IHttpClientFactory http, TimeProvider clock)
-    : BackgroundService
+    : BackgroundService, IIdentityGuard
 {
     private readonly SemaphoreSlim gate = new(1);
     private string? credential;
     private long renewAt;
     private long lastSync;
-    internal bool Ready => Volatile.Read(ref lastSync) > Now - 60;
+    public bool Ready => Volatile.Read(ref lastSync) > Now - 60;
     private long Now => clock.GetUtcNow().ToUnixTimeSeconds();
 
     [GeneratedRegex("^[A-Za-z0-9_-]{1,128}\\z", RegexOptions.CultureInvariant)]
@@ -87,7 +93,7 @@ internal sealed partial class IdentityGuard(Settings cfg, State state, IHttpClie
         return result;
     }
 
-    internal async Task Check(Login login, CancellationToken ct)
+    public async Task Check(Login login, CancellationToken ct)
     {
         Require(login.AuthTime > 0 && login.AuthTime <= Now + 5);
         var changes = await Changes(login.Subject, ct);

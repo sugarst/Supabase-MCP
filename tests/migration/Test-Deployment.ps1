@@ -18,14 +18,13 @@ function Test-Command([string]$Script, [string[]]$Options, [int]$Code, [string]$
 
 Push-Location $box
 try {
-    foreach ($dir in 'deploy/docs','deploy/k3s','docs/migrations/optional','artifacts/docs','image/blobs/sha256') {
+    foreach ($dir in 'deploy/docs','deploy/k3s','docs/migrations/platform','artifacts/docs','image/blobs/sha256') {
         $null = [IO.Directory]::CreateDirectory("$box/$dir")
     }
     Copy-Item "$root/global.json" .
     Copy-Item "$root/deploy/docs/Release.cs","$root/deploy/docs/resources.yaml" deploy/docs
-    Copy-Item "$root/deploy/k3s/Provision.cs","$root/deploy/k3s/*.sql" deploy/k3s
-    Copy-Item "$root/docs/migrations/optional/00[67]*.sql" docs/migrations/optional
-    Copy-Item "$root/docs/migrations/009*.sql" docs/migrations
+    Copy-Item "$root/deploy/k3s/Provision.cs" deploy/k3s
+    Copy-Item "$root/docs/migrations/platform/*.sql" docs/migrations/platform
     Set-Content NuGet.Config '<configuration><packageSources><clear /></packageSources></configuration>'
     Set-Content fixture.config 'synthetic'
     # Replace the subprocess boundary only in the throwaway copy.
@@ -110,26 +109,25 @@ internal static class Command
             return Task.FromResult(Convert.ToBase64String(Encoding.UTF8.GetBytes(mode=="bad" ? "private-sample" : uri)));
         }
         if (mode=="empty" && arguments[4]=="create" && JsonSerializer.Deserialize<JsonElement>(input!)
-            .GetProperty("stringData").GetProperty("confirmation").GetString()!.Length==64) return Task.FromResult("");
+            .GetProperty("stringData").GetProperty("postgrest").GetString()!.StartsWith("postgresql://mcp_gateway:")) return Task.FromResult("");
         if (arguments[4]!="exec" || !arguments.Contains("ON_ERROR_STOP=1")) throw new Exception();
         if (mode=="database" && input!.StartsWith("\\set mcp_gateway_password ") && !input.Contains("\\ir ") &&
             input.Split("\nbegin;\n").Length==2 && input.Split("\ncommit;\n").Length==2) return Task.FromResult("");
-        if (mode=="storage" && input!.Contains("storage.")) return Task.FromResult("");
         throw new IOException("private-sample");
     }
 }
 '@
     $provision = 'deploy/k3s/Provision.cs'
     foreach ($test in 'empty secret 0 complete','exists secret 1 rotation','database database 0 complete',
-                      'bad database 1 URI','storage storage 0 complete','fail database 1 failed','cancel database 1 interrupted') {
+                      'bad database 1 URI','fail database 1 failed','cancel database 1 interrupted') {
         $mode,$operation,$code,$expected = $test.Split(' ')
         $env:MCP_FAKE_KUBE = $mode
         Test-Command $provision @('--kubeconfig','fixture.config',$operation) $code $expected
     }
     $env:MCP_FAKE_KUBE='database'
-    Set-Content docs/migrations/009_tool_rbac.sql 'begin;'
+    Set-Content docs/migrations/platform/009_permissions.sql 'begin;'
     Test-Command $provision @('database','--kubeconfig','fixture.config') 1 'boundaries'
-    Write-Output 'PASS provision: target, secret, transaction, storage, failure redaction'
+    Write-Output 'PASS provision: target, secret, transaction, empty platform, failure redaction'
 
     $env:MCP_DOCS_ORIGIN='https://docs.example.invalid:8443'
     $env:MCP_REGISTRY='registry.example.invalid:5000'

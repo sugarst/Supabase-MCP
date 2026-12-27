@@ -14,7 +14,7 @@ internal static class GovernanceCheck
             create role policy_fixture login inherit password '{password}';
             grant mcp_delegation_runtime to policy_fixture;
             alter role mcp_readonly login password '{metadata}';
-            select verify(mcp_identity.apply('issue',pg_temp.payload('pending',6,3))='true','race fixture');
+            select verify(mcp_identity.apply_guarded('issue',pg_temp.payload('pending',6,3))='true','race fixture');
             """, db))
             await setup.ExecuteNonQueryAsync();
 

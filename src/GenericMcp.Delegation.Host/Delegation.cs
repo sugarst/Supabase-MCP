@@ -6,10 +6,6 @@ namespace GenericMcp.Delegation;
 
 internal sealed class Delegation(Settings cfg, Identity identity, State state, Vault vault, ReleaseAuthorization authorization)
 {
-    internal static readonly string[] Reads = [.. Compatibility.Reads];
-    internal static bool Write(string? tool) => tool != null && Compatibility.Writes.Contains(tool);
-    private static bool Privileged(string? tool) => Write(tool) || (tool != null && Compatibility.Receipts.Contains(tool));
-
     internal async Task Link(Login user, JsonElement body, CancellationToken ct)
     {
         Require(body.Text("email") is { Length: > 0 } && body.Text("password") is { Length: > 0 }, 400);
@@ -144,22 +140,18 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         if (request.Headers.TryGetValue("mcp-method", out var mirror)) Require(mirror == method, 400);
         if (request.Headers.TryGetValue("mcp-name", out var mirroredName))
             Require(name != null && mirroredName == name, 400);
-        if (cfg.Enforce)
-            Require(method is "initialize" or "notifications/initialized" or "ping" or "tools/list" or "tools/call");
-        var decision = cfg.Governed || name != null || method == "tools/list" || (cfg.Enforce && method == "initialize")
-            ? await authorization.Evaluate(user, accountId, data.Access, "issue", name, null, ct) : null;
+        Require(method is "initialize" or "notifications/initialized" or "ping" or "tools/list" or "tools/call");
+        var decision = await authorization.Evaluate(user, accountId, data.Access, "issue", name, null, ct) ?? throw new Rejected(503);
         if (user.Pat != null)
         {
             Require(cfg.AcceptPat && cfg.Enforce && user.Source == AuthenticationSource.Delegated &&
-                user.Rights != null && (name == null || !Privileged(generic)));
-            if (decision != null) decision = TokenRight.Restrict(decision, user.Rights!, name);
+                user.Rights != null);
+            decision = TokenRight.Restrict(decision, user.Rights!, name);
         }
         if (name != null)
         {
-            Require(cfg.Enforce ? decision!.Tools.Contains(name) :
-                generic != null ? Reads.Contains(generic) || Privileged(generic) :
-                cfg.Rules.Any(r => r.Tool == name && r.Allows(user)));
-            if (cfg.Enforce && generic == null)
+            Require(decision.Tools.Contains(name));
+            if (generic == null)
             {
                 var mapped = cfg.Rules.Single(r => r.Tool == name);
                 var argument = parameters.Field("arguments").Text(mapped.From);
@@ -167,14 +159,6 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
                     Guid.TryParseExact(argument, "D", out var key) && key != Guid.Empty, 400);
             }
             await state.Check("quota", new { session.Actor, limit = cfg.Limit }, ct, 429);
-        }
-        if (Privileged(generic)) Require(cfg.Writes && user.CanWrite);
-        if (Write(generic))
-        {
-            const string version = "2026-07-28";
-            Require(request.Headers["mcp-protocol-version"] == version && request.Headers["mcp-method"] == method &&
-                request.Headers["mcp-name"] == name &&
-                parameters.Field("_meta").Text("io.modelcontextprotocol/protocolVersion") == version, 400);
         }
         async Task Save(string reference, long expiry, Rule? rule)
         {
@@ -190,7 +174,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
                 rule?.Version, rule == null ? null : parameters.Field("arguments").Text(rule.From),
                 generic == null ? null : Fingerprint(parameters), cfg.ActiveDigest,
                 allowed, decision?.Resources,
-                cfg.Enforce ? name == null ? "discovery" : rule == null ? "direct" : "nested" : null, decision?.Epoch, user.Pat);
+                name == null ? "discovery" : rule == null ? "direct" : "nested", decision?.Epoch, user.Pat);
             await state.Check("issue", new { digest, session.Id, session.Generation, reservation, user.Principal, user.Pat, login = user.LoginKey,
                 environment = cfg.EnvironmentName, policy = cfg.ActiveDigest, epoch = decision?.Epoch,
                 until, @sealed = vault.Seal("grant/" + digest, grant) }, ct);
@@ -230,7 +214,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         var rule = nested ? cfg.Rules.SingleOrDefault(r => r.Service == peer && r.Version == g.Policy)
             ?? throw new Rejected() : null;
         Require(g.Policy == rule?.Version && g.Session == row.Id && g.Release == cfg.ActiveDigest &&
-            (cfg.Governed ? g.Epoch > 0 : g.Epoch == null));
+            g.Epoch > 0);
         var method = body.Need("method");
         var parameters = body.Field("params");
         var call = method == "tools/call";
@@ -242,7 +226,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         }
         if (call)
         {
-            if (cfg.Enforce) Require(g.Kind == (nested ? "nested" : "direct"));
+            Require(g.Kind == (nested ? "nested" : "direct"));
             var tool = parameters.Need("name");
             if (rule != null)
             {
@@ -250,8 +234,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
                 rule.Verify(parameters, g.Argument);
             }
             else Require(g.Tool == "generic__" + tool && g.Fingerprint == Fingerprint(parameters) &&
-                         (cfg.Enforce ? g.Allowed?.Contains(g.Tool) == true :
-                            Reads.Contains(tool) || (Privileged(tool) && cfg.Writes)));
+                         g.Allowed?.Contains(g.Tool) == true);
             await state.Check("consume", new { digest, row.Id, g.Principal, g.Pat, login = g.LoginKey,
                 environment = cfg.EnvironmentName, policy = cfg.ActiveDigest, g.Epoch }, ct);
         }
@@ -268,15 +251,12 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         }
         Require(user.Principal == g.Principal && user.LoginKey == g.LoginKey && user.Subject == g.Subject &&
                 (rule == null || rule.Allows(user)));
-        if (call && Privileged(parameters.Text("name"))) Require(user.CanWrite);
         var (session, data, accountId) = await Current(user, g, ct);
-        CapabilityQuery? restriction = cfg.Enforce
-            ? new(cfg.Candidate!.ReleaseId, accountId, "direct", true, [], [], g.Epoch, cfg.Governed ? g.Release : null, Environment: cfg.EnvironmentName) : null;
+        CapabilityQuery restriction = new(cfg.Candidate!.ReleaseId, accountId, "direct", true, [], [], g.Epoch, g.Release, Environment: cfg.EnvironmentName);
         if (call || method == "tools/list")
         {
             var decision = await authorization.Evaluate(user, accountId, data.Access, "redeem",
                 call ? g.Tool : null, rule, ct);
-            if (cfg.Enforce)
             {
                 Require(call || (g.Kind == "discovery" && g.Tool == null));
                 Require(decision!.Epoch == g.Epoch);
@@ -285,12 +265,12 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
                 if (call) Require(effective.Tools.Contains(g.Tool!) && effective.Tools.Contains(local));
                 restriction = new(cfg.Candidate!.ReleaseId, accountId, nested ? "nested" : "direct", true,
                     effective.Tools.Where(t => t.StartsWith("generic__", StringComparison.Ordinal)).ToArray(),
-                    effective.Resources, g.Epoch, cfg.Governed ? g.Release : null, cfg.Governed ? rule?.Tool : null, cfg.EnvironmentName);
+                    effective.Resources, g.Epoch, g.Release, rule?.Tool, cfg.EnvironmentName);
             }
         }
         await state.Check("live", new { digest, row.Id, g.Principal, g.Pat, g.Generation, login = g.LoginKey, call,
             environment = cfg.EnvironmentName, policy = cfg.ActiveDigest, g.Epoch }, ct);
         Require(user.Exp > identity.Now && data.Exp > identity.Now);
-        return (data.Access, nested || !cfg.Writes || !user.CanWrite, restriction);
+        return (data.Access, true, restriction);
     }
 }

@@ -59,7 +59,7 @@ public sealed class AuthOptions
 /// <summary>
 /// Supabase Auth 模式验签配置。
 /// <para>
-/// 仅负责令牌验签；数据面访问所需的 Url / AnonKey 属于 <c>Supabase</c> 配置节
+/// 仅负责令牌验签；数据面访问所需的 Url / PublishableKey 属于 <c>Supabase</c> 配置节
 /// （两种模式都需要，因为数据面始终走 PostgREST + RLS）。
 /// </para>
 /// </summary>
@@ -94,17 +94,9 @@ public sealed class SupabaseAuthOptions
 
     public void Validate()
     {
-        switch (TokenValidation)
-        {
-            case SupabaseTokenValidation.Jwks:
-                AuthOptions.ValidateHttpsUrl(JwksUrl, "Auth:Supabase:JwksUrl");
-                break;
-            case SupabaseTokenValidation.AuthServer:
-                break;
-            default:
-                throw new InvalidOperationException("Auth:Supabase:TokenValidation 必须是 Jwks 或 AuthServer。");
-        }
-
+        if (TokenValidation != SupabaseTokenValidation.Jwks)
+            throw new InvalidOperationException("Only JWKS validation is supported.");
+        AuthOptions.ValidateHttpsUrl(JwksUrl, "Auth:Supabase:JwksUrl");
         AuthOptions.ValidateHttpsUrl(Issuer, "Auth:Supabase:Issuer");
         Require(Audience, "Auth:Supabase:Audience");
         Require(UserIdClaim, "Auth:Supabase:UserIdClaim");
@@ -121,8 +113,7 @@ public sealed class SupabaseAuthOptions
 
 public enum SupabaseTokenValidation
 {
-    Jwks,
-    AuthServer
+    Jwks
 }
 
 /// <summary>Keycloak OIDC 模式配置。</summary>

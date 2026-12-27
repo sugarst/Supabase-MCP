@@ -25,7 +25,7 @@ public sealed class AuditFailureTests
         using var limiter = new ToolRateLimiter(Options.Create(new RateLimitOptions()));
         var executed = false;
         var error = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            new ToolGuard(sink, limiter).RunAsync("update_orders", null, "secret", true,
+            new ToolGuard(sink, limiter).RunAsync("update_orders", null, true,
                 _ => { executed = true; return Task.FromResult("ok"); },
                 TestContext.Current.CancellationToken, "test-nonce"));
         Assert.False(executed);
@@ -38,13 +38,13 @@ public sealed class AuditFailureTests
     {
         var sink = new Sink();
         using var limiter = new ToolRateLimiter(Options.Create(new RateLimitOptions()));
-        var result = await new ToolGuard(sink, limiter).RunAsync("update_orders", null, "secret", true,
+        var result = await new ToolGuard(sink, limiter).RunAsync("update_orders", null, true,
             _ => Task.FromResult("committed"), TestContext.Current.CancellationToken, "test-nonce");
         Assert.Equal("committed", result);
         Assert.Equal(2, sink.Events.Count);
         Assert.Equal(sink.Events[0].CallId, sink.Events[1].CallId);
         Assert.True(sink.Events[1].Success);
-        Assert.All(sink.Events, e => { Assert.Null(e.Parameters); Assert.NotEqual("test-nonce", e.ConfirmationId); });
+        Assert.All(sink.Events, e => Assert.NotEqual("test-nonce", e.ConfirmationId));
     }
 
     [Fact]
@@ -53,7 +53,7 @@ public sealed class AuditFailureTests
         var sink = new Sink();
         using var limiter = new ToolRateLimiter(Options.Create(new RateLimitOptions()));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            new ToolGuard(sink, limiter).RunAsync("tools/denied", null, null, false,
+            new ToolGuard(sink, limiter).RunAsync("tools/denied", null, false,
                 _ => Task.FromException<string>(new UnauthorizedAccessException("sensitive detail")),
                 TestContext.Current.CancellationToken));
         Assert.Equal("denied", Assert.Single(sink.Events).Error);

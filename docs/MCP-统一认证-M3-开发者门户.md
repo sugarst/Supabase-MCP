@@ -1,5 +1,7 @@
 # MCP 统一认证 M3 · 开发者门户与试点
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
 > **使用范围**　开发 k3s 的 PAT 和 OAuth 连接步骤见[登录与接入指南](access.md)。本页说明门户开关、身份要求与隔离验收。
 
 > [统一认证方案](MCP-统一认证与开发者接入体验改造技术方案.md) · [身份保护](MCP-统一认证-M1-身份状态与撤权.md) · [PAT 与续期](MCP-统一认证-M2-个人访问令牌.md)
@@ -30,7 +32,7 @@
 
 以 Keycloak 的原始认证时间计，超过 5 分钟后，验证数据账号、预览能力、授权、签发和轮换都需要重新登录。门户登录最长 10 分钟，且不超过 Keycloak 访问令牌的截止时间。退出门户和退出 Keycloak 单点登录是两项操作。
 
-**重新授权的范围**　[门户事务](migrations/026_portal_sessions.sql)要求原授权仍存在，绑定、数据身份和策略摘要一致，新授予的权限覆盖所有未过期 PAT，且没有最近 30 秒内开始的刷新租约。成功后更新两端凭据，重置刷新代次，删除旧 PAT 短会话和传输映射，保留原 PAT 的编号、范围和到期时间。所有相关客户端都要重新握手。
+**重新授权的范围**　[门户事务](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/026_portal_sessions.sql)要求原授权仍存在，绑定、数据身份和策略摘要一致，新授予的权限覆盖所有未过期 PAT，且没有最近 30 秒内开始的刷新租约。成功后更新两端凭据，重置刷新代次，删除旧 PAT 短会话和传输映射，保留原 PAT 的编号、范围和到期时间。所有相关客户端都要重新握手。
 
 - 权限收缩时，先核对并撤销超出范围的 PAT，再重新授权。已轮换、撤销或过期的令牌不会恢复。
 - 策略摘要已变时，确认新发布和受影响的客户端，撤销旧委托后按新策略授权并补发。绑定已被替换时也须重新建立个人委托。
@@ -41,7 +43,7 @@
 
 [门户资源](../src/GenericMcp.Delegation.Host/Portal/index.html)嵌入委托镜像。[门户处理器](../src/GenericMcp.Delegation.Host/DeveloperPortal.cs)使用同源 Cookie，复用[管理逻辑](../src/GenericMcp.Delegation.Host/PersonalManagement.cs)。通用服务、业务服务和网关不会收到管理会话。所有授权以服务端实时检查为准。
 
-1. 按 [M2 部署](MCP-统一认证-M2-个人访问令牌.md)配置只读发布、身份保护、PAT 双端续期和独立密钥。新库使用[空库安装入口](migrations/platform/install.sql)。已有 025 的库按顺序执行 [026 门户会话](migrations/026_portal_sessions.sql)和 [027 在途读取协调](migrations/027_delegation_reservations.sql)，各一次。已到 026 的库只补 027。排空旧版签发实例与在途请求后再放行新版。由维护角色定时调用 `mcp_identity.cleanup()`。运行角色只能执行受限函数。
+1. 按 [M2 部署](MCP-统一认证-M2-个人访问令牌.md)配置只读发布、身份保护、PAT 双端续期和独立密钥。新库使用[空库安装入口](migrations/platform/install.sql)。已有 025 的库按顺序执行 [026 门户会话](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/026_portal_sessions.sql)和 [027 在途读取协调](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/027_delegation_reservations.sql)，各一次。已到 026 的库只补 027。排空旧版签发实例与在途请求后再放行新版。由维护角色定时调用 `mcp_identity.cleanup()`。运行角色只能执行受限函数。
 2. 在目标 Keycloak 域登记独立机密客户端 `mcp-console`，仅启用标准授权码和 PKCE S256，禁用密码授权和服务账号。精确登记 `<站点源>/console/login/callback`。配置签名算法 RS256、ID 令牌主体、登录时间、试点声明、`generic.read` 和获批业务 scope。访问令牌受众包含目标 MCP 资源和换票客户端，排除业务受众。令牌内省还要能取得原始登录时间与会话 ID。该客户端无需离线授权。
 3. 单独为 `mcp-pat-agent` 配置 `<站点源>/console/agent/callback`、S256 与离线授权。两个客户端必须返回相同主体。使用独立 Secret 管理各客户端密钥。试点资格仅授予获批账号。
 4. 在委托服务的两个或更多副本设置相同的参数。先确认健康检查为 204，再开放指定路径。示例域名必须按环境替换。
@@ -102,7 +104,7 @@ foreach ($stage in 'provision','database','checks','deploy','fixtures','regressi
 python -B tests/k3s/m3.py destroy $ns
 ```
 
-[隔离入口](../tests/k3s/m3.py)校验命名空间前缀和 UID，从空库安装平台及只读订单示例，拒绝应用启动覆盖和旧镜像。数据库升级检查另开数据目录。先运行 M2 的双副本回归，等同一测试账号进入下一配额窗口，再执行 [Chrome 门户验证](../tests/k3s/m3-browser.mjs)。测试只用本机回环端口和临时证书公钥指纹，测试密码通过标准输入提供。浏览器自动化不会把 PAT 写入文件或截图。验收输出位于 `artifacts/m3/`，核验每个结果中的命名空间和当前镜像摘要。失败时保留脱敏信息，结束后按 UID 回收对应临时空间。
+[隔离入口](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/m3.py)校验命名空间前缀和 UID，从空库安装平台及只读订单示例，拒绝应用启动覆盖和旧镜像。数据库升级检查另开数据目录。先运行 M2 的双副本回归，等同一测试账号进入下一配额窗口，再执行 [Chrome 门户验证](../tests/k3s/m3-browser.mjs)。测试只用本机回环端口和临时证书公钥指纹，测试密码通过标准输入提供。浏览器自动化不会把 PAT 写入文件或截图。验收输出位于 `artifacts/m3/`，核验每个结果中的命名空间和当前镜像摘要。失败时保留脱敏信息，结束后按 UID 回收对应临时空间。
 
 ## 本轮验收记录
 

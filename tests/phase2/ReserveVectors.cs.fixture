@@ -1,3 +1,4 @@
+using Reserve.Domain;
 using GenericMcp.Business.Testing;
 using System.Text.Json;
 
@@ -8,20 +9,20 @@ public sealed class ReserveVectors
     {
         var reserve = int.Parse(Environment.GetEnvironmentVariable("FIXTURE_RESERVE")!);
         Assert.True(reserve is 5 or 10);
-        var id = Guid.NewGuid();
-        var context = new GenericMcp.Business.Testing.TestContext(new string('b', 32));
-        var ct = Xunit.TestContext.Current.CancellationToken;
         foreach (int required in new[] { 1, 2, 15, int.MaxValue })
         foreach (int available in Enumerable.Range(0, 30).Append(int.MaxValue))
+            Assert.Equal((long)available >= (long)required + reserve, StockPolicy.Sufficient(available, required));
+
+        Assert.Throws<ArgumentException>(() => StockPolicy.Sufficient(15, 0));
+        var id = Guid.NewGuid();
+        var context = new GenericMcp.Business.Testing.TestContext(new string('b', 32));
+        foreach (int score in new[] { 0, 4, 5, 6, 9, 10, 11, int.MaxValue })
         {
-            var fixture = new SingleReadFixture(id, JsonSerializer.Serialize(new { id, available }));
-            var result = await new CheckStock(fixture).ExecuteAsync(new(id, required), context, ct);
-            var expected = (long)available >= (long)required + reserve ? "sufficient" : "insufficient";
-            Assert.Equal(expected, result.Result);
+            var fixture = new SingleReadFixture(id, JsonSerializer.Serialize(new { id, score }));
+            var result = await new ReadHandler(fixture, Policy.MeetsThreshold)
+                .ExecuteAsync(id, context, Xunit.TestContext.Current.CancellationToken);
+            Assert.Equal(score - 1 >= reserve ? "eligible" : "ineligible", result.Result);
             Assert.Equal(1, fixture.Calls);
         }
-        var invalid = new SingleReadFixture(id, "null");
-        await Assert.ThrowsAsync<ArgumentException>(() => new CheckStock(invalid).ExecuteAsync(new(id, 0), context, ct));
-        Assert.Equal(0, invalid.Calls);
     }
 }

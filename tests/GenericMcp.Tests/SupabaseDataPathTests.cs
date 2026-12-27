@@ -61,7 +61,7 @@ public sealed class SupabaseDataPathTests
     {
         UsePostgrestSidecar = sidecar,
         Url = "https://project.example.com",
-        AnonKey = "sb_publishable_test-key"
+        PublishableKey = "sb_publishable_test-key"
     }), new ClientFactory(http));
 
     private sealed class BodyRecorder : HttpMessageHandler
@@ -91,7 +91,7 @@ public sealed class SupabaseDataPathTests
         var provider = new SupabaseClientProvider(Options.Create(new SupabaseOptions
         {
             Url = "https://project.example.com",
-            AnonKey = publishableKey
+            PublishableKey = publishableKey
         }), new ClientFactory(http));
         var gateway = new SupabaseTableGateway(provider);
 

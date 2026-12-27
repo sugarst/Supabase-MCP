@@ -12,22 +12,6 @@ public static class Catalog
 {
     internal static string Hash(byte[] data) => Convert.ToHexStringLower(SHA256.HashData(data));
 
-    public static void Baseline(string directory, bool businessOnly)
-    {
-        var expected = Read("catalog/business/baseline.v1.json");
-        foreach (var (file,digest) in expected.Obj("snapshots"))
-        {
-            if (businessOnly && file is not ("inventory.json" or "order.json")) continue;
-            Require(Digest(Decode(File.ReadAllText(Path.Combine(directory,file)))) == digest!.ToString(),file + " SDK drift");
-        }
-        foreach (var (file,digest) in expected.Obj("contracts"))
-            Require(Digest(Decode(File.ReadAllText(file))) == digest!.ToString(),file + " policy drift");
-        var stock = Read(Path.Combine(directory,"inventory.json")).Obj("samples").Obj("check_stock");
-        var lookup = new JsonObject { ["name"]="get_stock_items", ["arguments"]=new JsonObject { ["id"]=stock.Obj("arguments")["itemId"]!.DeepClone() } };
-        Require(JsonNode.DeepEquals(lookup,stock["lookup"]) && JsonNode.DeepEquals(Parse(stock.Text("text")),
-            new JsonObject { ["result"]="sufficient", ["traceId"]="<traceId>" }),"stock sample mismatch");
-    }
-
     internal static JsonArray Documents(string source)
     {
         var yaml = new YamlStream();
@@ -111,17 +95,74 @@ public static class Catalog
             id==result.Obj("identity-plan.json").Text("releaseId") && policy.Text("releaseId")==result.Obj("generic.json").Text("releaseId"),
             "release identity drift");
         var tools = policy.Items("direct").Concat(policy.Items("rules")).Select(item=>item.Text("tool")).Order(StringComparer.Ordinal).ToArray();
-        Require(tools.SequenceEqual(client["tools"]!.AsArray().Select(t=>t!.GetValue<string>())) &&
+        var identity = result.Obj("identity-plan.json");
+        var scopes = policy.Items("direct").SelectMany(t=>Candidate.Strings(t["scopes"]!))
+            .Concat(policy.Obj("metadata").SelectMany(p=>Candidate.Strings(p.Value!)))
+            .Concat(policy.Items("rules").Select(r=>r.Text("scope")))
+            .Where(scope=>scope!=policy.Text("entryScope")).Distinct().Order(StringComparer.Ordinal).ToArray();
+        var retries = Candidate.Strings(client["retryOnSession404"]!);
+        Require(scopes.SequenceEqual(Candidate.Strings(identity["optionalScopes"]!)) &&
+            scopes.Prepend("openid").SequenceEqual(Candidate.Strings(client["scopes"]!)) &&
+            Candidate.Strings(identity["defaultScopes"]!).SequenceEqual([policy.Text("entryScope")]),"client scope drift");
+        Require(tools.SequenceEqual(Candidate.Strings(client["tools"]!)) &&
             tools.SequenceEqual(result.Obj("contracts.json").Select(p=>p.Key).Order(StringComparer.Ordinal)) &&
-            client["retryOnSession404"]!.AsArray().All(t=>tools.Contains(t!.GetValue<string>())),"tool policy drift");
+            retries.Distinct().Count()==retries.Length && retries.All(tools.Contains),"tool policy drift");
         Delivery.Images(result);
         return result;
     }
 
-    internal static void CheckWorkloadBindings(JsonArray objects, IEnumerable<string> names)
+    internal static void CheckProofs(Dictionary<string,JsonObject> env, Dictionary<string,(string Service,string Key)> expected)
     {
-        foreach (var name in names)
+        var actual=env.Keys.Where(key=>
         {
+            var k=key.Replace(":","__",StringComparison.Ordinal);
+            return k.StartsWith("Audit__Tools__",StringComparison.OrdinalIgnoreCase) ||
+                k.StartsWith("Audit__Workloads__",StringComparison.OrdinalIgnoreCase) ||
+                k.Equals("Delegation__WorkloadKey",StringComparison.OrdinalIgnoreCase) ||
+                k.EndsWith("_WORKLOAD_KEY",StringComparison.OrdinalIgnoreCase);
+        }).ToHashSet(StringComparer.Ordinal);
+        Require(actual.SetEquals(expected.Keys),"unexpected workload credential set");
+        foreach (var (name,(service,key)) in expected)
+        {
+            var value=env[name];
+            Require(value.Count==2 && value["valueFrom"] is JsonObject {Count:1} source &&
+                source["secretKeyRef"] is JsonObject {Count:2} secret &&
+                secret["name"]?.ToString()==service+"-proof" && secret["key"]?.ToString()==key,
+                "wrong workload or per-tool audit credential");
+        }
+    }
+
+    internal static void CheckWorkloadBindings(JsonArray objects, JsonObject policy)
+    {
+        var deployments=objects.OfType<JsonObject>().Where(o=>o.Text("kind")=="Deployment");
+        Dictionary<string,JsonObject> EnvironmentOf(string app)=>deployments.Single(o=>o.Obj("metadata").Text("name")==app)
+            .Obj("spec").Obj("template").Obj("spec").Items("containers").Single(c=>c.Text("name")==app)
+            .Items("env").ToDictionary(e=>e.Text("name"));
+        var host=EnvironmentOf("generic");
+        var delegation=EnvironmentOf("delegation");
+        Require(!host.ContainsKey("Features__Extended") && host["Features__Crud__Write"].Text("value")=="false" &&
+            host["Catalog__DelegatedOnly"].Text("value")=="true" && host["Audit__Required"].Text("value")=="true" &&
+            delegation["CATALOG_MODE"].Text("value")=="enforce" && !delegation.ContainsKey("RULES") &&
+            delegation["GATEWAY_TOKEN_ISSUER"].Text("value")=="https://delegation.internal" &&
+            delegation["GATEWAY_TOKEN_AUDIENCE"].Text("value")=="https://gateway.internal/mcp","invalid governed settings");
+        var receiver=new Dictionary<string,(string,string)>();
+        var issuer=new Dictionary<string,(string,string)>();
+        foreach (var group in policy.Items("rules").GroupBy(r=>r.Text("service"),StringComparer.Ordinal))
+        {
+            var name=group.Key;
+            var sender=new Dictionary<string,(string,string)> { ["Delegation__WorkloadKey"]=(name,"workload") };
+            var reference=name.ToUpperInvariant()+"_WORKLOAD_KEY";
+            issuer.Add(reference,(name,"workload"));
+            foreach (var rule in group)
+            {
+                var full=rule.Text("tool");
+                Require(rule.Text("workloadKeyRef")==reference && full.StartsWith(name+"__",StringComparison.Ordinal),
+                    "wrong workload identity");
+                var tool=full[(name.Length+2)..];
+                sender.Add($"Audit__Tools__{tool}__Key",(name,"audit-"+tool));
+                receiver.Add($"Audit__Workloads__{name}__Tools__{tool}__Key",(name,"audit-"+tool));
+            }
+            CheckProofs(EnvironmentOf(name),sender);
             var spec = objects.Single(o=>o!.Text("kind")=="Deployment" && o!.Obj("metadata").Text("name")==name)!.Obj("spec");
             var app = spec.Obj("template").Obj("spec").Items("containers").Single(c=>c.Text("name")==name);
             Require(app.Items("volumeMounts").Single(v=>v.Text("mountPath")=="/identity" && v["readOnly"]?.GetValue<bool>()==true)
@@ -130,14 +171,12 @@ public static class Catalog
             {
                 var selector = new JsonObject { ["app"]=name };
                 var service = objects.Single(o=>o!.Text("kind")=="Service" && o!.Obj("metadata").Text("name")==name)!;
-                var env = app.Items("env").Where(e=>e.Text("name").StartsWith("Audit__Tools__",StringComparison.Ordinal)).ToArray();
-                var proof = app.Items("env").Where(e=>e.Text("name")=="Delegation__WorkloadKey").ToArray();
                 Require(JsonNode.DeepEquals(spec.Obj("selector")["matchLabels"],selector) &&
-                    JsonNode.DeepEquals(service.Obj("spec")["selector"],selector) && env.Length==1 &&
-                    proof.Length==1 && env.Concat(proof)
-                        .All(e=>e.Obj("valueFrom").Obj("secretKeyRef").Text("name")==name+"-proof"),"unit isolation drift");
+                    JsonNode.DeepEquals(service.Obj("spec")["selector"],selector) && group.Count()==1,"unit isolation drift");
             }
         }
+        CheckProofs(host,receiver);
+        CheckProofs(delegation,issuer);
     }
 
     public static JsonObject Implementation(JsonObject request, JsonObject? approved = null)
@@ -179,7 +218,7 @@ public static class Catalog
         }
         Require(services.Count == sdk.Count && deployments.Keys.ToHashSet().SetEquals(services.Select(p=>p.Key)
             .Concat(["generic","gateway","delegation"])),"unexpected services");
-        CheckWorkloadBindings(objects,services.Select(s=>s.Key));
+        CheckWorkloadBindings(objects,policy);
         var state = new JsonObject
         {
             ["environment"]=request.Text("environment"), ["manifest"]=trusted, ["isolation"]=bundle["isolation.json"]!.DeepClone(),

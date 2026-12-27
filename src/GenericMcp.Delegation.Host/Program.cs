@@ -35,13 +35,11 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(new Vault(cfg.Required("SEAL_KEY"), config["PREVIOUS_SEAL_KEY"]));
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.ConnectionString));
 builder.Services.AddSingleton<State, PostgresState>();
-if (cfg.Guarded)
-{
-    builder.Services.AddSingleton<IdentityGuard>();
-    builder.Services.AddHostedService(sp => sp.GetRequiredService<IdentityGuard>());
-}
+builder.Services.AddSingleton<IdentityGuard>();
+builder.Services.AddSingleton<IIdentityGuard>(sp => sp.GetRequiredService<IdentityGuard>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<IdentityGuard>());
 builder.Services.AddSingleton<Identity>();
-if (cfg.SignGateway) builder.Services.AddSingleton<GatewayTokens>();
+builder.Services.AddSingleton<GatewayTokens>();
 if (cfg.Portal)
 {
     builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);

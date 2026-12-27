@@ -19,3 +19,8 @@ jobs:
       - run: dotnet build BizSeed.slnx -c Release --no-restore -warnaserror
       - run: dotnet test BizSeed.slnx -c Release --no-build --no-restore
       - run: dotnet publish BizSeed.Host/BizSeed.Host.csproj -c Release --no-restore -o publish -p:UseAppHost=false
+      - name: Verify MCP locks and published dependencies
+        shell: pwsh
+        run: |
+          Import-Module ./eng/McpPackages.psm1
+          Assert-McpConsumer 'BizSeed'

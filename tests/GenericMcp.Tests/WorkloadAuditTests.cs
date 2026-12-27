@@ -39,7 +39,7 @@ public sealed class WorkloadAuditTests
         var ct = TestContext.Current.CancellationToken;
         var receiver = new Receiver();
         var key = Key();
-        var entry = new AuditRecord("check_stock", "private-subject", "private-tenant", null, true,
+        var entry = new AuditRecord("check_stock", "private-subject", "private-tenant", true,
             17, null, DateTimeOffset.UtcNow) { TraceId = Key()[..32], SpanId = Key()[..16] };
         WorkloadAuditSink SenderFor(WebApplication app) => new(new Sender(app.Urls.Single()),
             new LoggingAuditSink(NullLogger<LoggingAuditSink>.Instance),

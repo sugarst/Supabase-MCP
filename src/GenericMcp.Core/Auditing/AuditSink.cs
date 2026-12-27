@@ -9,7 +9,6 @@ namespace GenericMcp.Core.Auditing;
 /// <param name="ToolName">工具名（如 <c>run_sql</c>）。</param>
 /// <param name="UserId">调用者用户 ID，未认证为 null。</param>
 /// <param name="TenantId">租户 ID。</param>
-/// <param name="Parameters">兼容旧调用方，守卫不采集参数。</param>
 /// <param name="Success">是否成功。</param>
 /// <param name="DurationMs">耗时（毫秒）。</param>
 /// <param name="Error">失败类别，不包含异常原文。</param>
@@ -19,7 +18,6 @@ public sealed record AuditRecord(
     string ToolName,
     string? UserId,
     string? TenantId,
-    string? Parameters,
     bool Success,
     long DurationMs,
     string? Error,
@@ -32,23 +30,6 @@ public sealed record AuditRecord(
     public string? TraceId { get; init; } = System.Diagnostics.Activity.Current?.TraceId.ToString();
     public string? SpanId { get; init; } = System.Diagnostics.Activity.Current?.SpanId.ToString();
     public string Phase { get; init; } = "result";
-
-    /// <summary>参数摘要最大长度，超出部分截断。</summary>
-    public const int MaxParameterLength = 200;
-
-    /// <summary>生成参数摘要：单行化并截断，避免审计日志被超长 SQL 淹没。</summary>
-    public static string Summarize(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return string.Empty;
-        }
-
-        var normalized = value.Replace('\r', ' ').Replace('\n', ' ').Trim();
-        return normalized.Length <= MaxParameterLength
-            ? normalized
-            : string.Concat(normalized.AsSpan(0, MaxParameterLength), "…");
-    }
 }
 
 /// <summary>审计落地接口。默认实现写结构化日志；可替换为落库、消息队列等。</summary>

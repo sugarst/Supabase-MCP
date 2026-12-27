@@ -63,7 +63,7 @@ internal static class DeliveryCheck
             if (revision != 2) continue;
             await using var register = new NpgsqlCommand("insert into mcp_private.audit_workloads values ('inventory','check_stock')", db);
             await register.ExecuteNonQueryAsync();
-            await sink.WriteAsync(new AuditRecord("get_stock_items", "fixture", "a", null, true, 1, null, DateTimeOffset.UtcNow)
+            await sink.WriteAsync(new AuditRecord("get_stock_items", "fixture", "a", true, 1, null, DateTimeOffset.UtcNow)
                 { TraceId = trace, CallId = generic, Issuer = "fixture" });
             await sink.RecordWorkloadAsync("inventory", "check_stock", business, default);
             await sink.RecordWorkloadAsync("inventory", "check_stock", denied, default);

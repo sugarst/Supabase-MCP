@@ -1,6 +1,36 @@
 # 业务 MCP 定开接入指南
 
-> **新建业务仓**可使用 [独立模板项目技术方案第 4 节](业务MCP独立模板项目技术方案.md)中的 preview.2 模板。安装后执行 `dotnet new mcpbiz -n Approval --service orderaudit --tool check_order --target get_orders --key orderId` 即可生成独立的 `Approval.slnx`。双工具及独立部署见同文第 5 节。下方 Reserve、Carton 演练仍使用库存兼容命令，专用替换步骤只适用于该示例。
+> **当前接入使用 C1 独立模板。** 业务包统一为 `1.0.0-preview.3`，GenericMcp.Core 为 `0.5.0`，ModelContextProtocol 三个 NuGet 包精确锁定为 `[2.5.0]`。以下新流程取代原库存模板和按工具数区分任务版本的做法。请先阅读[当前模板说明](../templates/README.md)及[发行清单](../templates/tests/Release.json)。
+
+## 当前接入步骤
+
+1. 在独立目录配置受信 `MCP_BUSINESS_FEED`，核对各包版本和外部审批摘要。隔离 NuGet 缓存和工具目录。当前候选不代表公共源已发布。
+2. 按部署形态选择 `mcpbiz`、`mcpbiz-dual` 或 `mcpbiz-isolated`。单工具用 `项目名.Domain/Policy.cs`，双工具用 `项目名_本地工具名.Domain/Policy.cs`，独立部署按工具分仓。首次登记要替换合成投影、规则、向量和说明，不能直接把演示阈值当成业务需求。
+
+```powershell
+$feed = (Resolve-Path ./feed).Path
+$env:MCP_BUSINESS_FEED = $feed
+$env:NUGET_PACKAGES = Join-Path $PWD 'approved-cache'
+$env:MCP_CATALOG_OUTPUT = Join-Path $PWD 'observed'
+dotnet new install "$feed/GenericMcp.Business.Templates.1.0.0-preview.3.nupkg"
+dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.3 --tool-path ./tools --source $feed
+dotnet new mcpbiz -n Approval --service orderaudit --tool check_order --target get_orders --key orderId
+Set-Location Approval
+dotnet restore Approval.slnx
+dotnet restore Approval.slnx --locked-mode
+dotnet test Approval.slnx -c Release --no-restore -warnaserror
+dotnet publish Approval.Host -c Release --no-restore -o publish -p:UseAppHost=false
+Import-Module ./eng/McpPackages.psm1
+Assert-McpConsumer Approval
+```
+
+3. 核对并提交锁文件。由平台独立签收 `orderaudit.json`、权限映射、工具名称、参数和服务身份。以后还原必须带 `--locked-mode`。
+4. 三类规则任务一律使用 `specVersion: "1.2"`。外部任务提供 `base`、`snapshot`、`allowedFiles` 和单次只读能力。以本例为例，公开名为 `orderaudit__check_order`，读取映射为 `orderId → get_orders(id)`，规则文件为 `Approval.Domain/Policy.cs`。双工具的同伴领域不可编辑。不得修改受信锁来适配任务。
+5. 在干净的已提交候选仓运行 `../tools/mcpbiz verify --task ../task.json --format json`。验证成功后再提交登记与隔离验收。缺少能力或旧任务被拒绝时，向审批方申请新任务。
+
+## 历史 F4 演练记录
+
+以下第 1～11 节保留原交付包的操作与验收背景。原库存模板、旧验证器及参数只适用于[当时的提交](https://github.com/sugarst/Supabase-MCP/blob/0020a08621229d6687fc116809a7e40421748a86/docs/业务MCP定开接入指南.md)，不能用来创建或升级当前业务仓。
 
 适用对象为独立业务团队、编码助手、命令行 Agent 和自动化数字员工。本文按 v1.1 方案的 F4 实施版本编写。**业务仓只消费已批准的 NuGet 包。你不需要克隆平台仓库，也不需要数据库账号、集群管理权限或真实用户令牌。**
 

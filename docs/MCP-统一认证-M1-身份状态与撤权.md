@@ -1,5 +1,7 @@
 # MCP 统一认证 M1 · 身份状态与撤权
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
 > **使用范围**　本文保留 M1 隔离验收记录。开发 k3s 已启用 PAT 和 OAuth，客户端操作见[登录与接入指南](access.md)。部署当前版本请同时核对第 2 节的迁移顺序。
 
 > 2026-12-25 · [改造方案](MCP-统一认证与开发者接入体验改造技术方案.md) · [M0 对照实验](MCP-统一认证-M0-隔离验证.md) · 基线提交 `10a7324`
@@ -15,7 +17,7 @@ M0 发现主体在 Keycloak 停用后再启用，旧访问令牌内省可以重�
 1. M1 隔离环境只接受桌面 OAuth，保留的 `mcp_pat_` 前缀（含大小写变体）返回 401。当前[委托入口](../src/GenericMcp.Delegation.Host/DelegationEndpoint.cs)仅在启用 PAT 接收时于 `/mcp` 校验规范 PAT，失败不转交 Keycloak。开启发现后还可接受预登记的原生 OAuth 客户端。门户与内部受托身份分别校验，二者的访问令牌都不能直接提交给公开数据入口。
 2. [身份校验](../src/GenericMcp.Delegation.Host/Identity.cs)沿用签发方、受众、客户端、主体、会话、权限和有效期检查。开启保护后要求内省返回数字型 `mcp_auth_time` 或 `auth_time`。优先读取 `mcp_auth_time`，仅在字段不存在时读取 `auth_time`。必须是正整数秒，最多允许超前服务端时钟 5 秒。两者缺失时拒绝，禁止用 `iat` 代替。[OpenID Connect 对 auth_time 的定义](https://openid.net/specs/openid-connect-core-1_0.html)指用户完成认证的时间。
 3. [事件读取器](../src/GenericMcp.Delegation.Host/IdentityGuard.cs)核对管理事件配置，查询当前用户最新的 `USER UPDATE/DELETE`。登录时间精度为秒，撤权时间精度为毫秒。**同一秒保守拒绝**，下一秒重新登录。每个副本每轮结束后等待 15 秒，再读取最近 100 条变更。后台扫描用于提前清理，前台逐用户查询弥补两次请求间的快速启停和批量扫描遗漏。
-4. [024 迁移](migrations/024_identity_guard.sql)以主体哈希为键，在同一事务中推进撤权时间和版本，暂停绑定，清除关联长期授权、会话、密封凭据和未用票据，追加不含上游令牌的状态事件。撤权用独占事务锁，签发、兑换、刷新写回及最终检查使用同一主体的共享事务锁。外部 HTTP 不持有数据库事务。既有 020 读权限暂停及 023 治理代次继续独立生效。
+4. [024 迁移](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/024_identity_guard.sql)以主体哈希为键，在同一事务中推进撤权时间和版本，暂停绑定，清除关联长期授权、会话、密封凭据和未用票据，追加不含上游令牌的状态事件。撤权用独占事务锁，签发、兑换、刷新写回及最终检查使用同一主体的共享事务锁。外部 HTTP 不持有数据库事务。既有 020 读权限暂停及 023 治理代次继续独立生效。
 5. 重复观测不会重复失效，过时事件不能撤销新登录。如果已记录的提供方事件从前台查询中消失或回退，拒绝放行。账号正在被管理员阻断时，上游事件不能解除阻断。重新登录后通过 `POST /link` 提交原 Supabase 账号证明和 `reverify: true`，建立全新的绑定版本。旧票据和迟到的刷新结果无法写回。
 6. 成功响应转发前复查活动会话。受保护的外部持续响应每 10 秒重新内省并检查会话，拒绝时取消传输。已交给后端的操作可能完成，已发送给客户端的数据无法收回。此处的 10 秒是检查周期，需另计提供方和网络耗时。
 
@@ -30,7 +32,7 @@ M0 发现主体在 Keycloak 停用后再启用，旧访问令牌内省可以重�
 ### Keycloak 与网络
 
 - 在目标 realm 开启[管理事件保存](https://www.keycloak.org/docs/latest/server_admin/index.html)，关闭保存事件详情。事件历史应覆盖可能继续存在的最长登录、离线会话及授权周期。禁止随意清空。需要对时间同步、存储故障、事件缺口和清理任务告警。
-- 公开客户端 `desktop` 与内部受托客户端使用受信任的登录时间声明。本次 Keycloak 26.8.1 实测默认内省没有该声明。按[实验配置](../tests/k3s/m1.py)，添加 `oidc-usersessionmodel-note-mapper`，会话字段取 [AUTH_TIME](https://www.keycloak.org/docs-api/latest/javadocs/constant-values.html)，声明名 `mcp_auth_time`，类型 `long`，开启内省输出。不得从用户可编辑字段取值。上线前用真实登录和刷新复核值保持不变。
+- 公开客户端 `desktop` 与内部受托客户端使用受信任的登录时间声明。本次 Keycloak 26.8.1 实测默认内省没有该声明。按[实验配置](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/m1.py)，添加 `oidc-usersessionmodel-note-mapper`，会话字段取 [AUTH_TIME](https://www.keycloak.org/docs-api/latest/javadocs/constant-values.html)，声明名 `mcp_auth_time`，类型 `long`，开启内省输出。不得从用户可编辑字段取值。上线前用真实登录和刷新复核值保持不变。
 - 独立机密客户端 `mcp-events` 仅启用服务账号，关闭直接密码和标准登录流程。授予 `realm-management/view-events`，限制客户端作用域，禁止给委托服务 `manage-users`。只在受信任的内部通道放行 [Admin REST](https://www.keycloak.org/docs-api/latest/rest-api/index.html) 下同一域的 `GET events/config` 与 `GET admin-events`。实验中的用户启停控制端独立于委托副本，禁止用于正式服务。
 - 如使用外部域名作为 issuer，须确保内部 DNS、证书、代理路径及查询参数完整，不能为了读取事件把管理接口挂到公开 MCP 路由。`ISSUER` 必须是固定 HTTPS 地址且以 `/realms/<realm>` 结尾。服务端不跟随重定向。
 
@@ -103,7 +105,7 @@ foreach ($action in @('provision','database','deploy','fixtures','checks','verif
 }
 ```
 
-检查 [M1 编排](../tests/k3s/m1.py)、[客户端](../tests/k3s/m1-client.mjs)和[结果契约](../tests/k3s/m1-contract.mjs)。必须检查进程退出码、命名空间、本次程序集摘要、`checks.json` 的三条路径、`recovery=enforced` 和 `restart=preserved`。`pending`、结果缺项、503、自然过期、遗留文件都不能用于证明撤权。实验结束后核对目标并执行 `python tests/k3s/m1.py destroy $ns`。不要将用户令牌、数据库密码、管理事件正文或测试账号写入验收记录。
+检查 [M1 编排](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/m1.py)、[客户端](../tests/k3s/m1-client.mjs)和[结果契约](../tests/k3s/m1-contract.mjs)。必须检查进程退出码、命名空间、本次程序集摘要、`checks.json` 的三条路径、`recovery=enforced` 和 `restart=preserved`。`pending`、结果缺项、503、自然过期、遗留文件都不能用于证明撤权。实验结束后核对目标并执行 `python tests/k3s/m1.py destroy $ns`。不要将用户令牌、数据库密码、管理事件正文或测试账号写入验收记录。
 
 ## 5. 放行边界
 

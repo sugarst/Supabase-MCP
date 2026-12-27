@@ -3,6 +3,8 @@
     <PackageReference Include="GenericMcp.Business.Sdk" />
     <PackageReference Include="GenericMcp.Business.Hosting" />
     <PackageReference Include="ModelContextProtocol.AspNetCore" />
+    <PackageReference Include="ModelContextProtocol" />
+    <PackageReference Include="ModelContextProtocol.Core" />
     <ProjectReference Include="../BizSeed.Domain/BizSeed.Domain.csproj" />
     <InternalsVisibleTo Include="BizSeed.Tests" />
     <!--#if (local-dev) -->

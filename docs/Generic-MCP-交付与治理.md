@@ -1,5 +1,7 @@
 # Generic MCP 交付与治理
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
 **本轮完成本地与离线验收，保留隔离 k3s 待验项。** 现有开发入口没有切换。第六阶段把一次变更分成候选生成、权限复核、独立审批、激活、运行时撤权和回退。每一步都要能关联到同一份发布记录。写入按[写入扩展指南](Generic-MCP-数据库基线与写入扩展.md)另行验收。
 
 ## 1. 从哪一步开始
@@ -39,7 +41,7 @@ dotnet restore tests/DatabaseChecks/DatabaseChecks.csproj --locked-mode -p:McpPr
 dotnet run --project tests/DatabaseChecks -c Release --no-restore -p:McpProfile=Platform -p:IncludeStockExample=true
 ```
 
-[采集脚本](../tools/GenericMcp.Catalog/capture.mjs)运行 SDK 快照测试和反例。[离线演练](../tools/GenericMcp.Catalog/rehearse.mjs)使用合成镜像摘要，执行 `kubectl kustomize`，比较部署集合、容器、镜像、工具名、权限与文件摘要。每次采集目录仅留一次演练，避免误用历史报告。完整单元测试、业务测试、治理检查与文档构建按 [CI](../.github/workflows/ci.yml)执行。
+[采集脚本](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/GenericMcp.Catalog/capture.mjs)运行 SDK 快照测试和反例。[离线演练](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/GenericMcp.Catalog/rehearse.mjs)使用合成镜像摘要，执行 `kubectl kustomize`，比较部署集合、容器、镜像、工具名、权限与文件摘要。每次采集目录仅留一次演练，避免误用历史报告。完整单元测试、业务测试、治理检查与文档构建按 [CI](../.github/workflows/ci.yml)执行。
 
 | 离线样例 | 完整权限下的工具上限 | 核对内容 |
 | --- | --- | --- |
@@ -73,7 +75,7 @@ node tools/GenericMcp.Catalog/delivery.mjs plan artifacts/approval/request.json
 }
 ```
 
-后续 `previous` 必须指向实际在用的归档目录，格式为 `{"directory":".../r1","manifestSha256":"..." }`，摘要从活动台账读取。不能直接信任待验目录里自行计算的值。[计划工具](../tools/GenericMcp.Catalog/delivery.mjs)重编两次，按预期摘要校验文件和目录边界，拒绝额外文件、非普通文件、内容漂移、错误退役计划和修订号倒退。仅改变业务接入集合且数据投影不变时，公共镜像摘要必须一致。
+后续 `previous` 必须指向实际在用的归档目录，格式为 `{"directory":".../r1","manifestSha256":"..." }`，摘要从活动台账读取。不能直接信任待验目录里自行计算的值。[计划工具](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/GenericMcp.Catalog/delivery.mjs)重编两次，按预期摘要校验文件和目录边界，拒绝额外文件、非普通文件、内容漂移、错误退役计划和修订号倒退。仅改变业务接入集合且数据投影不变时，公共镜像摘要必须一致。
 
 - `changes.before/after` 给出各工具的必要权限，含依赖的 Generic 操作。`expanded` 表示减少必要条件，`restricted` 表示增加条件。替换一个条件可能同时出现在两栏。
 - `added/removed`、`remapped`、`contracts` 分别标出工具增删、映射变化和 SDK 描述变化。`resources` 列出列增删和元数据条件差异。结合前后投影、实际 RLS、身份系统配置与授予记录评估影响。静态比较不能推导具体用户能看见多少行。
@@ -88,7 +90,7 @@ node tools/GenericMcp.Catalog/delivery.mjs activation artifacts/approval/request
 
 ## 4. 准备数据库和工作负载
 
-- 新库使用[平台安装入口](migrations/platform/install.sql)，已含治理对象。完成 021 的旧库依次执行 [022](migrations/022_platform_upgrade.sql)、[023](migrations/023_catalog_governance.sql)、[024](migrations/024_identity_guard.sql)、[025](migrations/025_personal_tokens.sql) 和 [026](migrations/026_portal_sessions.sql)，仅补缺失版本。[M2 的令牌开关](MCP-统一认证-M2-个人访问令牌.md)与目录发布分开控制。启用主体撤权另按 [M1 切换步骤](MCP-统一认证-M1-身份状态与撤权.md)执行。迁移与首次激活分开。治理、身份与表登记在同一库中。环境名只隔离治理台账，白名单仍是库级共享数据，独立环境应隔离数据库。
+- 新库使用[平台安装入口](migrations/platform/install.sql)，已含治理对象。完成 021 的旧库依次执行 [022](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/022_platform_upgrade.sql)、[023](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/023_catalog_governance.sql)、[024](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/024_identity_guard.sql)、[025](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/025_personal_tokens.sql) 和 [026](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/026_portal_sessions.sql)，仅补缺失版本。[M2 的令牌开关](MCP-统一认证-M2-个人访问令牌.md)与目录发布分开控制。启用主体撤权另按 [M1 切换步骤](MCP-统一认证-M1-身份状态与撤权.md)执行。迁移与首次激活分开。治理、身份与表登记在同一库中。环境名只隔离治理台账，白名单仍是库级共享数据，独立环境应隔离数据库。
 - `mcp_catalog_publisher` 通过 `publish_catalog` 激活，`mcp_catalog_operator` 通过 `set_catalog_block` 变更禁用状态，`mcp_audit_reader` 查询历史。分别委派给受控账号，不向业务 Pod 授予管理角色。`mcp_readonly` 通过 `catalog_state` 取得匹配摘要的代次和适用拒绝项，委托登录通过 `mcp_identity.apply` 访问状态。
 - 按 [身份与网络准备步骤](Generic-MCP-独立业务接入与退出.md)准备业务配置和证书。部署角色复核 `prepare.sql` 的逐工具登记。核对真实身份系统、镜像、证书、客户端 scope、数据库出站、工具和审计路由。`catalog-approval` 提供 `environment` 和 `delegationSha256`。`catalog-verification` 提供 `delegationCertificateSha256`。在隔离候选副本上加载完整且不可变的配置。
 - 委托使用 `CATALOG_MODE=enforce` 和正修订号，`CATALOG_ENVIRONMENT`、`CATALOG_GENERIC_SHA256` 分别绑定环境和投影。`CATALOG_SHA256`、`CATALOG_APPROVED_SHA256` 均匹配本版委托策略。Generic 设置 `Catalog__Environment`、`Catalog__DelegationSha256`、`Catalog__Sha256`，使用 `Catalog__DelegatedOnly=true` 和 `Catalog__ComparisonOnly=false`。影子比对及无修订号的兼容设置不参与本次激活。

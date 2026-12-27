@@ -1,5 +1,7 @@
 # MCP 统一认证 M0 · Keycloak 离线授权与 Supabase 独立会话验证
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
 > **使用范围**　本文记录 M0 对照实验。开发 k3s 的 PAT、OAuth 和 WorkBuddy 配置见[登录与接入指南](access.md)。实验域名、镜像及命名空间仅用于复核。
 
 > 2026-12-25 · [专项技术方案](MCP-统一认证与开发者接入体验改造技术方案.md) · [代码基线 86c9990](https://github.com/sugarst/Supabase-MCP/tree/86c9990adda7aa34d1f6e497c71ebb8557fce78d)
@@ -57,7 +59,7 @@
 
 本轮为功能检查，以上时间是控制操作成功返回后，测试进程发出首个探测到获得结果的耗时。Keycloak 两组还包含一次刷新拒绝检查。本次最终复跑中四组探测最长为 14 毫秒。此前一次同矩阵复验中最长为 20 毫秒。脚本要求首次调用拒绝、每组探测在 5 秒内完成，任何超时、429 或 5xx 都不能算撤权成功。5 秒是本次实验门限，未测量管理事件传递时间、集群故障时延或最坏撤权窗口。
 
-**后续处理。** M0 用实验编排验证了本地阻断的效果，没有自动同步事件或签发 PAT。[024](migrations/024_identity_guard.sql) 后续引入主体撤权时间、版本和绑定暂停，[025](migrations/025_personal_tokens.sql) 将 PAT 与长期授权关联。运维停用账号时先执行平台阻断，再处理上游账号。恢复时解除阻断，使用新登录重验原数据账号，重新建立已撤销的授权。不能用删除撤权历史的方式恢复。
+**后续处理。** M0 用实验编排验证了本地阻断的效果，没有自动同步事件或签发 PAT。[024](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/024_identity_guard.sql) 后续引入主体撤权时间、版本和绑定暂停，[025](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/025_personal_tokens.sql) 将 PAT 与长期授权关联。运维停用账号时先执行平台阻断，再处理上游账号。恢复时解除阻断，使用新登录重验原数据账号，重新建立已撤销的授权。不能用删除撤权历史的方式恢复。
 
 本地回归覆盖 Generic 265 项、.NET 委托 68 项、Order 30 项、Inventory 6 项、Node 17 项、Python 工程治理 7 项，合计 393 项通过。实际集群验证单独列示，不计入上述数量。
 
@@ -77,7 +79,7 @@ node --test tests/k3s/m0-contract.test.mjs
 
 使用 Python 3.12、PyYAML、cryptography、Node 24 和含 Kustomize 的 kubectl。在仓库根目录运行，禁止使用 Python 优化模式。测试使用集群资源和镜像仓库，不使用本地 Docker。不要对共享 Supabase 数据库、已有 realm 或正式委托服务直接执行测试步骤。
 
-**复跑与历史证据的差别**　上文“安装至 023”指当次实验。当前 [m0.initialize](../tests/k3s/m0.py) 默认调用 [lab.migrate_readonly](../tests/k3s/lab.py)，沿历史升级路径安装至 [027](migrations/027_delegation_reservations.sql)。M0 仍使用锁定归档内的应用镜像，建库版本和运行镜像要分别记录。该实验不能证明当前委托程序集、PAT 或门户已经通过验收。
+**复跑与历史证据的差别**　上文“安装至 023”指当次实验。当前 [m0.initialize](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/m0.py) 默认调用 [lab.migrate_readonly](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/lab.py)，沿历史升级路径安装至 [027](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/027_delegation_reservations.sql)。M0 仍使用锁定归档内的应用镜像，建库版本和运行镜像要分别记录。该实验不能证明当前委托程序集、PAT 或门户已经通过验收。
 
 1. 指定单个 `KUBECONFIG`，核对当前集群。有命名空间创建权限，集群支持 NetworkPolicy。配额为 19 个 Pod、CPU 请求 950m、内存请求 3300 MiB、内存限制合计 5800 MiB。测试用临时存储，Pod 丢失后应重新建实验。
 2. 在 Git 忽略的 `artifacts/m0/images.json` 提供获批的十个完整镜像引用，每项含 `@sha256:` 和 64 位小写摘要。键为 `db`、`auth`、`kc`、`adapter`（Node 测试客户端）、`edge`、`postgrest`、`router`、`generic`、`order` 和 `delegation`。不把仓库账号写进该文件。
@@ -98,7 +100,7 @@ foreach ($action in @('provision', 'database', 'deploy', 'fixtures', 'verify')) 
 }
 ```
 
-[实验编排](../tests/k3s/m0.py)调用[隔离实验公共方法](../tests/k3s/lab.py)。[客户端](../tests/k3s/m0-client.mjs)在集群内部运行，和编排器按阶段同步，只有合成环境的管理控制端能切换测试用户状态。客户端通过标准输入获取本轮所需参数，拒绝记录令牌、授权码和业务响应。`verify` 等待真实到期。重复执行前，测试编排会等到上一轮审计事件已过去 62 秒。曾在连续复跑时触发 Generic 能力检查限流，该次失败未计入通过记录。保持原配额，禁止将限流当作撤权或静默重试。观察所有阶段的通过标识、进程退出码和 `artifacts/m0/result.json`，勿将历史文件作为本轮凭证。结果中的 `platform-revocation-required` 表示还必须实施平台侧撤权。
+[实验编排](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/m0.py)调用[隔离实验公共方法](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/lab.py)。[客户端](../tests/k3s/m0-client.mjs)在集群内部运行，和编排器按阶段同步，只有合成环境的管理控制端能切换测试用户状态。客户端通过标准输入获取本轮所需参数，拒绝记录令牌、授权码和业务响应。`verify` 等待真实到期。重复执行前，测试编排会等到上一轮审计事件已过去 62 秒。曾在连续复跑时触发 Generic 能力检查限流，该次失败未计入通过记录。保持原配额，禁止将限流当作撤权或静默重试。观察所有阶段的通过标识、进程退出码和 `artifacts/m0/result.json`，勿将历史文件作为本轮凭证。结果中的 `platform-revocation-required` 表示还必须实施平台侧撤权。
 
 结束时即使验证失败也要核对命名空间，移除本轮专用副本。清理脚本会核对名称、前缀与 UID，保留本地脱敏结果。禁止把旧隔离环境或业务命名空间作为参数。
 

@@ -18,9 +18,9 @@ var (operation, config) = args switch
     [var action, "--kubeconfig", var file] => (action, file),
     _ => ("", "")
 };
-if (operation is not ("secret" or "database" or "storage") || !File.Exists(config))
+if (operation is not ("secret" or "database") || !File.Exists(config))
 {
-    Console.Error.WriteLine("Usage: Provision.cs --kubeconfig FILE secret|database|storage");
+    Console.Error.WriteLine("Usage: Provision.cs --kubeconfig FILE secret|database");
     return 2;
 }
 
@@ -45,7 +45,7 @@ try
             await Kube(["create", "-f", "-"], JsonSerializer.Serialize(new
             {
                 apiVersion = "v1", kind = "Secret", metadata = new { name = secret },
-                stringData = new { postgrest = prefix + RandomText(36) + suffix, confirmation = RandomText(48) }
+                stringData = new { postgrest = prefix + RandomText(36) + suffix }
             }));
             break;
         case "database":
@@ -53,19 +53,26 @@ try
             var uri = Encoding.UTF8.GetString(Convert.FromBase64String(encoded));
             var match = Regex.Match(uri, @"\A" + Regex.Escape(prefix) + "([A-Za-z0-9_-]{48})" + Regex.Escape(suffix) + @"\z");
             if (!match.Success) throw new InvalidDataException("Unexpected runtime database URI");
-            var script = Regex.Replace(Sql("unified.sql"), @"(?m)^\\ir (.+)$", include =>
+            const string root = "../../docs/migrations/platform/";
+            var modules = Sql(root+"install.sql").Split('\n').Where(l=>l.StartsWith(@"\ir ",StringComparison.Ordinal))
+                .Select(l=>l[4..]).ToArray();
+            if (modules.Length==0 || modules[0]!="000_preflight.sql" || modules[^1]!="027_delegation_reservations.sql" ||
+                modules.Distinct().Count()!=modules.Length || modules.Any(m=>!Regex.IsMatch(m,@"\A[0-9]{3}_[a-z_]+\.sql\z")))
+                throw new InvalidDataException("Invalid platform modules");
+            var script = new StringBuilder("\\set mcp_gateway_password "+match.Groups[1].Value+"\nbegin;\n");
+            foreach (var module in modules)
             {
-                var body = Sql(include.Groups[1].Value);
+                var body = Sql(root+module);
                 var boundary = new Regex(@"(?m)^(begin|commit);[ \t]*$");
                 var markers = boundary.Matches(body);
-                if (markers.Count != 2 || markers[0].Groups[1].Value != "begin" || markers[1].Groups[1].Value != "commit")
+                if (module=="000_preflight.sql" ? markers.Count!=0 :
+                    markers.Count!=2 || markers[0].Groups[1].Value!="begin" || markers[1].Groups[1].Value!="commit")
                     throw new InvalidDataException("Unexpected migration transaction boundaries");
-                return boundary.Replace(body, "");
-            });
-            await Execute("\\set mcp_gateway_password " + match.Groups[1].Value + "\n" + script);
-            break;
-        case "storage":
-            await Execute(Sql("storage.sql"));
+                script.AppendLine(boundary.Replace(body, ""));
+            }
+            script.Append("alter role mcp_gateway login connection limit 20 password :'mcp_gateway_password';\n");
+            script.Append("grant authenticated to mcp_gateway;\ngrant connect on database postgres to mcp_gateway;\ncommit;\n");
+            await Execute(script.ToString().ReplaceLineEndings("\n"));
             break;
     }
     Console.WriteLine($"{operation} complete");

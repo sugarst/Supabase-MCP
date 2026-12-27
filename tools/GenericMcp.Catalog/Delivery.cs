@@ -160,7 +160,7 @@ public static class Delivery
     }
 
     internal static JsonObject Build(string dir,JsonObject current,string hash,JsonObject? previous,string? priorDigest,
-        string profile,int revision,string commit,string environment,bool dirty,JsonObject? requested=null)
+        string profile,int revision,string commit,string environment,bool dirty,JsonObject? requested=null,string? registrySha256=null)
     {
         Require(Regex.IsMatch(commit,@"\A[0-9a-f]{40}\z") && Regex.IsMatch(environment,@"\A[a-z][a-z0-9-]{0,47}\z"),
             "invalid commit or environment");
@@ -184,8 +184,11 @@ public static class Delivery
         Require(deployments.Select(o=>o.Obj("metadata").Text("name")).Order(StringComparer.Ordinal)
             .SequenceEqual(workloads.Concat(["delegation","gateway","generic"]).Order(StringComparer.Ordinal)),"workload drift");
         Observation.CheckResources(rendered,workloads.Select(name=>(name,name)));
-        Catalog.CheckWorkloadBindings(rendered,workloads);
-        var containers = deployments.SelectMany(d=>d.Obj("spec").Obj("template").Obj("spec").Items("containers")).ToArray();
+        Catalog.CheckWorkloadBindings(rendered,current.Obj("delegation.json"));
+        var maintenance=rendered.Single(o=>o!.Text("kind")=="CronJob")!.Obj("spec").Obj("jobTemplate").Obj("spec")
+            .Obj("template").Obj("spec").Items("containers").Single();
+        Require(maintenance.Text("name")=="psql","unexpected maintenance container");
+        var containers = deployments.SelectMany(d=>d.Obj("spec").Obj("template").Obj("spec").Items("containers")).Append(maintenance).ToArray();
         Require(containers.Select(c=>c.Text("name")).ToHashSet().SetEquals(images.Select(p=>p.Key)) &&
             containers.All(c=>c.Text("image")=="registry.example.invalid/mcp/"+c.Text("name")+"@"+images.Text(c.Text("name"))),
             "rehearsal image drift");
@@ -195,7 +198,7 @@ public static class Delivery
         Require(JsonNode.DeepEquals(Sorted(identity.Items("retired").Select(p=>p.Text("path"))),
             Except(Paths(previous),Paths(current))),"unexpected retirement");
         if (previous!=null && JsonNode.DeepEquals(previous["generic.json"],generic) && !Paths(previous).SequenceEqual(Paths(current)))
-            foreach (var name in new[] { "generic","delegation","gateway","edge","postgrest" })
+            foreach (var name in new[] { "generic","delegation","gateway","edge","postgrest","psql" })
                 Require(images.Text(name)==priorImages.Text(name),"unexpected shared image change");
         if (previous!=null) Require(previous.Obj("delegation.json").Number("revision")<revision,"non-monotonic transition");
         foreach (var (table,enabled) in visibility)
@@ -217,6 +220,11 @@ public static class Delivery
             ["images"]=images, ["previousImages"]=priorImages, ["changes"]=Difference(previous,current),
             ["retired"]=identity["retired"]!.DeepClone(), ["identity"]=identity.DeepClone()
         };
+        if (profile=="registered")
+        {
+            Observation.Hash(registrySha256 ?? throw new InvalidDataException("missing registration approval"));
+            plan["registrySha256"]=registrySha256;
+        }
         plan["planSha256"]=Digest(plan);
         return Candidate.ObjOf(new {plan, tools=current["workbuddy.json"]!["tools"], renderedSha256,files=manifest.Obj("sha256").Count});
     }

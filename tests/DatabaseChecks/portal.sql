@@ -1,7 +1,7 @@
 begin;
 select verify(not has_function_privilege('authenticated','mcp_identity.portal(text,jsonb)','execute')
     and not has_table_privilege('mcp_delegation_runtime','mcp_identity.portal_sessions','select')
-    and not has_function_privilege('mcp_delegation_maintenance','mcp_identity.cleanup_v3()','execute'),
+    and not has_function_privilege('mcp_delegation_maintenance','mcp_identity.expire_tokens()','execute'),
     'portal roles');
 update mcp_identity.guard_policy set required=true,pat_enabled=true;
 set local role mcp_delegation_runtime;

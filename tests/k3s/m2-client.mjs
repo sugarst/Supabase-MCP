@@ -1,4 +1,4 @@
-// Loaded by m0.run_client with the M0 PKCE, MCP and RLS helpers. Only
+// Loaded with the M0 PKCE, MCP and RLS helpers. Only
 // the synthetic controller sees the state transitions, never the bearer values.
 import https from 'node:https';
 import {randomUUID} from 'node:crypto';

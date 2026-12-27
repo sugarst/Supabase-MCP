@@ -11,19 +11,12 @@ namespace GenericMcp.Host;
 internal static class McpEndpoints
 {
     internal static void AddToolCatalog(this IServiceCollection services, FeatureOptions features,
-        ReadCatalog? profile = null, IEnumerable<Type>? generatedTypes = null, ReadCatalog? comparison = null)
+        ReadCatalog? profile = null, IEnumerable<Type>? generatedTypes = null, IWriteAdapter? adapter = null)
     {
-        var types = generatedTypes?.ToArray() ??
-            [.. typeof(DiscoveryTools).Assembly.GetTypes(), .. typeof(BuildProfile).Assembly.GetTypes()];
-        var catalog = new ToolCatalog(features, profile, types);
-        if (comparison != null)
-        {
-            if (profile != null) throw new InvalidOperationException("Only one active catalog is supported.");
-            services.AddKeyedSingleton("comparison", new ToolCatalog(features, comparison, types));
-        }
+        var catalog = new ToolCatalog(features, profile, generatedTypes ?? typeof(ToolCatalog).Assembly.GetTypes(), adapter);
         services.AddSingleton(catalog);
         if (catalog.Adapter != null) services.AddSingleton(catalog.Adapter);
-        // Capability lookups must not consume an end user's MCP permits during comparison.
+        // Capability lookups must not consume an end user's MCP permits.
         services.AddKeyedSingleton<ToolRateLimiter>("capabilities");
         services.AddKeyedSingleton<ToolGuard>("capabilities", (sp, _) => new ToolGuard(
             sp.GetRequiredService<IAuditSink>(),
@@ -58,7 +51,7 @@ internal static class McpEndpoints
                 try
                 {
                     return await guard.RunAsync<CallToolResult>("tools/denied", principal,
-                        tool?.Name ?? "unknown", features.Extended || tool != null,
+                        features.Extended || tool != null,
                         _ => Task.FromException<CallToolResult>(new UnauthorizedAccessException(message)), ct);
                 }
                 catch (UnauthorizedAccessException)
@@ -71,7 +64,7 @@ internal static class McpEndpoints
                 var services = context.Services!;
                 var principal = await services.GetRequiredService<ICurrentPrincipalAccessor>().GetRequiredAsync(ct);
                 var guard = services.GetRequiredService<ToolGuard>();
-                return await guard.RunAsync("tools/list", principal, null, rateLimited: true, async innerCt =>
+                return await guard.RunAsync("tools/list", principal, rateLimited: true, async innerCt =>
                 {
                     var result = await next(context, innerCt);
                     var access = services.GetRequiredService<CatalogAuthorization>();

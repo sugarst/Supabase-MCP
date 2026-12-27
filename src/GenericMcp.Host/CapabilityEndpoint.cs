@@ -33,14 +33,10 @@ internal static class CapabilityEndpoint
             }
             await next(ctx);
         });
-        var comparison = app.Services.GetKeyedService<ToolCatalog>("comparison");
-        if (port == null && pin == null && !delegated && comparison == null) return;
-        if (delegated && comparison != null)
-            throw new InvalidOperationException("Comparison catalog cannot serve delegated requests.");
         if (delegated && !string.IsNullOrEmpty(app.Configuration["Mcp:PathBase"]))
             throw new InvalidOperationException("Delegated MCP requires the fixed /mcp path.");
         if (port is null or < 1 or > 65535 or 8082 || pin is not { Length: 64 } || !pin.All(char.IsAsciiHexDigit)
-            || (comparison ?? app.Services.GetRequiredService<ToolCatalog>()).Profile == null)
+            || app.Services.GetRequiredService<ToolCatalog>().Profile == null)
             throw new InvalidOperationException("Capabilities require a dedicated port, delegation certificate and read catalog.");
 
         app.UseWhen(ctx => ctx.Connection.LocalPort == port, branch =>
@@ -70,7 +66,7 @@ internal static class CapabilityEndpoint
             {
                 if (ctx.Request.Path.Value == "/internal/capabilities")
                 {
-                    await QueryAsync(ctx, comparison);
+                    await QueryAsync(ctx);
                     return;
                 }
                 var principal = await ctx.RequestServices.GetRequiredService<ICurrentPrincipalAccessor>()
@@ -101,7 +97,7 @@ internal static class CapabilityEndpoint
 
     private sealed record BoundContext(CapabilityRequest Restriction, string BodySha256);
 
-    private static async Task QueryAsync(HttpContext ctx, ToolCatalog? comparison)
+    private static async Task QueryAsync(HttpContext ctx)
     {
         var ct = ctx.RequestAborted;
         if (ctx.Request.ContentLength is not (> 0 and <= 32768) || !ctx.Request.HasJsonContentType())
@@ -119,13 +115,12 @@ internal static class CapabilityEndpoint
         }
 
         var principal = await ctx.RequestServices.GetRequiredService<ICurrentPrincipalAccessor>().GetRequiredAsync(ct);
-        var access = comparison == null ? ctx.RequestServices.GetRequiredService<CatalogAuthorization>() :
-            new CatalogAuthorization(comparison, ctx.RequestServices.GetRequiredService<ISchemaIntrospector>(), ctx.RequestServices);
+        var access = ctx.RequestServices.GetRequiredService<CatalogAuthorization>();
         var guard = ctx.RequestServices.GetRequiredKeyedService<ToolGuard>("capabilities");
         Capabilities result;
         try
         {
-            result = await guard.RunAsync("internal/capabilities", principal, null, true, innerCt =>
+            result = await guard.RunAsync("internal/capabilities", principal, true, innerCt =>
             {
                 access.Restrict(input, principal);
                 return access.CapabilitiesAsync(principal, innerCt);

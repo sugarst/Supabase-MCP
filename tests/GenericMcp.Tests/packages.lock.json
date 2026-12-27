@@ -18,13 +18,34 @@
           "Microsoft.TestPlatform.TestHost": "18.13.0"
         }
       },
+      "ModelContextProtocol": {
+        "type": "Direct",
+        "requested": "[2.5.0, 2.5.0]",
+        "resolved": "2.5.0",
+        "contentHash": "hydlspxh+1M1DcSS0Ayag6XP2/91zi9dHvhlahilul0U1tRIsDGVHQeTappiY8+c+ICPBWha8k85nwCbKwGH7Q==",
+        "dependencies": {
+          "Microsoft.Extensions.Caching.Abstractions": "11.0.1",
+          "Microsoft.Extensions.Hosting.Abstractions": "11.0.1",
+          "ModelContextProtocol.Core": "[2.5.0]"
+        }
+      },
       "ModelContextProtocol.AspNetCore": {
         "type": "Direct",
-        "requested": "[2.5.0, )",
+        "requested": "[2.5.0, 2.5.0]",
         "resolved": "2.5.0",
         "contentHash": "lRyNbh5CJ4Emyr8ddaAQQKIxnclpg+troV4+HRfwTpxhbBPwKJl8jLgT3RYX4tbFkJayQyz8+Pn/ComoBwtKuA==",
         "dependencies": {
           "ModelContextProtocol": "[2.5.0]"
+        }
+      },
+      "ModelContextProtocol.Core": {
+        "type": "Direct",
+        "requested": "[2.5.0, 2.5.0]",
+        "resolved": "2.5.0",
+        "contentHash": "GoiMvkmhSmjaE8ZpxbVjCXvtbPV7iR8bqmNZ+GwtGA9t17MXzXv2lEsy6BW1JhivkXFAJYhJ5Ph8cd+rc11FTw==",
+        "dependencies": {
+          "Microsoft.Extensions.AI.Abstractions": "11.1.0",
+          "Microsoft.Extensions.Logging.Abstractions": "11.0.1"
         }
       },
       "xunit.runner.visualstudio": {
@@ -293,16 +314,6 @@
         "resolved": "4.0.0",
         "contentHash": "5WK3+mjdCeCKg3znVr+sm/sikVnya7UOHWxt4vJeW+Tbp2GgdLiBLRFBJ91oDyL/NcDVd1sEelQ7ixIN68s33g=="
       },
-      "ModelContextProtocol": {
-        "type": "Transitive",
-        "resolved": "2.5.0",
-        "contentHash": "hydlspxh+1M1DcSS0Ayag6XP2/91zi9dHvhlahilul0U1tRIsDGVHQeTappiY8+c+ICPBWha8k85nwCbKwGH7Q==",
-        "dependencies": {
-          "Microsoft.Extensions.Caching.Abstractions": "11.0.1",
-          "Microsoft.Extensions.Hosting.Abstractions": "11.0.1",
-          "ModelContextProtocol.Core": "[2.5.0]"
-        }
-      },
       "OpenTelemetry": {
         "type": "Transitive",
         "resolved": "1.21.0",
@@ -483,9 +494,9 @@
       "genericmcp.business.client": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Business.Contracts": "[1.0.0-preview.1, )",
-          "GenericMcp.Core": "[0.4.0, )",
-          "ModelContextProtocol.Core": "[2.5.0, )"
+          "GenericMcp.Business.Contracts": "[1.0.0-preview.3, )",
+          "GenericMcp.Core": "[0.5.0, )",
+          "ModelContextProtocol.Core": "[2.5.0, 2.5.0]"
         }
       },
       "genericmcp.business.contracts": {
@@ -494,8 +505,10 @@
       "genericmcp.business.hosting": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Business.Client": "[1.0.0-preview.1, )",
-          "ModelContextProtocol.AspNetCore": "[2.5.0, )",
+          "GenericMcp.Business.Client": "[1.0.0-preview.3, )",
+          "ModelContextProtocol": "[2.5.0, 2.5.0]",
+          "ModelContextProtocol.AspNetCore": "[2.5.0, 2.5.0]",
+          "ModelContextProtocol.Core": "[2.5.0, 2.5.0]",
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.21.0, )",
           "OpenTelemetry.Extensions.Hosting": "[1.21.0, )"
         }
@@ -511,7 +524,7 @@
       "genericmcp.generator": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Core": "[0.4.0, )"
+          "GenericMcp.Core": "[0.5.0, )"
         }
       },
       "genericmcp.host": {
@@ -519,7 +532,9 @@
         "dependencies": {
           "GenericMcp.Tools": "[1.0.0, )",
           "Keycloak.Admin.Sdk.Platform": "[26.8.1.2, )",
-          "ModelContextProtocol.AspNetCore": "[2.5.0, )",
+          "ModelContextProtocol": "[2.5.0, 2.5.0]",
+          "ModelContextProtocol.AspNetCore": "[2.5.0, 2.5.0]",
+          "ModelContextProtocol.Core": "[2.5.0, 2.5.0]",
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.21.0, )",
           "OpenTelemetry.Extensions.Hosting": "[1.21.0, )",
           "Supabase": "[8.19.0, )"
@@ -528,8 +543,8 @@
       "genericmcp.tools": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Core": "[0.4.0, )",
-          "ModelContextProtocol.Core": "[2.5.0, )",
+          "GenericMcp.Core": "[0.5.0, )",
+          "ModelContextProtocol.Core": "[2.5.0, 2.5.0]",
           "Supabase.Postgrest": "[8.19.0, )"
         }
       },
@@ -567,16 +582,6 @@
         "contentHash": "++8ZR14h98rpr1RLQ2tInp5WQ3l5jYr8FKm2qsl9V4Mjmgsd0oqazo42gWZg280xaXdTkMGBfHNWND14fp/yjg==",
         "dependencies": {
           "Microsoft.IdentityModel.Tokens": "8.25.0"
-        }
-      },
-      "ModelContextProtocol.Core": {
-        "type": "CentralTransitive",
-        "requested": "[2.5.0, )",
-        "resolved": "2.5.0",
-        "contentHash": "GoiMvkmhSmjaE8ZpxbVjCXvtbPV7iR8bqmNZ+GwtGA9t17MXzXv2lEsy6BW1JhivkXFAJYhJ5Ph8cd+rc11FTw==",
-        "dependencies": {
-          "Microsoft.Extensions.AI.Abstractions": "11.1.0",
-          "Microsoft.Extensions.Logging.Abstractions": "11.0.1"
         }
       },
       "Npgsql": {

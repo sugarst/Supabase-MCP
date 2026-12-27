@@ -92,17 +92,11 @@ internal sealed class PostgresState(NpgsqlDataSource db, Settings? cfg = null) :
     internal override async Task<T?> Execute<T>(string op, object payload, CancellationToken ct) where T : default
     {
         using var timing = new Instrumentation.Timing("store." + op);
-        // Only 024 provides the guarded entry point. After DBA cutover even old
-        // replicas using apply('keys',...) fail readiness instead of downgrading.
         await using var cmd = db.CreateCommand(cfg?.Portal == true && op.StartsWith("portal_", StringComparison.Ordinal)
             ? "select mcp_identity.portal($1,$2)::text"
-            : cfg?.Guarded == true
-            ? op == "keys"
-                ? "select mcp_identity.apply_guarded($1,$2)::text where to_regclass('mcp_identity.read_reservations') is not null"
-                : "select mcp_identity.apply_guarded($1,$2)::text"
             : op == "keys"
-                ? "select mcp_identity.apply($1,$2)::text where to_regclass('mcp_identity.read_reservations') is not null"
-                : "select mcp_identity.apply($1,$2)::text");
+                ? "select mcp_identity.apply_guarded($1,$2)::text where to_regclass('mcp_identity.read_reservations') is not null"
+                : "select mcp_identity.apply_guarded($1,$2)::text");
         cmd.Parameters.AddWithValue(op);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(payload, JsonSerializerOptions.Web));
         var result = await cmd.ExecuteScalarAsync(ct);

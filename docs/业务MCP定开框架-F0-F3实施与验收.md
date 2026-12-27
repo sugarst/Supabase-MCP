@@ -1,5 +1,9 @@
 # 业务 MCP 定开框架 F0～F3 实施与验收
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
+> 本文记录 C1 之前的方案与验证。新项目请按[当前模板说明](../templates/README.md)使用 preview.3 和任务规范 1.2。旧模板与历史预览兼容脚本已退出，旧版本结果仅供追溯。
+
 对应[技术方案 v1.1](业务MCP定开框架与NuGet契约化改造技术方案-v1.1.md)。基线为 main 的 `48fdc81eec51cd62ee6c36ab614efef7ba8cb4c7`。以下结果区分自动化检查、隔离环境联调和正式准入。
 
 跨 AI、空仓接入退出及多工具权限隔离的后续结论见 [F4 实施与验收](业务MCP定开框架-F4实施与验收.md)。下表保留 F0～F3 截止时的判定。
@@ -75,7 +79,7 @@ dotnet restore
 dotnet test -c Release --no-restore
 ```
 
-审核后提交初始仓库及包锁。按模板中的 `SPEC.md`、[任务 Schema](../templates/content/legacy-inventory/task.schema.json) 和 [报告 Schema](../templates/content/legacy-inventory/result.schema.json) 派发任务。模板中必须能读到 `spec.lock.json` 和 `capabilities.lock.json`。用已批准业务基线的完整 Git 提交和原始 SDK 输出字节的 SHA-256 填写外部任务文件。这里的原始字节摘要与 F0 规范化快照摘要分别计算。
+审核后提交初始仓库及包锁。按模板中的 `SPEC.md`、[任务 Schema](https://github.com/sugarst/Supabase-MCP/blob/0020a08621229d6687fc116809a7e40421748a86/templates/content/legacy-inventory/task.schema.json) 和 [报告 Schema](https://github.com/sugarst/Supabase-MCP/blob/0020a08621229d6687fc116809a7e40421748a86/templates/content/legacy-inventory/result.schema.json) 派发任务。模板中必须能读到 `spec.lock.json` 和 `capabilities.lock.json`。用已批准业务基线的完整 Git 提交和原始 SDK 输出字节的 SHA-256 填写外部任务文件。这里的原始字节摘要与 F0 规范化快照摘要分别计算。
 
 在干净的独立业务仓根执行 `& "$HOME/mcp-tools/mcpbiz" verify --task $approvedTask --format json`。退出码 0 表示通过，2 表示违反边界或测试失败，3 表示能力或任务不支持，4 表示未取得完整证据。后三者均禁止发版。检查器从 Git 提交导出源码，先排除新增测试运行冻结验收，再单独运行补充测试。外部系统应固定验证器和任务版本，禁止用业务仓自报的结果放行。
 
@@ -85,7 +89,7 @@ dotnet test -c Release --no-restore
 
 本轮新增 [B15 预算规范与现场输入](Generic-MCP-独立业务接入与退出.md)。除 status 外，CLI 各操作必须提供可信的 `objects` 资源快照。platform 及其 begin 还须传入 `candidateObjects`。旧 M0 覆盖式实验没有隔离预算，现已在部署变更前拒绝。旧步骤仅供追溯，当前用 governed.py 复验。
 
-[台账控制器](../tools/business_release.py) 按环境使用受保护的 SQLite 文件。单机写锁串行化全部服务及平台计划。不能将临时 CI 工作目录、多份副本或独立数据库当成同一个台账。调用方式为 `python tools/business_release.py 受保护的台账路径`，通过标准输入传入单个 JSON 对象。不要把台账、集群配置或审批凭据提交到业务仓。
+[台账控制器](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/business_release.py) 按环境使用受保护的 SQLite 文件。单机写锁串行化全部服务及平台计划。不能将临时 CI 工作目录、多份副本或独立数据库当成同一个台账。调用方式为 `python tools/business_release.py 受保护的台账路径`，通过标准输入传入单个 JSON 对象。不要把台账、集群配置或审批凭据提交到业务仓。
 
 | action | 关键输入及动作 |
 |---|---|
@@ -96,7 +100,7 @@ dotnet test -c Release --no-restore
 | status | 返回待执行计划或生效记录。中断后先查询。不得删库、重置序号或自动重放 |
 | platform | 传入 observed 与包含 candidate、evidence 的候选对象。必须推进目录版本，受治理环境需推进 epoch。保留兼容业务镜像，已退出服务不得复活。能力、SDK 或契约不兼容须重新评审 |
 
-[清单合成工具](../tools/GenericMcp.Catalog/implementation.mjs) 输入包含 directory、manifest、environment、epoch 和按服务给出的 sdk 锁摘要。先用可信 manifest 校验整个归档并渲染，输出 state、objects 和 renderedSha256。第二参数可传经审批的生效状态文件，重新核对全量目标、契约和非镜像字段。平台发布须使用复核后的 objects，不能跳过台账直接应用旧 kustomization。R 不产生目录激活 SQL。平台审批及 SQL 继续走现有流程。
+[清单合成工具](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/GenericMcp.Catalog/implementation.mjs) 输入包含 directory、manifest、environment、epoch 和按服务给出的 sdk 锁摘要。先用可信 manifest 校验整个归档并渲染，输出 state、objects 和 renderedSha256。第二参数可传经审批的生效状态文件，重新核对全量目标、契约和非镜像字段。平台发布须使用复核后的 objects，不能跳过台账直接应用旧 kustomization。R 不产生目录激活 SQL。平台审批及 SQL 继续走现有流程。
 
 归档渲染值不能代替现场观测。平台适配器须统一处理 API Server 默认字段，独立采集实际授权代次、身份与配置、镜像及运行内容、Pod 重建、构建和包发布事件。将现场证据和业务提交绑定到审批，先验证再执行，之后以同样方式复核。CLI 不内置集群写权限或审批签名服务。生产部署控制器尚未接管既有发布入口。
 
@@ -156,7 +160,7 @@ M4 仅使用 UID 校验的临时命名空间，沿用已批准的 M0 归档。�
 
 ### F0、B09 · 真实授权代次基线
 
-重新使用新业务提交的实际 SDK 输出复验 F0 七份快照及五份契约，通过。全新隔离 PostgreSQL 安装平台、只读订单和库存表，确认 catalog_heads 为空。由 [归档编译器](../tests/k3s/governed-release.mjs) 生成带真实镜像锁的目录，实验审批引用彼此独立且仅适用本轮空间。使用数据库角色 mcp_catalog_publisher 调用原有 publish_catalog，并回读 catalog_heads 与未退役 catalog_releases，逐项校验计划、归档、投影及活动策略摘要。
+重新使用新业务提交的实际 SDK 输出复验 F0 七份快照及五份契约，通过。全新隔离 PostgreSQL 安装平台、只读订单和库存表，确认 catalog_heads 为空。由 [归档编译器](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/governed-release.mjs) 生成带真实镜像锁的目录，实验审批引用彼此独立且仅适用本轮空间。使用数据库角色 mcp_catalog_publisher 调用原有 publish_catalog，并回读 catalog_heads 与未退役 catalog_releases，逐项校验计划、归档、投影及活动策略摘要。
 
 | 平台 revision | 实测 epoch | manifest SHA-256 | ActiveDigest |
 |---|---|---|---|
@@ -173,11 +177,11 @@ r1 用于建立受治理前序记录，双服务从 r2 部署。两版 Generic �
 
 ### B20 · 无源码交付验证
 
-[交付测试](../tools/GenericMcp.Catalog/delivery.test.mjs) 在系统临时目录仅写入双服务交付包，重新校验 manifest，在独立 Node 进程中读取 13 项工具，分别以默认及发现模式启动并关闭随机回环端口的 relay，执行解包后的 discover.mjs 并验证返回的 resource。元数据由合成端点提供。逐项移除 discover.mjs、oauth.mjs、relay.mjs、Start-WorkBuddy.ps1 或 workbuddy.json 均被归档校验拒绝。该项覆盖脚本分发和启动，不代表第三方桌面应用的交互登录签收。
+[交付测试](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/GenericMcp.Catalog/delivery.test.mjs) 在系统临时目录仅写入双服务交付包，重新校验 manifest，在独立 Node 进程中读取 13 项工具，分别以默认及发现模式启动并关闭随机回环端口的 relay，执行解包后的 discover.mjs 并验证返回的 resource。元数据由合成端点提供。逐项移除 discover.mjs、oauth.mjs、relay.mjs、Start-WorkBuddy.ps1 或 workbuddy.json 均被归档校验拒绝。该项覆盖脚本分发和启动，不代表第三方桌面应用的交互登录签收。
 
 ### B08～B11、B16～B17 · r2 业务独立发布与回退
 
-[受治理验收脚本](../tests/k3s/governed.py) 使用订单以外的全部 Pod UID、镜像、重启次数、就绪状态、Deployment 模板及代次、配置、Service、网络策略、配额与数据库活动记录构建保护摘要。目标订单也核对 UID 及除应用镜像外的完整 spec。每次更新先以独立计划和运行态做条件检查，实际只提交包含四个 test 和一个 replace 的 JSON 补丁。
+[受治理验收脚本](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/governed.py) 使用订单以外的全部 Pod UID、镜像、重启次数、就绪状态、Deployment 模板及代次、配置、Service、网络策略、配额与数据库活动记录构建保护摘要。目标订单也核对 UID 及除应用镜像外的完整 spec。每次更新先以独立计划和运行态做条件检查，实际只提交包含四个 test 和一个 replace 的 JSON 补丁。
 
 首次 B 发布后，一次拒绝路径未通过预期断言。原记录只有 direct 错误，不能据此推断具体状态码或根因。未将首次尝试计入通过。保留待对账台账，通过新调用和三方审计核实序号 2，序号 3 回退 A。增加状态码诊断，保持所有拒绝断言及原有配额，复验跨越两个 62 秒窗口，不重试失败请求。
 
@@ -199,7 +203,7 @@ r1 用于建立受治理前序记录，双服务从 r2 部署。两版 Generic �
 
 ### B12 · 首版预览包兼容性
 
-[兼容性脚本](../tests/phase2/Test-PreviewCompatibility.ps1) 在独立目录从 `3b5d7d2` 重建首批 Contracts、Client、Hosting。用 .NET SDK 的 RunPackageValidation 对实际候选 nupkg 和各自基线逐一检查，确认三份 ApiCompat 执行回执。初次仅调用目标但未提供输入，已弃用该轮结果。
+[兼容性脚本](https://github.com/sugarst/Supabase-MCP/blob/0020a08621229d6687fc116809a7e40421748a86/tests/phase2/Test-PreviewCompatibility.ps1) 在独立目录从 `3b5d7d2` 重建首批 Contracts、Client、Hosting。用 .NET SDK 的 RunPackageValidation 对实际候选 nupkg 和各自基线逐一检查，确认三份 ApiCompat 执行回执。初次仅调用目标但未提供输入，已弃用该轮结果。
 
 | F1 代码 | 订单 | 库存 | F0 冻结输出 |
 | --- | --- | --- | --- |
@@ -263,7 +267,7 @@ r4 回读两个 Delegation 副本和全部 11 类运行镜像，原生客户端�
 2. 受信构建端交付提交及镜像证明。仅用新的实验目录，在 `artifacts/m4` 放入已核对的十项 M4 镜像锁 images.json、四项摘要引用 refs.json（a、b、generic、inventory）、proofs.json（同名证明、order 为 a 的副本以及 delegation 证明）和 locks.json（order、inventory 的 Host 锁文件 SHA-256）。业务证明包括 commit、digest、files，另保留应用程序集和层摘要。实验信任根由外部提供，文件之间自洽不等于签名认证。
 3. 显式指定单一测试 KUBECONFIG，`python tests/k3s/m4.py prepare` 创建独占命名空间。核对 owner.json 的名称和 UID，按原 M4 流程配置临时拉取权限，必要时提供 LAB_PULL_SECRET。不得复用生产环境。按 `python tests/k3s/governed.py <阶段> <空间名>` 依次执行 provision、db。使用实际采集的 MCP_CATALOG_OUTPUT，在工具所在工作树运行 `node tests/k3s/governed-release.mjs <实验目录下artifacts/m4绝对路径> <完整提交>`。工具与运行目录分开时将 MCP_RENDERER 指向同一受信工作树的 implementation.mjs。
 4. 逐项执行 deploy、access、roll、platform、portal、native、audit、isolation、isolation-inventory、race。每步非零退出即停，禁止跳过失败记录。仅在已核实存在中断 R 操作时使用 recover 做现场对账。两个 isolation 阶段分别阻塞合成订单和库存表，按当前默认部署执行，不修改并发配置。race 会留下真实封锁，必须最后执行。全程启用 Python 断言，禁用优化模式。最后按 UID 校验执行 `python tests/k3s/m4.py destroy <空间名>`，失败也要回收。
-5. [离线复核器](../tests/phase2/verify_governed.py) 用法为 `python tests/phase2/verify_governed.py <artifacts/m4> <独立消费者构建目录> <固锁feed>`。逐项比较镜像内容、包字节、锁、跨阶段命名空间、台账与计划链、在途采样时序、发布状态、撤权与预算。本节历史回执用 `7b098eb` 版本复核。当前复核器要求双向故障回执，单独复核本轮可加 `--b15-only`，不计入门户、原生客户端、撤权和审计入库异常复验。另在隔离副本分别改动预算样本、滚动时间、Generic 镜像、撤权 epoch、订单 B 提交，五项均被拒绝。原始实验文件留在本地忽略目录 `artifacts/formal-172cc4d`（实验记录位于 `tree/artifacts/m4`，独立构建和包目录分别为 `builds` 和 `feed`），以下摘要供独立比对。
+5. [离线复核器](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/phase2/verify_governed.py) 用法为 `python tests/phase2/verify_governed.py <artifacts/m4> <独立消费者构建目录> <固锁feed>`。逐项比较镜像内容、包字节、锁、跨阶段命名空间、台账与计划链、在途采样时序、发布状态、撤权与预算。本节历史回执用 `7b098eb` 版本复核。当前复核器要求双向故障回执，单独复核本轮可加 `--b15-only`，不计入门户、原生客户端、撤权和审计入库异常复验。另在隔离副本分别改动预算样本、滚动时间、Generic 镜像、撤权 epoch、订单 B 提交，五项均被拒绝。原始实验文件留在本地忽略目录 `artifacts/formal-172cc4d`（实验记录位于 `tree/artifacts/m4`，独立构建和包目录分别为 `builds` 和 `feed`），以下摘要供独立比对。
 
 | 观测或证明 | SHA-256 |
 |---|---|

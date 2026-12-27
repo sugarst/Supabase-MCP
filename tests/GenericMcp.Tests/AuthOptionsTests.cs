@@ -36,12 +36,11 @@ public class AuthOptionsTests
     }
 
     [Fact]
-    public void Validate_SupabaseAuthServerMode_DoesNotRequireJwksUrl()
+    public void Validate_RejectsRetiredTokenValidationMode()
     {
         var options = SupabaseOptions();
-        options.Supabase.TokenValidation = SupabaseTokenValidation.AuthServer;
-        options.Supabase.JwksUrl = string.Empty;
-        options.Validate();
+        options.Supabase.TokenValidation = (SupabaseTokenValidation)1;
+        Assert.Throws<InvalidOperationException>(options.Validate);
     }
 
     [Fact]
@@ -114,17 +113,17 @@ public class AuthOptionsTests
         var options = new SupabaseOptions
         {
             Url = "https://ref.supabase.co",
-            AnonKey = "service_role_abcdef"
+            PublishableKey = "service_role_abcdef"
         };
 
         var ex = Assert.Throws<InvalidOperationException>(options.Validate);
-        Assert.Contains("service_role", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("PublishableKey", ex.Message, StringComparison.Ordinal);
     }
 
     [Fact]
     public void SupabaseOptions_RejectsMissingUrl()
     {
-        var options = new SupabaseOptions { AnonKey = "anon_key" };
+        var options = new SupabaseOptions { PublishableKey = "anon_key" };
 
         var ex = Assert.Throws<InvalidOperationException>(options.Validate);
         Assert.Contains("Supabase:Url", ex.Message, StringComparison.Ordinal);
@@ -136,18 +135,18 @@ public class AuthOptionsTests
     [InlineData("arbitrary-string")]
     public void SupabaseOptions_RejectsNonPublicKeys(string key)
     {
-        var options = new SupabaseOptions { Url = "https://ref.supabase.co", AnonKey = key };
+        var options = new SupabaseOptions { Url = "https://ref.supabase.co", PublishableKey = key };
         Assert.Throws<InvalidOperationException>(options.Validate);
     }
 
     [Fact]
     public void SupabaseOptions_AcceptsPublishableKey()
     {
-        new SupabaseOptions { Url = "https://ref.supabase.co", AnonKey = "sb_publishable_" + Guid.NewGuid().ToString("N") }.Validate();
+        new SupabaseOptions { Url = "https://ref.supabase.co", PublishableKey = "sb_publishable_" + Guid.NewGuid().ToString("N") }.Validate();
     }
 
     [Theory]
-    [InlineData("anon", true)]
+    [InlineData("anon", false)]
     [InlineData("service_role", false)]
     public void SupabaseOptions_ChecksLegacyJwtRole(string role, bool accepted)
     {
@@ -156,15 +155,8 @@ public class AuthOptionsTests
         var credentials = new Microsoft.IdentityModel.Tokens.SigningCredentials(
             key, Microsoft.IdentityModel.Tokens.SecurityAlgorithms.HmacSha256);
         var jwt = handler.CreateToken($$"""{"role":"{{role}}"}""", credentials);
-        var options = new SupabaseOptions { Url = "https://ref.supabase.co", AnonKey = jwt };
-        if (accepted)
-        {
-            options.Validate();
-        }
-        else
-        {
-            Assert.Throws<InvalidOperationException>(options.Validate);
-        }
+        var options = new SupabaseOptions { Url = "https://ref.supabase.co", PublishableKey = jwt };
+        Assert.Equal(accepted, Record.Exception(options.Validate) == null);
     }
 
     [Fact]

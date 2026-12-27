@@ -4,10 +4,9 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using static Canonical;
 
-// Old approvals cover the original UTF-8 bytes, including order, whitespace and LF endings.
+// Approval covers the exact emitted UTF-8 bytes.
 internal static class Candidate
 {
-    internal const string Frozen="catalog/releases/phase2-readonly-v1/";
     internal static string Source(string path) => File.ReadAllText(path,new UTF8Encoding(false,true)).ReplaceLineEndings("\n");
     internal static JsonObject ObjOf(object value) => JsonSerializer.SerializeToNode(value)!.AsObject();
     internal static string Sha(string content) => Catalog.Hash(Encoding.UTF8.GetBytes(content));
@@ -42,7 +41,35 @@ internal static class Candidate
         }
     }
 
+    internal static void WriteRevisions(string destination,IEnumerable<Business.Revision> revisions)
+    {
+        Publish(destination,stage=>
+        {
+            var last=0;
+            foreach (var revision in revisions)
+            {
+                Require(revision.Number>last,"revision must increase");
+                Write(Path.Combine(stage,"r"+revision.Number),revision.Files);
+                last=revision.Number;
+            }
+            Require(last>0,"empty release sequence");
+        });
+    }
+
     internal static void Write(string destination,Dictionary<string,string> files)
+    {
+        Publish(destination,temp=>
+        {
+            foreach (var (name,content) in files)
+            {
+                Require(Regex.IsMatch(name,@"\A[A-Za-z0-9][A-Za-z0-9._-]*\z"),"invalid filename");
+                using var file=new FileStream(Path.Combine(temp,name),FileMode.CreateNew);
+                file.Write(Encoding.UTF8.GetBytes(content));
+            }
+        });
+    }
+
+    private static void Publish(string destination,Action<string> populate)
     {
         CheckDestination(destination);
         Require(!Path.Exists(destination),"candidate already exists");
@@ -51,12 +78,7 @@ internal static class Candidate
         var temp=staging.FullName;
         try
         {
-            foreach (var (name,content) in files)
-            {
-                Require(Regex.IsMatch(name,@"\A[A-Za-z0-9][A-Za-z0-9._-]*\z"),"invalid filename");
-                using var file=new FileStream(Path.Combine(temp,name),FileMode.CreateNew);
-                file.Write(Encoding.UTF8.GetBytes(content));
-            }
+            populate(temp);
             Directory.Move(temp,destination);
         }
         finally

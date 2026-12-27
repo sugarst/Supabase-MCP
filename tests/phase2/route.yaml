@@ -1,4 +1,4 @@
-# Historical controller fixture. routes.py replaces both placeholder endpoints before applying.
+# Controller fixture for offline route validation.
 apiVersion: aigateway.envoyproxy.io/v1beta1
 kind: MCPRoute
 metadata: {name: phase2, namespace: default}

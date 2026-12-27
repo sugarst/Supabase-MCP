@@ -52,7 +52,6 @@ internal static class LabRealm
                 clientRoles=new JsonObject {["realm-management"]=new JsonArray(permission)}}));
         }
         Service("m0-controller","manage-users","__LAB_CONTROLLER__",true);
-        if (profile=="m0") return realm;
         realm["adminEventsEnabled"]=true;
         realm["adminEventsDetailsEnabled"]=false;
         foreach (var app in new[]{desktop,agent})

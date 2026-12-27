@@ -22,10 +22,15 @@ public sealed partial class HttpContractTests
     [InlineData(false)]
     public async Task RotationRequiresRenewalAndSameActiveSession(bool renew)
     {
-        await using var f = await Start(renew);
+        if (!renew)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Start(false));
+            return;
+        }
+        await using var f = await Start();
         await Post(f, "/link", LinkBody, 204);
         f.Client.DefaultRequestHeaders.Authorization = new("Bearer", "refreshed");
-        await Post(f, "/mcp", Init, renew ? 200 : 403);
+        await Post(f, "/mcp", Init, 200);
         f.Sid = "unrelated";
         await Post(f, "/mcp", Init, 403);
         f.Sid = "login";
@@ -112,7 +117,7 @@ public sealed partial class HttpContractTests
         await Post(f, "/link", LinkBody, 403);
         f.Scope = "generic.read";
         await Post(f, "/link", LinkBody, 204);
-        foreach (var name in Delegation.Reads)
+        foreach (var name in HttpFixture.Reads)
         {
             await Post(f, "/mcp", Call("generic__" + name, new { }), 200);
             Assert.Equal("data-only", await f.Redeem(Call(name, new { }), peer: "gateway"));
@@ -174,7 +179,7 @@ public sealed partial class HttpContractTests
     }
 
     [Fact]
-    public async Task WriteRequiresMirroredHeadersExactConfirmationAndLiveScope()
+    public async Task GovernedCatalogRefusesWritesEvenWithMirroredHeadersAndConfirmation()
     {
         const string version = "2026-07-28";
         const string name = "generic__update_orders";
@@ -189,7 +194,7 @@ public sealed partial class HttpContractTests
         await Post(f, "/link", LinkBody, 204);
         await Post(f, "/mcp", Write(name), 403);
         f.Writer = true;
-        await Post(f, "/mcp", Write(name), 400);
+        await Post(f, "/mcp", Write(name), 403);
         var headers = f.Client.DefaultRequestHeaders;
         headers.Add("mcp-method", "tools/call");
         headers.Add("mcp-protocol-version", version);
@@ -198,15 +203,7 @@ public sealed partial class HttpContractTests
         Assert.Equal(0, f.Forwarded);
         headers.Remove("mcp-name");
         headers.Add("mcp-name", name);
-        await Post(f, "/mcp", Write(name), 200);
-        await Denied(() => f.Redeem(Write("update_orders", false), "gateway"));
-        await Denied(() => f.Redeem(Write("update_orders", state: "changed"), "gateway"));
-        Assert.Equal("data-only", await f.Redeem(Write("update_orders"), "gateway"));
-        Assert.False(f.LastReadOnly);
-        await Post(f, "/mcp", Write(name), 200);
-        f.Scope = "generic.read order.check";
-        await Denied(() => f.Redeem(Write("update_orders"), "gateway"));
-        f.Scope += " generic.write";
-        await Denied(() => f.Redeem(Write("update_orders"), "gateway"));
+        await Post(f, "/mcp", Write(name), 403);
+        Assert.Equal(0, f.Forwarded);
     }
 }

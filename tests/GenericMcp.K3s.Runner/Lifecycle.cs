@@ -10,7 +10,7 @@ internal sealed class Lifecycle(string directory)
     private const string Hex = "[a-f0-9]{64}";
     private const string Id = "[a-z][a-z0-9_]{0,63}";
     private static readonly HashSet<string> Reserved = new(("generic gateway delegation entry cleanup routes nginx route policies kustomization " +
-        "postgrest edge constructor order inventory client db auth api adapter kc router relay").Split(' '));
+        "postgrest psql edge constructor order inventory client db auth api adapter kc router relay").Split(' '));
     private readonly JsonObject hashes = new();
     internal Dictionary<string,byte[]> Members { get; } = new(StringComparer.Ordinal);
     private static bool Match(string text,string pattern) => Regex.IsMatch(text,@"\A(?:"+pattern+@")\z");
@@ -167,7 +167,7 @@ internal sealed class Lifecycle(string directory)
             a.Text("lock")==b.Text("lock") && before.Count==after.Count && before.All(p=>after.ContainsKey(p.Key)) &&
             before.Where(p=>before.Text(p.Key)!=after.Text(p.Key)).Select(p=>p.Key).SequenceEqual([domain]),"only domain changes permitted");
         var capability=task.Items("capabilities").Single();
-        Require(task.Text("specVersion")==(multi?"1.1":"1.0") && task.Text("changeClass")=="R" &&
+        Require(task.Text("specVersion")=="1.2" && task.Text("changeClass")=="R" &&
             task.Text("base")==a.Text("commit") && task.Text("service")==service && task.Text("tool")==service+"__"+tool.Text("name") &&
             capability.Count==4 && capability.Text("target")==tool.Text("target") && capability.Text("from")==tool.Text("from") &&
             capability.Text("to")=="id" && capability.Number("maxCalls")==1,"wrong task");

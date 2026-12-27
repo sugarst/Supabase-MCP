@@ -40,7 +40,7 @@ internal sealed class SupabaseClientProvider(
             sdk.RestUrlFormat = "http://127.0.0.1:3000";
         }
 
-        var client = new SupabaseClient(_options.Url, _options.AnonKey, sdk);
+        var client = new SupabaseClient(_options.Url, _options.PublishableKey, sdk);
         await client.InitializeAsync();
         return client;
     }

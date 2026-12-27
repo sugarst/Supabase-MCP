@@ -1,5 +1,7 @@
 # 历史记录 · 第二阶段六容器灰度验收
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
 > **此部署已于 2026-12-24 下线。** 请使用[当前 MCP 登录与接入指南](access.md)。下文保留当时的架构和验收证据，旧绑定重启行为、遥测开关及回退步骤均不适用于现有环境。
 
 2026-12-23（UTC+8），目标单节点 k3s 已完成切换。唯一 MCP 地址为源站的 `/mcp`。原直连 Deployment、Service 和专用网络策略已删除。保留的 `generic-mcp` HTTPRoute 指向第二阶段 `mcp-pilot:8090`。内部资源名沿用灰度期命名。`/pilot/mcp` 返回 404，`/pilot/link` 仅处理绑定和解绑。
@@ -52,7 +54,7 @@ flowchart TB
 
 正式服务使用独立 Deployment 和 ClusterIP，单副本包含 Generic、回环 PostgREST、Order、委托适配器、Agent Router 1.3.0 与 Envoy 1.40.2 组成的网关容器以及 Nginx。网关以独立模式加载本地 MCPRoute 配置。未安装集群级控制器、修改共享 Gateway API CRD 或给 Order 创建外部路由。
 
-适配器启用 `LOOPBACK_ONLY=true`，两个监听器均绑定 127.0.0.1。Order 经 mTLS、短期换票、一次性委托调用同一 Pod 内的 Generic。Generic 使用已绑定用户的 Supabase 凭据读取订单。写工具在路由、适配器及 Generic 上关闭。审计使用 [010](migrations/010_audit_events.sql) 和 [011](migrations/011_audit_lifecycle.sql)，未启动归档或删除任务。
+适配器启用 `LOOPBACK_ONLY=true`，两个监听器均绑定 127.0.0.1。Order 经 mTLS、短期换票、一次性委托调用同一 Pod 内的 Generic。Generic 使用已绑定用户的 Supabase 凭据读取订单。写工具在路由、适配器及 Generic 上关闭。审计使用 [010](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/010_audit_events.sql) 和 [011](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/011_audit_lifecycle.sql)，未启动归档或删除任务。
 
 ## 可选的 OpenTelemetry
 

@@ -18,8 +18,8 @@ internal static class Manifests
         var oauth=source.Single(d=>d!.Text("kind")=="MCPRoute")!.Obj("spec").Obj("securityPolicy").Obj("oauth");
         var metadata=oauth.Obj("protectedResourceMetadata");
         const string resource="https://mcp.example.invalid/mcp";
-        Require(oauth.Text("issuer")=="https://id.example.invalid/realms/mcp" &&
-            Strings(oauth["audiences"]!).SequenceEqual([resource]) && metadata.Text("resource")==resource &&
+        Require(oauth.Text("issuer")=="https://delegation.internal" &&
+            Strings(oauth["audiences"]!).SequenceEqual(["https://gateway.internal/mcp"]) && metadata.Text("resource")==resource &&
             infra.Single(d=>d.Text("kind")=="ConfigMap").Obj("data").Text("jwks")=="__PUBLIC_JWKS__","unexpected OAuth template");
         metadata["scopesSupported"]=new JsonArray(scopes.Select(v=>(JsonNode)v).ToArray());
         var backendRefs=new JsonArray();
@@ -94,7 +94,6 @@ internal static class Manifests
         Allow("entry","delegation",8081);
         Allow("gateway","delegation",8080);
         Allow("delegation","gateway",8443);
-        Allow("delegation","generic",8443);
         Allow("delegation","generic",8445);
         foreach (var name in names)
         {
@@ -125,28 +124,13 @@ internal static class Manifests
             volumes=new[]{new {name=volume,configMap=new {name=volume}}}});
     }
 
-    internal static string Shadow(Dictionary<string,string> files)
-    {
-        var patches=Patches(files,[],[],null);
-        var spec=Parse("""
-            {"apiVersion":"kustomize.config.k8s.io/v1beta1","kind":"Kustomization",
-             "resources":["../../../deploy/k3s/phase2"],"configMapGenerator":[
-             {"name":"catalog-generic","files":["generic.json"]},{"name":"catalog-delegation","files":["delegation.json"]},
-             {"name":"routes","behavior":"merge","files":["route.yaml"]},
-             {"name":"gateway-edge","behavior":"merge","files":["locations.conf=gateway.conf"]}]}
-            """);
-        spec["patches"]=patches;
-        return Yaml(spec);
-    }
-
-    private static JsonArray Patches(Dictionary<string,string> files,string[] names,List<Pair> pairs,JsonObject? budget)
+    private static JsonArray Patches(Dictionary<string,string> files,string[] names,List<Pair> pairs,JsonObject budget)
     {
         var delegation=Sha(files["delegation.json"]);
         var generic=Sha(files["generic.json"]);
-        var shadow=budget==null;
-        var gateway=new JsonArray(Value("CATALOG_MODE",shadow?"shadow":"enforce"),Value("CATALOG_FILE","/catalog/delegation.json"),
+        var gateway=new JsonArray(Value("GATEWAY_TOKEN_ISSUER","https://delegation.internal"),Value("GATEWAY_TOKEN_AUDIENCE","https://gateway.internal/mcp"),
+            Value("CATALOG_MODE","enforce"),Value("CATALOG_FILE","/catalog/delegation.json"),
             Value("CATALOG_SHA256",delegation),Value("CAPABILITIES","https://generic:8445/internal/capabilities"));
-        if (!shadow)
         {
             gateway.Add(Config("CATALOG_ENVIRONMENT","environment"));
             gateway.Add(Value("CATALOG_GENERIC_SHA256",generic));
@@ -154,18 +138,16 @@ internal static class Manifests
         }
         foreach (var name in names) gateway.Add(Secret(name.ToUpperInvariant()+"_WORKLOAD_KEY",name,"workload"));
         var data=new JsonArray(Value("Catalog__File","/catalog/generic.json"),Value("Catalog__Sha256",generic),
-            Value("Catalog__CapabilitiesPort","8445"),Value("Catalog__DelegatedOnly",shadow?"false":"true"),Value("Catalog__ComparisonOnly",shadow?"true":"false"),
+            Value("Catalog__CapabilitiesPort","8445"),Value("Catalog__DelegatedOnly","true"),
             Value("Kestrel__Endpoints__Mcp__Url","http://127.0.0.1:8180"),Value("Kestrel__Endpoints__Audit__Url","https://127.0.0.1:8082"),
             Value("Kestrel__Endpoints__Capabilities__Url","https://0.0.0.0:8445"),Value("Kestrel__Endpoints__Capabilities__ClientCertificateMode","RequireCertificate"),
             Config("Catalog__DelegationCertificateSha256","delegationCertificateSha256","catalog-verification"));
         var ports=new[]{new {name="https-catalog",port=8445,targetPort=8445}};
         var service=ObjOf(new {patch=Yaml(ObjOf(new {apiVersion="v1",kind="Service",metadata=new {name="generic"},spec=new {ports}}))});
-        if (budget==null)
-            return new JsonArray(ObjOf(new {path="policies.yaml"}),service,Mounted("delegation",gateway),Mounted("generic",data));
         data.Add(Config("Catalog__Environment","environment"));
         data.Add(Value("Catalog__DelegationSha256",delegation));
         foreach (var p in pairs) data.Add(Secret($"Audit__Workloads__{p.service}__Tools__{p.tool}__Key",p.service,"audit-"+p.tool));
-        string[] keys=["Supabase__AnonKey","Auth__Supabase__Issuer","Supabase__Url","Database__ReadOnlyConnectionString","Audit__ConnectionString","Audit__CorrelationKey"];
+        string[] keys=["Supabase__PublishableKey","Auth__Supabase__Issuer","Auth__Supabase__JwksUrl","Supabase__Url","Database__ReadOnlyConnectionString","Audit__ConnectionString","Audit__CorrelationKey"];
 
         return new JsonArray(
             service,
@@ -185,19 +167,11 @@ internal static class Manifests
     {
         files.Add("policies.yaml",Policies(names));
         files.Add("isolation.json",Pretty(isolation));
-        var spec=Catalog.Documents(Phase("kustomization.yaml")).Single()!.AsObject();
+        var spec=Catalog.Documents(Phase("platform.template.yaml")).Single()!.AsObject();
         string[] common=["delegation.yaml","generic.yaml","gateway.yaml","cleanup.yaml"];
         foreach (var file in common.Append("nginx.conf")) files.Add(file,Phase(file));
         spec["resources"]=new JsonArray(common.Append("policies.yaml").Concat(names.Select(n=>n+".yaml")).Select(f=>(JsonNode)f).ToArray());
-        var maps=new JsonArray();
-        foreach (var map in spec.Items("configMapGenerator").Where(m=>m.Text("name") is "generic-edge" or "gateway-edge" or "routes" or "delegation-settings"))
-            maps.Add(map.DeepClone());
-        spec["configMapGenerator"]=maps;
-        var settings=maps.Single(m=>m!.Text("name")=="delegation-settings")!.AsObject();
-        settings.Remove("files");
-        var literals=settings["literals"]!.AsArray();
-        var index=literals.Select(v=>v!.GetValue<string>()).ToList().FindIndex(s=>s.StartsWith("GENERIC=",StringComparison.Ordinal));
-        literals[index]="GENERIC=https://generic:8445/mcp";
+        var maps=spec["configMapGenerator"]!.AsArray();
         foreach (var key in new[]{"generic","delegation"})
             maps.Add(ObjOf(new {name="catalog-"+key,files=new[]{key+".json"}}));
         var patches=Patches(files,names,pairs,isolation.Obj("policy"));
@@ -229,7 +203,7 @@ internal static class Manifests
         if (images!=null)
         {
             var locked=new JsonArray();
-            foreach (var name in new[]{"generic","delegation","gateway","edge","postgrest"}.Concat(names))
+            foreach (var name in new[]{"generic","delegation","gateway","edge","postgrest","psql"}.Concat(names))
             {
                 var digest=images.Text(name);
                 Require(Regex.IsMatch(digest,@"\Asha256:[0-9a-f]{64}\z"),"invalid image digest");

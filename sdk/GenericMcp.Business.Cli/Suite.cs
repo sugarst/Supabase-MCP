@@ -1,22 +1,28 @@
+using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
 // The approved base owns both locks, the host wiring and all tests. An R may edit none of them.
 internal sealed record Suite(string Service, string Scope, Binding[] Tools)
 {
+    internal const string SpecVersion = "1.2";
+    private static readonly string Release = typeof(Suite).Assembly
+        .GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+
     public static Suite Load(string box, JsonSerializerOptions options, Work task)
     {
-        var spec = JsonSerializer.Deserialize<MultiSpec>(File.ReadAllBytes(Path.Combine(box,"spec.lock.json")),options);
+        var spec = JsonSerializer.Deserialize<WorkloadSpec>(File.ReadAllBytes(Path.Combine(box,"spec.lock.json")),options);
         var suite = JsonSerializer.Deserialize<Suite>(File.ReadAllBytes(Path.Combine(box,"capabilities.lock.json")),options);
-        if (spec is not { SpecVersion:"1.1", Hosting:"1.0.0-preview.2", Sdk:"1.0.0-preview.1", Verifier:"1.0.0-preview.2" } ||
+        if (spec == null || spec.SpecVersion != SpecVersion || spec.Hosting != Release ||
+            spec.Sdk != Release || spec.Verifier != Release || string.IsNullOrWhiteSpace(spec.Contract) ||
             suite == null || suite.Service != task.Service || suite.Scope != task.Service+".check" ||
-            suite.Tools is not [not null, not null] ||
-            suite.Tools.Select(t => t.Name).Distinct().Count() != 2 ||
-            suite.Tools.Select(t => t.From).Distinct(StringComparer.OrdinalIgnoreCase).Count() != 2 ||
+            suite.Tools is not ([not null] or [not null, not null]) ||
+            suite.Tools.Select(t => t.Name).Distinct().Count() != suite.Tools.Length ||
+            suite.Tools.Select(t => t.From).Distinct(StringComparer.OrdinalIgnoreCase).Count() != suite.Tools.Length ||
             suite.Tools.Any(t => !Regex.IsMatch(t.Name, @"\A[a-z][a-z0-9_]{0,63}\z") || t.Name.Contains("__") ||
                 !Regex.IsMatch(t.From, @"\A[A-Za-z][A-Za-z0-9_]{0,63}\z") ||
                 !Regex.IsMatch(t.Target, @"\Aget_[a-z][a-z0-9_]*\z") || !t.ReadOnly || t.MaxCalls != 1 || t.To != "id"))
-            throw new InvalidDataException("AI006: invalid dual-tool locks");
+            throw new InvalidDataException("AI006: invalid workload locks");
         return suite;
     }
 
@@ -60,4 +66,4 @@ internal sealed record Suite(string Service, string Scope, Binding[] Tools)
 }
 
 internal sealed record Binding(string Name, string From, string Target, string To, int MaxCalls, bool ReadOnly);
-internal sealed record MultiSpec(string SpecVersion, string Sdk, string Hosting, string Verifier, string Contract);
+internal sealed record WorkloadSpec(string SpecVersion, string Sdk, string Hosting, string Verifier, string Contract);

@@ -13,6 +13,7 @@ internal sealed class Business
     private readonly JsonObject contracts=new(), tables=new(), metadata=new();
     private readonly JsonArray direct=new();
     private readonly string directory;
+    private readonly JsonObject? pins;
     private readonly JsonObject sequence;
     private readonly string releaseId;
     private const string Entry="generic.read";
@@ -20,7 +21,7 @@ internal sealed class Business
     private const string Identifier="[a-z][a-z0-9_]{0,62}";
     private const string Tool="[a-z][a-z0-9_]{0,63}";
     private const string Scope=Service+@"\.[a-z]+";
-    private static readonly string[] Reserved="generic gateway delegation entry cleanup routes nginx route policies kustomization postgrest edge constructor".Split();
+    private static readonly string[] Reserved="generic gateway delegation entry cleanup routes nginx route policies kustomization postgrest psql edge constructor".Split();
     private static void Match(string text,string pattern) =>
         Require(Regex.IsMatch(text,@"\A"+pattern+@"\z",RegexOptions.CultureInvariant),"invalid registration identifier");
     private static void Fields(JsonObject obj,string fields) =>
@@ -34,45 +35,52 @@ internal sealed class Business
         var bytes=File.ReadAllBytes(file.FullName);
         if (trusted!=null) Require(Catalog.Hash(bytes)==trusted,"partner snapshot drift");
         var observed=Decode(new UTF8Encoding(false,true).GetString(bytes));
-        if (trusted==null)
+        if (pins!=null) Require(Catalog.Hash(bytes)==pins.Text(name+".json"),"unapproved SDK snapshot");
+        else if (trusted==null)
         {
             var expected=Read("catalog/business/baseline.v1.json").Obj("snapshots");
             if (expected.ContainsKey(name+".json")) Require(Digest(observed)==expected.Text(name+".json"),"snapshot drift");
-            if (name!="order") Require(JsonNode.DeepEquals(Approved(name+".v1"),observed),"projection drift");
+            Require(expected.ContainsKey(name+".json"),"unregistered SDK input");
         }
         return observed;
     }
 
-    internal Business(string profile,string evidence)
+    internal Business(string profile,string evidence,JsonObject? registrationFile=null)
     {
-        Require(profile is "inventory-only" or "business" or "partners","invalid profile");
         directory=evidence;
-        var standalone=profile=="inventory-only";
-        var input=Approved(standalone ? "inventory-only":"services").AsObject();
-        Fields(input,"contracts releases data");
-        if (standalone)
+        JsonObject input;
+        if (registrationFile!=null)
         {
-            foreach (var item in Snapshot("discovery").AsArray())
-            {
-                var name=item!.Text("name");
-                Require(name is "describe_table" or "list_tables" or "list_views","unexpected discovery tool");
-                contracts.Add("generic__"+name,item!.DeepClone());
-                direct.Add(ObjOf(new {tool="generic__"+name,resource="public",operation="metadata",scopes=new[]{Entry}}));
-            }
-            Require(direct.Count==3,"incomplete discovery profile");
+            Fields(registrationFile,"snapshots isolation registration");
+            pins=registrationFile.Obj("snapshots");
+            input=registrationFile.Obj("registration");
         }
         else
         {
-            FrozenProfile.Check(directory);
-            foreach (var item in Read("catalog/phase2-readonly.json").Items("tools").Where(t=>t.Text("service")=="generic"))
-                contracts.Add(item.Text("publicName"),item["sdk"]!.DeepClone());
-            direct=Read(Frozen+"delegation.json")["direct"]!.AsArray();
-            tables=Read(Frozen+"generic.json").Obj("tables");
+            Require(profile is "inventory-only" or "business" or "partners","invalid profile");
+            input=Approved(profile=="inventory-only" ? "inventory-only":"services").AsObject();
         }
+        Fields(input,"contracts releases data");
+        foreach (var item in Snapshot("discovery").AsArray())
+        {
+            var name=item!.Text("name");
+            Require(name is "describe_table" or "list_tables" or "list_views","unexpected discovery tool");
+            contracts.Add("generic__"+name,item!.DeepClone());
+            direct.Add(ObjOf(new {tool="generic__"+name,resource="public",operation="metadata",scopes=new[]{Entry}}));
+        }
+        Require(direct.Count==3,"incomplete discovery profile");
         releaseId=Resources(input.Obj("data"));
         Observation.VerifySources();
-        var isolation=Approved("isolation-services").AsObject();
+        var isolation=registrationFile?.Obj("isolation") ?? Approved("isolation-services").AsObject();
         foreach (var registration in input.Items("contracts")) Register(registration,isolation,false);
+        if (pins!=null)
+        {
+            var expected=input.Obj("data").Items("resources").Select(r=>r.Text("snapshot"))
+                .Concat(registrations.Keys).Append("discovery").Select(n=>n+".json").ToArray();
+            Distinct(expected);
+            Require(pins.Select(p=>p.Key).ToHashSet().SetEquals(expected) &&
+                isolation.Select(p=>p.Key).ToHashSet().SetEquals(registrations.Keys),"unexpected registration evidence");
+        }
         sequence=input;
         if (profile=="partners")
         {
@@ -86,14 +94,19 @@ internal sealed class Business
     private string Resources(JsonObject data)
     {
         Fields(data,"profile resources");
-        var file=data.Text("profile");
-        Match(file,@"[a-z][a-z0-9.-]{0,70}\.json");
-        var profile=Read("catalog/"+file);
+        JsonObject profile;
+        if (pins!=null) profile=data.Obj("profile");
+        else
+        {
+            var file=data.Text("profile");
+            Match(file,@"[a-z][a-z0-9.-]{0,70}\.json");
+            profile=Read("catalog/"+file);
+        }
         Fields(profile,"releaseId tables views");
         Match(profile.Text("releaseId"),@"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}");
         var resources=data.Items("resources").ToArray();
-        Distinct(resources.Select(r=>r.Text("table")).ToArray());
-        Distinct(resources.Select(r=>r.Text("snapshot")).ToArray());
+        if (resources.Length>0) Distinct(resources.Select(r=>r.Text("table")).ToArray());
+        if (resources.Length>0) Distinct(resources.Select(r=>r.Text("snapshot")).ToArray());
         Require(profile.Obj("views").Count==0 && resources.Length==profile.Obj("tables").Count,"incomplete resource registration");
         foreach (var item in resources)
         {
@@ -106,7 +119,7 @@ internal sealed class Business
             var export=item.Text("export");
             Match(read,Scope);
             Match(export,Scope);
-            Distinct([Entry,read,export]);
+            Require(read!=export || read==Entry,"read and export scopes must differ");
             var resource=profile.Obj("tables").Obj(table);
             Fields(resource,"columns metadataScopes operations");
             var columns=Strings(resource["columns"]!);
@@ -118,7 +131,21 @@ internal sealed class Business
             Require(columns.Contains("id") && visible.Contains(Entry) && visible.Contains(read),"missing key or metadata permission");
             metadata.Add(table,resource["metadataScopes"]!.DeepClone());
             var operations=new JsonObject();
-            foreach (var observed in Snapshot(item.Text("snapshot")).AsArray())
+            var evidence=Snapshot(item.Text("snapshot"));
+            var rows=evidence as JsonArray;
+            if (rows==null)
+            {
+                rows=new JsonArray();
+                foreach (var sdk in evidence.Items("tools"))
+                {
+                    var binding=evidence.Obj("authorization").Obj(sdk.Text("name"));
+                    if (binding.Text("operation")=="metadata") continue;
+                    Require(binding.Text("resource")=="public."+table,"unexpected SDK resource");
+                    rows.Add(ObjOf(new {operation=binding.Text("operation"),sdk}));
+                }
+            }
+            Require(rows.Count>0,"empty resource");
+            foreach (var observed in rows)
             {
                 var op=observed!.Text("operation");
                 Require(op is "row.get" or "row.list" or "row.count" or "row.export","invalid read operation");
@@ -254,17 +281,6 @@ internal sealed class Business
             services.Add("generic",Entry);
             Manifests.Route(files,services,tools,scopes);
             Manifests.Render(files,names,pairs,isolation,images);
-            foreach (var script in new[]{"discover.mjs","oauth.mjs","relay.mjs","Start-WorkBuddy.ps1"})
-            {
-                var source=Source("tools/workbuddy/"+script);
-                if (script is "relay.mjs" or "Start-WorkBuddy.ps1")
-                {
-                    const string path="../../catalog/releases/phase2-readonly-v1/workbuddy.json";
-                    Require(source.Contains(path) && source.Contains("'phase2-readonly-v1'"),"desktop package template drift");
-                    source=source.Replace(path,"./workbuddy.json").Replace("'phase2-readonly-v1'","'"+id+"'");
-                }
-                files.Add(script,source);
-            }
             files.Add("manifest.json",Pretty(new {releaseId=id,sha256=files.ToDictionary(p=>p.Key,p=>Sha(p.Value))}));
             yield return new(revision,files);
         }

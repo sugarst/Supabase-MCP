@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 $calls = [System.Collections.Generic.List[string]]::new()
 function kubectl {
     if ($args -contains 'get') {
-        return '{"metadata":{"resourceVersion":"12"},"spec":{"template":{"spec":{"containers":[{"name":"generic"},{"name":"order"}]}}}}'
+        return '{"metadata":{"name":"generic","namespace":"test","resourceVersion":"12"},"spec":{"selector":{"matchLabels":{"app":"generic"}},"template":{"spec":{"containers":[{"name":"generic"},{"name":"edge"}]}}}}'
     }
     if ($args -notcontains 'patch' -or $args -notcontains '--dry-run=server') {
         throw 'Expected a single literal --dry-run=server argument.'
@@ -13,7 +13,7 @@ function kubectl {
     $json = $args[1 + [array]::IndexOf($args, '-p')]
     $patch = $json | ConvertFrom-Json
     $hosts = $patch.spec.template.spec.containers
-    if (($hosts.name -join ',') -ne 'generic,order') { throw 'Unexpected patch targets' }
+    if (($hosts.name -join ',') -ne 'generic') { throw 'Unexpected patch targets' }
     foreach ($hostConfig in $hosts) {
         $flag, $target = $hostConfig.env
         if ($flag.name -ne 'Telemetry__Enabled' -or $target.name -ne 'OTEL_EXPORTER_OTLP_ENDPOINT') {
@@ -24,11 +24,11 @@ function kubectl {
     return $json
 }
 $tool = Join-Path $PSScriptRoot '../../deploy/k3s/Set-McpTelemetry.ps1'
-$off = @(& $tool -Kubeconfig 'offline' -Disable)
-$on = @(& $tool -Kubeconfig 'offline' -Endpoint 'http://collector:4317')
-if ($calls.Count -ne 2 -or $off.Count -ne 2 -or $on.Count -ne 2 -or
+$off = @(& $tool -Kubeconfig 'offline' -Deployment generic -Namespace test -Disable)
+$on = @(& $tool -Kubeconfig 'offline' -Deployment generic -Namespace test -Endpoint 'http://collector:4317')
+if ($calls.Count -ne 2 -or $off.Count -ne 1 -or $on.Count -ne 1 -or
     ($off | Where-Object { $_.Enabled -ne 'false' -or $_.Endpoint }) -or
     ($on | Where-Object { $_.Enabled -ne 'true' -or $_.Endpoint -ne 'http://collector:4317' })) {
     throw 'Unexpected telemetry configuration'
 }
-'PASS both hosts, telemetry on/off, dry-run by default'
+'PASS single workload, telemetry on/off, dry-run by default'

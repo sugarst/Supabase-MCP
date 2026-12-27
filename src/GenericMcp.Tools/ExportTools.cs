@@ -57,7 +57,6 @@ public sealed class ExportTools(
         return await guard.RunAsync(
             toolName: "export_table_csv",
             principal,
-            parameters: $"table={tableName}, limit={effectiveLimit}",
             rateLimited: true,
             action: async innerCt =>
             {

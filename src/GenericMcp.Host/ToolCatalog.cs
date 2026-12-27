@@ -20,11 +20,14 @@ internal sealed class ToolCatalog
     internal ReadCatalog? Profile { get; }
     internal IWriteAdapter? Adapter { get; }
 
-    internal ToolCatalog(FeatureOptions features, ReadCatalog? profile, IEnumerable<Type> generatedTypes)
+    internal ToolCatalog(FeatureOptions features, ReadCatalog? profile, IEnumerable<Type> generatedTypes, IWriteAdapter? adapter = null)
     {
         Features = features;
         Profile = profile;
-        Adapter = profile == null ? BuildProfile.Select(features) : null;
+        if (adapter != null && (profile != null || !features.Extended || !features.Crud.Write ||
+            features.WriteAdapter != adapter.Id || features.WritePolicyVersion <= 0))
+            throw new InvalidOperationException("Invalid explicit write adapter.");
+        Adapter = adapter;
         Add(typeof(DiscoveryTools), nameof(DiscoveryTools.ListTables), "metadata.tables");
         Add(typeof(DiscoveryTools), nameof(DiscoveryTools.ListViews), "metadata.views");
         Add(typeof(DiscoveryTools), nameof(DiscoveryTools.DescribeTable), "metadata.describe");

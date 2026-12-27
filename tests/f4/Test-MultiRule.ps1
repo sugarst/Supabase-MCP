@@ -5,13 +5,14 @@ $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 $Box=(New-Item -ItemType Directory $Box).FullName
 $env:MCP_BUSINESS_FEED=(Resolve-Path $Feed).Path
+Copy-Item "$PSScriptRoot/../../global.json" $Box
 $env:DOTNET_CLI_HOME=$Box
 $env:NUGET_PACKAGES="$Box/cache"
 $env:MCP_CATALOG_OUTPUT="$Box/baseline"
 & "$PSScriptRoot/New-MultiRuleSample.ps1" -Source $Source -Destination "$Box/consumer"
 Push-Location "$Box/consumer"
 try {
-    dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.2 --tool-path "$Box/tools" --source $env:MCP_BUSINESS_FEED
+    dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.3 --tool-path "$Box/tools" --source $env:MCP_BUSINESS_FEED
     git init -q
     git config user.name 'Dual fixture'
     git config user.email 'dual@example.invalid'
@@ -23,7 +24,7 @@ try {
     dotnet test -c Release --no-restore -warnaserror
     $rule='Partner_stock_seen.Domain/Policy.cs'
     $peer='Partner_order_seen.Domain/Policy.cs'
-    $task=@{specVersion='1.1';taskId='TEST-1';changeClass='R';base=(git rev-parse HEAD);service='partner'
+    $task=@{specVersion='1.2';taskId='TEST-1';changeClass='R';base=(git rev-parse HEAD);service='partner'
         tool='partner__stock_seen';snapshot=(Get-FileHash "$Box/baseline/partner.json").Hash.ToLowerInvariant()
         allowedFiles=@($rule);capabilities=@(@{target='get_stock_items';from='itemId';to='id';maxCalls=1})}
     function Test-RuleDecision([hashtable]$Overrides, [int]$Expected, [string]$Reason) {
@@ -35,8 +36,10 @@ try {
         $code=$LASTEXITCODE
         $PSNativeCommandUseErrorActionPreference=$true
         $report=$output | ConvertFrom-Json
+        # Unsupported task versions are blocked before reading the candidate repository.
+        $expectedCommit = if ($Expected -ne 3) { git rev-parse HEAD }
         if ($code -ne $Expected -or $report.code -ne $Expected -or $report.reason -notmatch $Reason -or
-            $report.taskHash -ne (Get-FileHash "$Box/task.json").Hash -or $report.commit -ne (git rev-parse HEAD)) {
+            $report.taskHash -ne (Get-FileHash "$Box/task.json").Hash -or $report.commit -ne $expectedCommit) {
             throw "Unexpected decision $output"
         }
         Write-Output "PASS $Reason"
@@ -48,7 +51,8 @@ try {
     Test-RuleDecision @{allowedFiles=@($rule,$peer)} 2 'AI001'
     Test-RuleDecision @{tool='partner__order_seen'} 2 'AI006'
     Test-RuleDecision @{tool='partner__unknown'} 2 'AI006'
-    Test-RuleDecision @{specVersion='1.0'} 2 'AI001'
+    Test-RuleDecision @{specVersion='1.0'} 3 'AI007'
+    Test-RuleDecision @{specVersion='1.1'} 3 'AI007'
     Test-RuleDecision @{snapshot=('0'*64)} 2 'AI004'
     Add-Content $peer '// sibling'
     git commit -qam 'Edit sibling'

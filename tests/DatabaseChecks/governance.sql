@@ -1,5 +1,5 @@
--- Run on both the new schema and an upgraded DB. No deployment credentials or user data.
-select verify(not has_function_privilege('mcp_delegation_runtime','mcp_identity.apply_v3(text,jsonb)','execute')
+-- Run after the fresh installation. No deployment credentials or user data.
+select verify(not has_function_privilege('mcp_delegation_runtime','mcp_identity.dispatch_revocation(text,jsonb)','execute')
     and not has_function_privilege('mcp_readonly','mcp_private.publish_catalog(jsonb)','execute')
     and not has_function_privilege('mcp_catalog_publisher','mcp_private.set_catalog_block(text,text,text,boolean,text,bigint)','execute')
     and not has_table_privilege('mcp_delegation_runtime','mcp_private.catalog_heads','select')
@@ -38,12 +38,12 @@ create function pg_temp.payload(n text,gen int,rev int) returns jsonb language s
         'generation',1,'call',true)
 $$;
 set role mcp_delegation_runtime;
-select verify(mcp_identity.apply('issue',pg_temp.payload('legacy',1,1)-'environment') is null,'no legacy issuer');
-select verify(mcp_identity.apply('issue',pg_temp.payload('old',1,1))='true','issued before block');
-select verify(mcp_identity.apply('issue',pg_temp.payload('flight',1,1))='true','issued before consume');
-select verify(mcp_identity.apply('consume',pg_temp.payload('flight',1,1))='true','single consume');
-select verify(mcp_identity.apply('consume',pg_temp.payload('flight',1,1)) is null,'duplicate denied');
-select verify(mcp_identity.apply('live',pg_temp.payload('flight',1,1))='true','live before block');
+select verify(mcp_identity.apply_guarded('issue',pg_temp.payload('legacy',1,1)-'environment') is null,'no legacy issuer');
+select verify(mcp_identity.apply_guarded('issue',pg_temp.payload('old',1,1))='true','issued before block');
+select verify(mcp_identity.apply_guarded('issue',pg_temp.payload('flight',1,1))='true','issued before consume');
+select verify(mcp_identity.apply_guarded('consume',pg_temp.payload('flight',1,1))='true','single consume');
+select verify(mcp_identity.apply_guarded('consume',pg_temp.payload('flight',1,1)) is null,'duplicate denied');
+select verify(mcp_identity.apply_guarded('live',pg_temp.payload('flight',1,1))='true','live before block');
 reset role;
 set role mcp_catalog_operator;
 select verify(mcp_private.set_catalog_block('fixture','service','inventory',true,'EM-1',1)=2,'block');
@@ -53,8 +53,8 @@ do $$ begin
 exception when raise_exception then if sqlerrm<>'Stale catalog generation' then raise; end if; end $$;
 reset role;
 set role mcp_delegation_runtime;
-select verify(mcp_identity.apply('live',pg_temp.payload('flight',1,1)) is null,'blocked after consume');
-select verify(mcp_identity.apply('consume',pg_temp.payload('old',1,1)) is null,'blocked before consume');
+select verify(mcp_identity.apply_guarded('live',pg_temp.payload('flight',1,1)) is null,'blocked after consume');
+select verify(mcp_identity.apply_guarded('consume',pg_temp.payload('old',1,1)) is null,'blocked before consume');
 reset role;
 set role mcp_catalog_operator;
 select verify(mcp_private.set_catalog_block('fixture','subject',repeat('c',64),true,'EM-2',2)=3,'subject blocked');
@@ -80,9 +80,9 @@ set role mcp_catalog_operator;
 select verify(mcp_private.set_catalog_block('fixture','service','inventory',false,'RESTORE-1',5)=6,'unblock');
 reset role;
 set role mcp_delegation_runtime;
-select verify(mcp_identity.apply('consume',pg_temp.payload('old',6,3)) is null,'old grant cannot be relabeled');
-select verify(mcp_identity.apply('issue',pg_temp.payload('new',6,3))='true','fresh issuance');
-select verify(mcp_identity.apply('consume',pg_temp.payload('new',6,3))='true','fresh grant after rollback');
+select verify(mcp_identity.apply_guarded('consume',pg_temp.payload('old',6,3)) is null,'old grant cannot be relabeled');
+select verify(mcp_identity.apply_guarded('issue',pg_temp.payload('new',6,3))='true','fresh issuance');
+select verify(mcp_identity.apply_guarded('consume',pg_temp.payload('new',6,3))='true','fresh grant after rollback');
 reset role;
 select verify((select consumed_at is null from mcp_identity.grants where digest='old'),'denied grant untouched');
 select verify((select count(*)=3 from mcp_private.catalog_blocks),'block history retained');

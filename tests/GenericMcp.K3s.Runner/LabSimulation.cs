@@ -52,7 +52,7 @@ internal sealed class LabSimulation(string sourceRoot=".") : ILabTarget
     private bool rolledBack,restored,restricted;
     private readonly HashSet<string> certificates=new();
     private string? profile,gateway;
-    private bool provider,upgrade,guard,fixtures,restarted,checkedPods;
+    private bool provider,guard,fixtures,restarted,checkedPods;
     private string[] sequence=[];
     private string ReadSource(string path)=>Source(Path.Combine(sourceRoot,path));
     internal bool Cleaned { get; private set; }
@@ -141,7 +141,7 @@ internal sealed class LabSimulation(string sourceRoot=".") : ILabTarget
                 break;
             case "migrate":
                 Require(ready.Contains("db") && migrations.Count<sequence.Length && sequence[migrations.Count]==name &&
-                    (profile is "m3" or "m4" ? provider : !name.EndsWith("/017_binding_recovery.sql") || upgrade) &&
+                    provider &&
                     migrations.Add(name) && Sha(ReadSource(name))==data!.Text("sha256"),"migration drift");
                 break;
             case "database-check":
@@ -173,7 +173,7 @@ internal sealed class LabSimulation(string sourceRoot=".") : ILabTarget
                         pods.Add(ObjOf(new {metadata=new {name=app+"-"+i,@namespace=ns,labels=new {app}},
                             spec=new {containers=names.Select(n=>new {name=n})},
                             status=new {containerStatuses=names.Select(n=>new {name=n,ready=true,
-                                imageID=data!.Text(n switch {"gateway"=>"router","client" or "relay"=>"adapter",_=>n})})}}));
+                                imageID=data!.Text(LabEvidence.ImageKey(n))})}}));
                 }
                 LabEvidence.Runtime(pods,data!,ns);
                 checkedPods=true;
@@ -201,7 +201,7 @@ internal sealed class LabSimulation(string sourceRoot=".") : ILabTarget
                 Require(verification.Count==0 && probes.SetEquals(profile switch {
                     "m3"=>["m2-client","m3-browser"], "m4"=>["m2-client","m4-client","m3-browser"],
                     _=>[profile+"-client"] }) && (!probes.Contains("m3-browser") || restored) &&
-                    (probes.Contains("m0-client") || checks.SetEquals(["empty","upgrade","governed"])),"incomplete simulation");
+                    (probes.Contains("m0-client") || checks.SetEquals(["inventory","extension","nonempty","governed"])),"incomplete simulation");
                 break;
             case "certificate":
                 Require(name is "db-tls" or "api-tls" or "generic-tls" or "order-tls" or "gateway-tls" or
@@ -213,22 +213,16 @@ internal sealed class LabSimulation(string sourceRoot=".") : ILabTarget
                 break;
             case "guard":
                 Require(name==profile && migrations.Count==sequence.Length && resources.ContainsKey("realm") &&
-                    data!["required"]!.GetValue<bool>()==(profile!="m0") &&
+                    data!["required"]!.GetValue<bool>() &&
                     data["patEnabled"]!.GetValue<bool>()==(profile is "m2" or "m3" or "m4"),"guard drift");
                 guard=true;
                 break;
             case "provider":
-                Require(profile is "m3" or "m4" && !provider && migrations.Count==0 && name=="tests/DatabaseChecks/provider.sql" &&
+                Require(!provider && migrations.Count==0 && name=="tests/DatabaseChecks/provider.sql" &&
                     Sha(ReadSource(name).Split("create function public.verify")[0])==data!.Text("sha256"),"provider drift");
                 provider=true;
                 break;
             case "fixture":
-                if (name=="upgrade-bindings")
-                {
-                    Require(sequence[migrations.Count].EndsWith("/017_binding_recovery.sql"),"incorrect upgrade fixture order");
-                    upgrade=true;
-                }
-                else
                 {
                     Require(name=="two-users-four-orders" && ready.Contains("gateway") && !restricted,"unexpected fixture");
                     fixtures=true;
@@ -239,7 +233,6 @@ internal sealed class LabSimulation(string sourceRoot=".") : ILabTarget
                 {
                     "empty-database"=>ready.Contains("db") && migrations.Count==0 && !provider,
                     "read-only-orders"=>provider && sequence.Length==migrations.Count,
-                    "upgrade-preserves-healthy-sessions"=>upgrade && sequence.Length==migrations.Count,
                     "revocation-preserved"=>restarted && ready.Contains("delegation"),
                     "disabled-and-oauth-available"=>ready.Contains("delegation") && rolledBack && !restored,
                     "restored"=>ready.Contains("delegation") && restored,
@@ -249,7 +242,7 @@ internal sealed class LabSimulation(string sourceRoot=".") : ILabTarget
                 break;
             default: throw new InvalidDataException("unknown simulation action");
         }
-        trace.Add(ObjOf(new {phase=op.Phase,action=op.Action,target=name,seconds=op.Seconds,sha256=data==null?null:Digest(data)}));
+        trace.Add(ObjOf(new {phase=op.Phase,action=op.Action,target=name,seconds=op.Seconds,sha256=Digest(data)}));
         return Task.CompletedTask;
     }
 

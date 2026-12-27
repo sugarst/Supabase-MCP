@@ -10,7 +10,7 @@ while (root != null && !File.Exists(Path.Combine(root.FullName, "GenericMcp.slnx
 if (root == null) throw new InvalidOperationException("Run from the source checkout.");
 var bin = Environment.GetEnvironmentVariable("MCP_PG_BIN") ?? throw new InvalidOperationException("Set MCP_PG_BIN.");
 var migration = Path.Combine(root.FullName, "docs", "migrations");
-foreach (var scenario in new[] { "inventory", "extension", "upgrade", "governed" })
+foreach (var scenario in new[] { "inventory", "extension", "governed", "nonempty" })
 {
     var temp = Directory.CreateTempSubdirectory("mcp-db-");
     var data = Path.Combine(temp.FullName, "pgdata");
@@ -67,76 +67,46 @@ foreach (var scenario in new[] { "inventory", "extension", "upgrade", "governed"
 
         const string tests = "../../tests/DatabaseChecks/";
         await Sql(tests + "provider.sql");
-        if (scenario == "governed")
+        if (scenario == "nonempty")
         {
-            foreach (var line in File.ReadLines(Path.Combine(migration, "platform", "install.sql")))
-                if (line.StartsWith(@"\ir ", StringComparison.Ordinal) && !line.EndsWith("/024_identity_guard.sql", StringComparison.Ordinal) &&
-                    !line.EndsWith("/025_personal_tokens.sql", StringComparison.Ordinal) &&
-                    !line.EndsWith("/026_portal_sessions.sql", StringComparison.Ordinal) &&
-                    !line.EndsWith("/027_delegation_reservations.sql", StringComparison.Ordinal))
-                    await Sql(Path.Combine("platform", line[4..].Trim()));
-            await Sql(tests + "governance.sql");
-            await Sql("024_identity_guard.sql");
-            await Sql("025_personal_tokens.sql");
-            await Sql("026_portal_sessions.sql");
-            await Sql("027_delegation_reservations.sql");
-            await Sql(tests + "after-governed.sql");
-            await Sql(tests + "personal-tokens.sql");
-            await Sql(tests + "portal.sql");
-            Console.WriteLine("PASS identity cutover with pre-existing catalog, blocks and pending grant");
+            await using var marker = new NpgsqlCommand("create table public.existing(id int)", db);
+            await marker.ExecuteNonQueryAsync();
+            try
+            {
+                await Sql("platform/install.sql");
+                throw new InvalidOperationException("Nonempty database accepted.");
+            }
+            catch (PostgresException e) when (e.SqlState=="P0001" && e.MessageText=="Expected an empty application database") { }
+            await using var untouched = new NpgsqlCommand("select to_regnamespace('mcp_identity') is null and not exists(select from pg_roles where rolname='mcp_readonly')", db);
+            if (await untouched.ExecuteScalarAsync() is not true) throw new InvalidOperationException("Partial installation.");
+            Console.WriteLine("PASS rejected nonempty database before installation");
             continue;
         }
-        if (scenario == "upgrade")
+        await Sql("platform/install.sql");
+        await Sql(tests + "empty.sql");
+        if (scenario == "inventory")
         {
-            foreach (var file in new[] { "001_exposed_tables", "002_readonly_role", "003_rls_policies",
-                "005_read_only_launch", "optional/006_select_rows", "optional/007_order_writes", "009_tool_rbac",
-                "010_audit_events", "011_audit_lifecycle", "012_identity_bindings", "013_delegation_sessions",
-                "014_delegation_grants", "015_delegation_lifecycle", "optional/016_atomic_order_writes",
-                "017_binding_recovery", "018_workload_audit", "optional/019_order_receipt",
-                "020_identity_upgrade", "021_workload_tools" })
-            {
-                if (file == "001_exposed_tables") await Sql(tests + "historical-table.sql");
-                await Sql(file + ".sql");
-            }
-            await Sql(tests + "before-upgrade.sql");
-            await Sql("022_platform_upgrade.sql");
-            await Sql("023_catalog_governance.sql");
-            await Sql("024_identity_guard.sql");
-            await Sql("025_personal_tokens.sql");
-            await Sql("026_portal_sessions.sql");
-            await Sql("027_delegation_reservations.sql");
-            await Sql(tests + "after-upgrade.sql");
+            await Sql("../../samples/InventoryMcp/database/stock-read.sql");
+            await Sql(tests + "inventory.sql");
+            await PlatformCheck.Run(db, connection, root.FullName);
         }
-        else
+        if (scenario == "extension")
         {
-            await Sql("platform/install.sql");
-            await Sql(tests + "empty.sql");
-            if (scenario == "inventory")
-            {
-                await Sql("../../samples/InventoryMcp/database/stock-read.sql");
-                await Sql(tests + "inventory.sql");
-                await PlatformCheck.Run(db, connection, root.FullName);
-            }
-            else
-            {
-                await Sql("../../samples/OrderExtension/database/order-read.sql");
-                await Sql("../../samples/OrderExtension/database/order-permissions.sql");
-                await Sql("optional/016_atomic_order_writes.sql");
-                await Sql("optional/019_order_receipt.sql");
-            }
-        }
-        if (scenario != "inventory")
-        {
-            await Sql("../../samples/OrderExtension/database/order-reconciliation.sql");
+            await Sql("../../tests/fixtures/orders/database/order-read.sql");
+            await Sql("../../tests/GenericMcp.Tests/read_only_migration_regression.sql");
+            await Sql("../../tests/fixtures/orders/database/order-permissions.sql");
+            await Sql("../../tests/fixtures/orders/database/atomic-writes.sql");
+            await Sql("../../tests/fixtures/orders/database/receipt.sql");
+            await Sql("../../tests/fixtures/orders/database/order-reconciliation.sql");
             await Sql(tests + "writes.sql");
             await Sql(tests + "reconciliation.sql");
             await AuditCheck.Run(db, connection);
         }
+        await Sql(tests + "governance.sql");
         await Sql(tests + "identity-guard.sql");
         await Sql(tests + "personal-tokens.sql");
         await Sql(tests + "portal.sql");
         await Sql(tests + "audit.sql");
-        await Sql(tests + "governance.sql");
         await GovernanceCheck.Run(db, connection);
         if (scenario == "inventory" && Environment.GetEnvironmentVariable("MCP_CATALOG_OUTPUT") is { Length: > 0 } output)
             await DeliveryCheck.Run(db, connection, output);

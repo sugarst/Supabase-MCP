@@ -1,8 +1,9 @@
 # PowerShell 7. Run after pack, from the repository root. Never update tracked third party hashes.
-param([ValidateSet('OrderMcp','InventoryMcp')] [string]$Solution = 'OrderMcp')
+param([ValidateSet('OrderMcp','InventoryMcp')] [string]$Solution = 'OrderMcp',
+      [string]$Feed = "$PSScriptRoot/../../artifacts/phase2/feed")
 $ErrorActionPreference = 'Stop'
 # Candidate-only path. Shipped consumers use the immutable feed + --locked-mode directly.
-$env:MCP_BUSINESS_FEED = (Resolve-Path artifacts/phase2/feed).Path
+$env:MCP_BUSINESS_FEED = (Resolve-Path $Feed).Path
 $hashes = @{}
 foreach ($project in "$Solution.Domain","$Solution.Host","$Solution.Tests") {
     $dir = Join-Path "samples/$Solution" $project

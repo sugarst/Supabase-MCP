@@ -1,5 +1,7 @@
 # 第二阶段增强 · k3s 隔离验证与交付
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
 **.NET 候选版已在隔离环境分开验证只读与可选写入。** 本轮证据见[功能闭环验收](第二阶段增强-功能闭环验收.md)。下方保留前次[性能基线](第二阶段增强-30分钟压测报告.md)，本轮未开展性能或长稳测试。另见[增强方案](第二阶段增强-轻量化微服务架构与生产化治理方案.md)和[现网接入方式](access.md)。
 
 ## 实际运行边界
@@ -9,7 +11,7 @@
 | [Delegation](../src/GenericMcp.Delegation.Host/Program.cs) | .NET 10，两个副本。内省、绑定、按需换票、一次性兑换、共享配额、封装 Supabase 用户凭据 | 8081 HTTPS 接收可信入口。8080 mTLS 只接收网关的 `/generic` 与登记业务的 `/mcp` |
 | [Gateway](../deploy/k3s/phase2/route.yaml) | 独立的 Agent Router 及 Envoy，工具前缀、目录、JWT 和授权。模板默认单副本 | 8443 仅委托可调用。回环端口 1980、1981 代理到兑换端与订单服务 |
 | [Generic](../deploy/k3s/phase2/generic.yaml) | 两个副本。AuthServer、工具 RBAC、白名单、RLS、审计及仅监听回环的 PostgREST | 8443 仅接收委托数据调用。8444 默认仅允许 Order 上报，新增业务须显式配置证书、路径和审计登记 |
-| [Order](../deploy/k3s/phase2/order.yaml) | 单独部署，只验证业务令牌、调用获准工具和核对订单 | 网关访问 8443。通过 8444 的本服务代理以独立证书调用委托与审计。无数据库登录或 Supabase 用户凭据 |
+| [Order](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/phase2/order.yaml) | 单独部署，只验证业务令牌、调用获准工具和核对订单 | 网关访问 8443。通过 8444 的本服务代理以独立证书调用委托与审计。无数据库登录或 Supabase 用户凭据 |
 
 Supabase 继续负责 Auth、数据和行权限。委托只使用 Auth API 和私有身份状态。独立使用 Generic 的项目无需引入聚合网关、身份表或业务 MCP。本轮不需要 Dapr、消息总线、Redis 或新增常驻调度服务。
 
@@ -20,7 +22,7 @@ Supabase 继续负责 Auth、数据和行权限。委托只使用 Auth API 和�
 - `DELETE /session` 结束当前委托登录。`DELETE /link` 在当前登录已关联且有效时删除整个绑定，级联清除该绑定的所有登录、凭据及委托。两个接口均幂等。它们不会退出上游 IdP。客户端应在退出上游前操作，并明确提示全端解绑的影响。
 - 模板启用 `RENEW_SESSIONS=true`。切换模式会改变登录会话的索引方式。升级和回退时应让所有委托副本使用一致的开关，切换完成后重新登录并绑定。关闭续期时，会话最多持续 300 秒且受两端令牌寿命限制。开启续期时，同一签发者、主体、sid、客户端及资源才可继续，最长 8 小时、空闲 30 分钟，新 sid 重新登录。凭据临近到期时领取独占刷新权，按版本写回。刷新权悬挂超过 30 秒后再次访问会清除该登录，需要重新认证，禁止重复提交旧刷新令牌。
 - 内省要求活动状态、签发者、客户端、有效期、资源与交换客户端受众、`generic.read`。业务调用还需试点标志和独立 scope。调用阶段只为目标服务换票，初始化和发现保留目录所需授权。按请求保存最长 60 秒的加密委托，外部令牌随委托密文保存。数据库只用摘要查找。实际工具调用先原子消费，提交后复核内省、用户、会话、凭据版本与过期时间。失败后不重放。每个主体默认每分钟 60 次工具调用，实验为 300 次，429 单列。
-- [接入规则](../deploy/k3s/phase2/rules.json)按完整工具名唯一登记。同一服务可登记多个工具，使用同一工作负载密钥。目录发现每个服务只发一个票据，调用时按工具精确选取 scope 和策略。兑换时核对工作负载、用户、授权内的策略版本、指定目标和唯一参数。策略变更后旧授权失效。
+- [接入规则](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/phase2/rules.json)按完整工具名唯一登记。同一服务可登记多个工具，使用同一工作负载密钥。目录发现每个服务只发一个票据，调用时按工具精确选取 scope 和策略。兑换时核对工作负载、用户、授权内的策略版本、指定目标和唯一参数。策略变更后旧授权失效。
 
 ### 增加独立业务工具
 
@@ -41,14 +43,14 @@ Supabase 继续负责 Auth、数据和行权限。委托只使用 Auth API 和�
 
 ## 迁移与发布准备
 
-已有基础权限和 009、010、011 的环境，由受信迁移账户按顺序执行 [012](migrations/012_identity_bindings.sql)、[013](migrations/013_delegation_sessions.sql)、[014](migrations/014_delegation_grants.sql)、[015](migrations/015_delegation_lifecycle.sql)、[017](migrations/017_binding_recovery.sql)、[018](migrations/018_workload_audit.sql)、[020](migrations/020_identity_upgrade.sql)、[021](migrations/021_workload_tools.sql)、[022](migrations/022_platform_upgrade.sql)、[023](migrations/023_catalog_governance.sql)、[024](migrations/024_identity_guard.sql)、[025](migrations/025_personal_tokens.sql)、[026](migrations/026_portal_sessions.sql) 和 [027](migrations/027_delegation_reservations.sql)，各一次。027 协调跨副本签发与刷新。先安装迁移，排空旧签发实例，再启用新版。026 安装短期登录态与单次回调存储，启用前请核对 [M3 试点步骤](MCP-统一认证-M3-开发者门户.md)。025 安装个人令牌对象，默认关闭接入，详见 [M2 部署与验证](MCP-统一认证-M2-个人访问令牌.md)。024 安装身份撤权对象，强制切换步骤见 [M1 身份状态与撤权](MCP-统一认证-M1-身份状态与撤权.md)。023 安装发布与撤权治理，在首次受控切换前保留未激活状态。激活会拒绝旧版无代次委托，请先按[交付指南](Generic-MCP-交付与治理.md)完成预检。022 关闭新增登记的默认暴露并收紧审计对账，旧登记保持原值。全新空库改用[平台基线](Generic-MCP-数据库基线与写入扩展.md)。021 将业务登记主键改为服务与工具的组合，沿用 018 的逐对登记检查，并移除 010 在活动表与归档表上的订单专用约束。已有 015 的环境从 017 开始。只读不需要 016 和 019。需要写入的项目另行核对[可选迁移与回执](MRTR-写操作确认流程.md)，按 016、019 的顺序执行尚未应用的版本。真实 Supabase 禁止执行实验种子、创建合成角色或覆盖已有用户。
+已有基础权限和 009、010、011 的环境，由受信迁移账户按顺序执行 [012](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/012_identity_bindings.sql)、[013](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/013_delegation_sessions.sql)、[014](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/014_delegation_grants.sql)、[015](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/015_delegation_lifecycle.sql)、[017](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/017_binding_recovery.sql)、[018](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/018_workload_audit.sql)、[020](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/020_identity_upgrade.sql)、[021](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/021_workload_tools.sql)、[022](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/022_platform_upgrade.sql)、[023](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/023_catalog_governance.sql)、[024](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/024_identity_guard.sql)、[025](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/025_personal_tokens.sql)、[026](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/026_portal_sessions.sql) 和 [027](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/027_delegation_reservations.sql)，各一次。027 协调跨副本签发与刷新。先安装迁移，排空旧签发实例，再启用新版。026 安装短期登录态与单次回调存储，启用前请核对 [M3 试点步骤](MCP-统一认证-M3-开发者门户.md)。025 安装个人令牌对象，默认关闭接入，详见 [M2 部署与验证](MCP-统一认证-M2-个人访问令牌.md)。024 安装身份撤权对象，强制切换步骤见 [M1 身份状态与撤权](MCP-统一认证-M1-身份状态与撤权.md)。023 安装发布与撤权治理，在首次受控切换前保留未激活状态。激活会拒绝旧版无代次委托，请先按[交付指南](Generic-MCP-交付与治理.md)完成预检。022 关闭新增登记的默认暴露并收紧审计对账，旧登记保持原值。全新空库改用[平台基线](Generic-MCP-数据库基线与写入扩展.md)。021 将业务登记主键改为服务与工具的组合，沿用 018 的逐对登记检查，并移除 010 在活动表与归档表上的订单专用约束。已有 015 的环境从 017 开始。只读不需要 016 和 019。需要写入的项目另行核对[可选迁移与回执](MRTR-写操作确认流程.md)，按 016、019 的顺序执行尚未应用的版本。真实 Supabase 禁止执行实验种子、创建合成角色或覆盖已有用户。
 
 升级到使用 `authorized_session` 的版本前，先停止受影响的委托写入，备份身份库，确认没有运行中的刷新，再执行 020。仅 017/018 无法处理新会话查询，新版就绪探针会拒绝流量。020 保留有效会话，清除旧版无开始时间的刷新会话及其凭据、委托，记录 `refresh_abandoned`。在无有效会话的隔离库中，以运行时身份执行 `select mcp_identity.apply('keys','{"ids":[]}');` 应为真，`select to_regclass('mcp_identity.read_revocations');` 应非空。带存量会话时用已预载密钥的副本检查 `/healthz` 返回 204，并用真实登录复查目录、撤销及恢复。
 
 本地暂停读取由受信管理员按外部主体的 `principal` 登记到 `mcp_identity.read_revocations`。新请求、签发和兑换末次检查均拒绝，退出与解绑仍可用。删除该主体的暂停记录允许尚有效的会话恢复。不要给运行时账号直接读写表权限。审计归档角色可手动调用 `mcp_identity.purge_binding_events()`，每批最多清理 500 条超过 180 天的事件。应用回退保留增量表，旧版不检查 `authorized_session`，存在暂停记录时须先阻断入口，禁止直接还原旧版流量。
 
 1. `mcp_identity` 不加入 PostgREST 暴露列表。分别给独立登录授予 `mcp_delegation_runtime` 和 `mcp_delegation_maintenance`，前者仅执行 `apply`，后者仅执行 `cleanup`。身份登录不需要业务数据权限。应用连接强制 `SSL Mode=VerifyFull`，连接池每副本最多 8。维护函数分批清除过期会话、委托和旧计数，持久绑定保留。
-2. [Kustomize 基础清单](../deploy/k3s/phase2/kustomization.yaml)不创建公网路由。使用环境 overlay 替换占位镜像为可用的非 root 固定摘要，更新 `route.yaml` 的 issuer、resource 和公有 JWKS。该文件给独立路由器读取，禁止作为集群 CRD 应用。补充当前命名空间可信 `app=entry` 入口和到指定数据库、IdP、Auth、可选 OTLP 的最小出站规则。模板只放行内部依赖及 DNS，缺少 overlay 时外部依赖不可达。
+2. [Kustomize 基础清单](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/phase2/kustomization.yaml)不创建公网路由。使用环境 overlay 替换占位镜像为可用的非 root 固定摘要，更新 `route.yaml` 的 issuer、resource 和公有 JWKS。该文件给独立路由器读取，禁止作为集群 CRD 应用。补充当前命名空间可信 `app=entry` 入口和到指定数据库、IdP、Auth、可选 OTLP 的最小出站规则。模板只放行内部依赖及 DNS，缺少 overlay 时外部依赖不可达。
 3. 每个工作负载提供独立 `<服务名>-tls`，含 `tls.crt`、`tls.key`、`ca.crt`。使用工作负载专用信任根，客户端和服务端用途匹配，证书 CN 与 DNS SAN 为短服务名。按依赖补足出站信任链。限制写入 Secret 和工作负载标签的权限。
 4. [维护 CronJob](../deploy/k3s/phase2/cleanup.yaml)默认暂停，需准备 `maintenance-env` 的 libpq 连接变量、`identity-db-ca` 的 `ca.crt`、受限网络策略和 psql 镜像，再启用每两分钟清理。过期拒绝不依赖清理任务。
 5. 通过密钥托管系统提供下表配置。先让所有副本识别新旧两把密钥，再切换写入密钥，等旧会话、委托过期并清理后退役旧密钥。配置随进程启动加载。`/healthz` 检查状态库权限和有效会话凭据的密钥标识，不能证明所有密文可解密或上游可用。发布前另用加密样本验证。
@@ -65,7 +67,7 @@ Supabase 继续负责 Auth、数据和行权限。委托只使用 Auth API 和�
 
 在仓库根目录使用 .NET 10、Node 24、Python 3.12 或 3.13（PyYAML、cryptography）、kubectl 及单文件 `KUBECONFIG`。确保目标集群执行 NetworkPolicy、有独立命名空间和临时配额，能调度 950m CPU 请求与 3300 MiB 内存请求。脚本限制 19 个 Pod，内存上限合计 5800 MiB。禁止以 Python 优化模式运行，以免跳过断言。
 
-[实验脚本](../tests/k3s/lab.py)使用现有批准的镜像，无本地 Docker、宿主机挂载、对外监听或镜像推送。先在被忽略的 `artifacts/p2lab/images.json` 准备下列键到镜像引用的 JSON 字典，不得包含密码。实际部署时优先固定摘要。
+[实验脚本](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/lab.py)使用现有批准的镜像，无本地 Docker、宿主机挂载、对外监听或镜像推送。先在被忽略的 `artifacts/p2lab/images.json` 准备下列键到镜像引用的 JSON 字典，不得包含密码。实际部署时优先固定摘要。
 
 | 键 | 镜像要求 |
 | --- | --- |
@@ -161,7 +163,7 @@ foreach ($stage in @("smoke", "30m")) {
 | M3 | 19 个模板对象通过服务端 dry-run。首次仅限制入站时客户端仍能连通内部 TCP 端口，补充客户端出站限制后复测，委托内部端、Generic 数据和审计、网关、订单、数据库共 6 个端口均无法直连。Order 单独滚动重启及回退前后其他三个服务的 Pod UID 集合不变。新增 `review__visible` 后试点目录从 8 增至 9，允许本人订单、拒绝跨用户读取，移除后回到 8。公共服务无需为该工具修改代码，网关和委托需加载新配置 |
 | M4 | 试点与普通用户分别 8 和 7 项工具。RLS 只返回本人订单，状态匹配及不匹配、伪造头、缓存工具越权调用、写入拒绝、Order 与 Generic 审计关联均通过。委托、网关分别滚动重启后原会话仍可读取 |
 | M5 | 权限故障注入时委托返回 503，恢复后原登录继续。IdP 不可用和证书名称不匹配均拒绝返回业务数据，恢复后可读取。隔离 HTTPS 接收器收到 2 次触发和 2 次恢复，未测试正式告警平台。数据库配额、最小权限 TLS 清理任务及定时调度通过。短测结果见[压测报告](第二阶段增强-30分钟压测报告.md)，8 小时和 24 小时长稳未完成，未测试跨节点容灾 |
-| M6 | 隔离库应用[可选 016](migrations/optional/016_atomic_order_writes.sql)。两轮 MRTR 新增、修改、删除、取消、篡改与重放拒绝、版本冲突及 3 条操作回执关联审计通过。修改和删除在第一轮读取 RLS 下可见的行版本，签名绑定短期 `xmin`，DML 再校验。确认消费、DML 和回执在同一事务内。受权 DBA 可按 `order_operations.operation_id = audit_events.confirmation_ref` 对账。跨新确认的业务幂等与用户自助查询未提供，保持正式写入关闭 |
+| M6 | 隔离库应用[可选 016](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/optional/016_atomic_order_writes.sql)。两轮 MRTR 新增、修改、删除、取消、篡改与重放拒绝、版本冲突及 3 条操作回执关联审计通过。修改和删除在第一轮读取 RLS 下可见的行版本，签名绑定短期 `xmin`，DML 再校验。确认消费、DML 和回执在同一事务内。受权 DBA 可按 `order_operations.operation_id = audit_events.confirmation_ref` 对账。跨新确认的业务幂等与用户自助查询未提供，保持正式写入关闭 |
 | M7 | 除集群内协议脚本外，独立 MCP Inspector CLI 2.20.0 经回环隧道验证试点与普通用户 8/7 项目录、本人订单和试点核对成功。两者均为合成身份。未使用 WorkBuddy 桌面端、正式路由或真实用户 |
 
 ### 网关定向切换

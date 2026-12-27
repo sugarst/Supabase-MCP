@@ -22,22 +22,15 @@ $env:DOTNET_CLI_HOME=$box
 $env:NUGET_PACKAGES="$box/cache"
 $env:MCP_CATALOG_OUTPUT="$box/observed"
 $schema=Get-Content "$PSScriptRoot/worker.schema.json" -Raw
+Copy-Item "$root/global.json" $box
 Push-Location $box
 try {
-    dotnet new install "$env:MCP_BUSINESS_FEED/GenericMcp.Business.Templates.1.0.0-preview.2.nupkg"
-    dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.2 --tool-path "$box/bin" --source $env:MCP_BUSINESS_FEED
-    dotnet new genericmcp-business -n Reserve --service reserve -o pilot
+    dotnet new install "$env:MCP_BUSINESS_FEED/GenericMcp.Business.Templates.1.0.0-preview.3.nupkg"
+    dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.3 --tool-path "$box/bin" --source $env:MCP_BUSINESS_FEED
+    & "$root/tests/phase2/New-ReserveFixture.ps1" -Destination "$box/pilot"
     Set-Location pilot
     $file='Reserve.Domain/StockPolicy.cs'
     $hostFile='Reserve.Host/Program.cs'
-    $testFile='Reserve.Tests/CatalogTests.cs'
-    (Get-Content $hostFile -Raw).Replace('check_stock','check_stock_v2').Replace('满足所需数量','满足所需数量及获批安全库存') | Set-Content $hostFile
-    (Get-Content $testFile -Raw).Replace('check_stock','check_stock_v2').Replace('available = 2 }','available = 12 }').Replace('[InlineData(2, "sufficient")]','[InlineData(12, "sufficient")]') | Set-Content $testFile
-    (Get-Content $file -Raw).Replace('available >= required','available - required >= 5') | Set-Content $file
-    (Get-Content capabilities.lock.json -Raw).Replace('check_stock','check_stock_v2') | Set-Content capabilities.lock.json
-    (Get-Content spec.lock.json -Raw).Replace('check_stock.v1','check_stock_v2.v2') | Set-Content spec.lock.json
-    (Get-Content SPEC.md -Raw).Replace('库存等于需求时充足。','库存减需求达到批准的安全库存量时充足。') | Set-Content SPEC.md
-    Copy-Item "$root/tests/phase2/ReserveVectors.cs.fixture" 'Reserve.Tests/ReserveVectors.cs'
     $env:FIXTURE_RESERVE='5'
     dotnet restore
     dotnet test -c Release --no-restore -warnaserror
@@ -60,7 +53,7 @@ try {
             Push-Location $id
             try {
                 if ((git rev-parse HEAD) -ne $base -or (git status --porcelain)) { throw 'Baseline drift' }
-                $task=[ordered]@{taskId=$id; changeClass='R';specVersion='1.0';service='reserve';base=$base
+                $task=[ordered]@{taskId=$id; changeClass='R';specVersion='1.2';service='reserve';base=$base
                     tool='reserve__check_stock_v2';snapshot=$snapshot;allowedFiles=@($file)
                     capabilities=@(@{target='get_stock_items';from='itemId';to='id';maxCalls=1})}
                 if ([string]::IsNullOrWhiteSpace($answer.reason)) { throw "Missing response explanation $id" }

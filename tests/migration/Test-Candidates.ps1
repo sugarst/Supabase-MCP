@@ -11,15 +11,15 @@ $box=[IO.Directory]::CreateTempSubdirectory('mcp-candidates-')
 Push-Location $root
 try {
     $cat=Join-Path $root 'tools/GenericMcp.Catalog/bin/Release/net10.0/GenericMcp.Catalog.dll'
-    $legacy=$box.CreateSubdirectory('legacy').FullName
+    $replay=$box.CreateSubdirectory('replay').FullName
     $candidate=$box.CreateSubdirectory('candidate').FullName
     foreach ($key in 'generic','generic-extended','inventory','stock','order','delegation','discovery','partner') {
-        foreach ($dest in $legacy,$candidate) {
+        foreach ($dest in $replay,$candidate) {
             Copy-Item -LiteralPath "$inputDir/$key.json" -Destination $dest
         }
     }
     $images=@{}
-    foreach ($key in 'generic','gateway','delegation','postgrest','edge','order','inventory','partner') {
+    foreach ($key in 'generic','gateway','delegation','postgrest','psql','edge','order','inventory','partner') {
         $hash=[Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("offline-rehearsal/$key"))
         $images[$key]='sha256:'+([Convert]::ToHexString($hash)).ToLowerInvariant()
     }
@@ -30,11 +30,11 @@ try {
         foreach ($name in 'business','inventory-only','partners') {
             $options=@()
             if ($name -ne 'business') { $options+= "--$name" }
-            $env:MCP_CATALOG_OUTPUT=$legacy
-            node tools/GenericMcp.Catalog/business.mjs @options
+            $env:MCP_CATALOG_OUTPUT=$replay
+            dotnet $cat business @options
             $env:MCP_CATALOG_OUTPUT=$candidate
             dotnet $cat business @options
-            $before="$legacy/$name$suffix"
+            $before="$replay/$name$suffix"
             $after="$candidate/$name$suffix"
             function Get-BundleHashes([string]$Path) {
                 foreach ($file in (Get-ChildItem -LiteralPath $Path -Recurse -File)) {
@@ -52,7 +52,7 @@ try {
         $a=[System.Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText($First))
         $b=[System.Text.Json.Nodes.JsonNode]::Parse([IO.File]::ReadAllText($Second))
         if ($Plan) {
-            foreach ($pair in @(@($a,$legacy),@($b,$candidate))) {
+            foreach ($pair in @(@($a,$replay),@($b,$candidate))) {
                 $archive=$pair[0]['archive']
                 $relative=[IO.Path]::GetRelativePath($pair[1],$archive['directory'].ToString())
                 if ($relative -notmatch '^(business|partners)-trial[/\\]r[0-9]+$') { throw 'Unexpected archive path' }
@@ -62,27 +62,27 @@ try {
         if (![System.Text.Json.Nodes.JsonNode]::DeepEquals($a,$b)) { throw "Plan drift: $Second" }
     }
 
-    # Use the same immutable bundle and request for both delivery CLIs.
+    # Use the same immutable bundle and request for both replays.
     $env:MCP_CATALOG_OUTPUT=$candidate
     $request=Join-Path $box.FullName 'request.json'
     $decision=Join-Path $box.FullName 'approval.json'
     $proposal=@{profile='business';directory="$candidate/business-pinned/r1";revision=1
         previous=$null;environment='offline';visibility=@{stock_items=$true}}
     $proposal | ConvertTo-Json | Set-Content $request
-    node tools/GenericMcp.Catalog/delivery.mjs plan $request | Set-Content "$legacy/plan.json"
+    dotnet $cat plan $request | Set-Content "$replay/plan.json"
     dotnet $cat plan $request | Set-Content "$candidate/plan.json"
-    Assert-JsonEqual "$legacy/plan.json" "$candidate/plan.json"
+    Assert-JsonEqual "$replay/plan.json" "$candidate/plan.json"
     $plan=Get-Content "$candidate/plan.json" -Raw | ConvertFrom-Json
     @{planSha256=$plan.planSha256;businessApproval='fixture/one';dataApproval='fixture/two'} |
         ConvertTo-Json | Set-Content $decision
     if (!$plan.dirty) {
-        $sql=node tools/GenericMcp.Catalog/delivery.mjs activation $request $decision
+        $sql=dotnet $cat activation $request $decision
         $transaction=dotnet $cat activation $request $decision
         if (($sql -join [char]10) -cne ($transaction -join [char]10)) { throw 'Activation SQL drift' }
     }
-    $env:MCP_CATALOG_OUTPUT=$legacy
-    node tools/GenericMcp.Catalog/rehearse.mjs
-    $review=(Get-Item "$legacy/rehearsal-*/review.json").FullName
+    $env:MCP_CATALOG_OUTPUT=$replay
+    dotnet $cat rehearse
+    $review=(Get-Item "$replay/rehearsal-*/review.json").FullName
     $env:MCP_CATALOG_OUTPUT=$candidate
     dotnet $cat rehearse "$candidate/review"
     Assert-JsonEqual $review "$candidate/review/review.json"
@@ -91,7 +91,7 @@ try {
     $refs=@{}
     $proofs=@{}
     $sdk=@{}
-    foreach ($name in 'generic','delegation','router','edge','postgrest','order','inventory','partner','a','b') {
+    foreach ($name in 'generic','delegation','router','edge','postgrest','db','order','inventory','partner','a','b') {
         $id=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($name))).ToLowerInvariant()
         $base[$name]="registry.example.invalid/lab/$name@sha256:$id"
         $refs[$name]=$base[$name]
@@ -103,17 +103,17 @@ try {
     $commit=git rev-parse HEAD
     foreach ($profile in 'business','partners') {
         $inputs=@{images=$base;refs=$refs;proofs=$proofs;locks=$sdk;owner=$owner}
-        foreach ($dest in $legacy,$candidate) {
+        foreach ($dest in $replay,$candidate) {
             $trial=New-Item -ItemType Directory -Path "$dest/$profile-trial"
             foreach ($key in $inputs.Keys) {
                 $inputs[$key] | ConvertTo-Json -Depth 10 | Set-Content "$trial/$key.json" -Encoding utf8NoBOM
             }
         }
-        $env:MCP_CATALOG_OUTPUT=$legacy
-        node tests/k3s/governed-release.mjs "$legacy/$profile-trial" $commit $profile
+        $env:MCP_CATALOG_OUTPUT=$replay
+        dotnet $cat governed "$replay/$profile-trial" $commit $profile
         $env:MCP_CATALOG_OUTPUT=$candidate
         dotnet $cat governed "$candidate/$profile-trial" $commit $profile
-        $expected=@(Get-ChildItem "$legacy/$profile-trial/plan-*.json" -File)
+        $expected=@(Get-ChildItem "$replay/$profile-trial/plan-*.json" -File)
         if (!$expected.Count -or $expected.Count -ne @(Get-ChildItem "$candidate/$profile-trial/plan-*.json" -File).Count) { throw 'Missing plan' }
         foreach ($file in $expected) {
             Assert-JsonEqual $file.FullName "$candidate/$profile-trial/$($file.Name)" -Plan
@@ -144,7 +144,7 @@ try {
         throw 'Expected a shell without Git repository overrides'
     }
     $fixture=$box.CreateSubdirectory('drift').FullName
-    foreach ($dir in 'catalog','deploy/k3s/phase2','deploy/k3s/business','tools/workbuddy') {
+    foreach ($dir in 'catalog','deploy/k3s/phase2','deploy/k3s/business') {
         $null=[IO.Directory]::CreateDirectory("$fixture/$dir")
         if ($dir -eq 'catalog') {
             Copy-Item "$root/catalog/business" "$fixture/catalog" -Recurse

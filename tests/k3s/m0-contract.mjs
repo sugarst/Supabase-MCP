@@ -10,11 +10,10 @@ export function validateM0(m) {
         if (m[name] !== value) throw Error('unexpected-' + name);
     }
     const statuses = {supabaseUserAfterLogout:[403], supabaseRefreshAfterLogout:[400,401,403],
-        supabaseFirstStatus:[403], oldAccessAfterEnable:[true,false], oldMcpAfterEnable:[200,403]};
+        supabaseFirstStatus:[403], oldAccessAfterEnable:[true,false], oldMcpAfterEnable:[403]};
     for (const [name, allowed] of Object.entries(statuses)) {
         if (!allowed.includes(m[name])) throw Error('unexpected-' + name);
     }
-    if (!m.oldAccessAfterEnable && m.oldMcpAfterEnable === 200) throw Error('inconsistent-recovery');
     const times = ['keycloakDeniedMs','supabaseDeniedMs','suspensionProbeMs','disabledProbeMs'];
     for (const name of times) {
         if (!Number.isSafeInteger(m[name]) || m[name] < 0 || m[name] > 5000) throw Error('invalid-latency');
@@ -22,5 +21,5 @@ export function validateM0(m) {
     if (Object.keys(m).length !== Object.keys(expected).length + Object.keys(statuses).length + times.length) {
         throw Error('unexpected-fields');
     }
-    return m.oldAccessAfterEnable ? 'platform-revocation-required' : 'no-reactivation-observed';
+    return m.oldAccessAfterEnable ? 'provider-restored-platform-denied' : 'no-reactivation-observed';
 }

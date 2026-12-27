@@ -109,5 +109,5 @@ public sealed class ReadDispatch(IHttpContextAccessor accessor, IHttpClientFacto
 public static partial class WorkloadHost
 {
     public static void Run<T>(WebApplicationBuilder builder, ReadSuite suite) where T : class
-        => Start(builder, suite.Identity, suite.Register<T>, null, suite);
+        => Start(builder, suite.Identity, suite.Register<T>, suite);
 }

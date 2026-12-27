@@ -45,7 +45,7 @@ internal static class DelegationEndpoint
         var service = app.Services.GetRequiredService<Delegation>();
         var auth = app.Services.GetRequiredService<Identity>();
         var http = app.Services.GetRequiredService<IHttpClientFactory>();
-        var signer = cfg.SignGateway ? app.Services.GetRequiredService<GatewayTokens>() : null;
+        var signer = app.Services.GetRequiredService<GatewayTokens>();
         return async context =>
         {
             var begin = Stopwatch.GetTimestamp();
@@ -64,7 +64,7 @@ internal static class DelegationEndpoint
             {
                 if (!redeem && req.Method == "GET" && req.Path == "/healthz")
                 {
-                    if (cfg.Guarded) Require(app.Services.GetRequiredService<IdentityGuard>().Ready, 503);
+                    Require(app.Services.GetRequiredService<IIdentityGuard>().Ready, 503);
                     var vault = app.Services.GetRequiredService<Vault>();
                     await app.Services.GetRequiredService<State>().Check("keys", new { ids = vault.KeyIds }, ct, 503);
                     if (cfg.Personal)
@@ -201,7 +201,6 @@ internal static class DelegationEndpoint
                         (personal.Session, personal.Data, personal.AccountId);
                     reservedSession = session.Id;
                     directorySubject = accountId;
-                    if (cfg.Guarded)
                     {
                         var store = app.Services.GetRequiredService<State>();
                         recheck = async (upstream, cancel) =>
@@ -225,17 +224,17 @@ internal static class DelegationEndpoint
                             if (req.Headers.TryGetValue(key, out var values)) message.Headers.TryAddWithoutValidation(key, values.ToArray());
                     if (req.Method == "POST")
                         decision = await service.Issue(req, message, body, user, token, session, data, accountId, reservation!.Value, ct);
-                    message.Headers.Authorization = new("Bearer", signer == null ? token : signer.Issue(user, decision, auth.Now));
+                    message.Headers.Authorization = new("Bearer", signer.Issue(user, decision, auth.Now));
                 }
                 using var timing = new Instrumentation.Timing(redeem ? "generic" : "gateway");
                 using var client = http.CreateClient("upstream");
                 using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
-                if (signer != null && !redeem && response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                if (!redeem && response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
                     throw new Rejected(502);
                 res.StatusCode = (int)response.StatusCode;
                 res.ContentType = response.Content.Headers.ContentType?.ToString();
                 foreach (var key in new[] { "mcp-session-id", "mcp-protocol-version", "www-authenticate", "retry-after", "cache-control" })
-                    if ((personal == null || key != "mcp-session-id") && (signer == null || key != "www-authenticate")
+                    if ((personal == null || key != "mcp-session-id") && key != "www-authenticate"
                         && response.Headers.TryGetValues(key, out var v))
                         res.Headers[key] = v.ToArray();
                 if (personal != null)
@@ -249,11 +248,10 @@ internal static class DelegationEndpoint
                     else if (response.StatusCode == System.Net.HttpStatusCode.NotFound && !initializing)
                         await runtime!.Drop(personal, handle, ct);
                 }
-                if (!redeem && cfg.Enforce && body.Text("method") == "tools/list")
+                if (!redeem && body.Text("method") == "tools/list")
                 {
                     if (!response.IsSuccessStatusCode) return;
                     var filtered = await CatalogResponse.Filter(response.Content, body, decision!, ct);
-                    if (cfg.Governed)
                     {
                         var authz = app.Services.GetRequiredService<ReleaseAuthorization>();
                         var latest = await authz.CurrentStatus(directorySubject!, ct);

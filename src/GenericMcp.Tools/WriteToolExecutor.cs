@@ -89,7 +89,7 @@ public sealed class WriteToolExecutor(
         }
 
         if (requestState is null)
-            await guard.RunAsync(toolName + ".confirm", principal, tableName, true, CheckTableAsync, ct);
+            await guard.RunAsync(toolName + ".confirm", principal, true, CheckTableAsync, ct);
         else
             await CheckTableAsync(ct);
 
@@ -119,7 +119,6 @@ public sealed class WriteToolExecutor(
                 throw new InvalidOperationException("记录版本无效。");
             parameters = JsonSerializer.Serialize(new { parameters, revision });
         }
-        var auditFields = string.Join(",", arguments.Where(pair => pair.Value is not null).Select(pair => pair.Key));
 
         if (requestState is null)
         {
@@ -168,7 +167,6 @@ public sealed class WriteToolExecutor(
             return await RejectAsync(
                 principal,
                 toolName,
-                auditFields,
                 $"确认校验失败：{verdict.Reason}。",
                 ct);
         }
@@ -178,7 +176,6 @@ public sealed class WriteToolExecutor(
         return await guard.RunAsync(
             toolName,
             principal,
-            auditFields,
             rateLimited: true,
             action: async innerCt =>
             {
@@ -199,13 +196,11 @@ public sealed class WriteToolExecutor(
     private async Task<string> RejectAsync(
         AuthenticatedPrincipal principal,
         string toolName,
-        string summary,
         string reason,
         CancellationToken ct) =>
         await guard.RunAsync(
             toolName,
             principal,
-            summary,
             rateLimited: true,
             action: _ => Task.FromException<string>(new InvalidOperationException(reason)),
             ct: ct);

@@ -1,5 +1,4 @@
-using System.Collections.Concurrent;
-using System.Diagnostics.Metrics;
+
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
@@ -12,62 +11,27 @@ namespace GenericMcp.Delegation.Tests;
 public sealed partial class HttpContractTests
 {
     private static readonly object ListRequest = new { jsonrpc = "2.0", id = 9, method = "tools/list" };
-    private static MeterListener Observe(ConcurrentQueue<string> events)
-    {
-        var listener = new MeterListener();
-        listener.InstrumentPublished = (instrument, owner) =>
-        {
-            if (instrument.Meter.Name == Instrumentation.Name && instrument.Name == "mcp.delegation.policy.comparisons")
-                owner.EnableMeasurementEvents(instrument);
-        };
-        listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
-        {
-            var values = tags.ToArray().ToDictionary(t => t.Key, t => t.Value);
-            events.Enqueue(values.Count == 2 ? values["stage"] + "/" + values["outcome"] : "unexpected labels");
-        });
-        listener.Start();
-        return listener;
-    }
     private const string Page = """{"jsonrpc":"2.0","id":9,"result":{"tools":[{"name":"generic__list_orders"},{"name":"generic__get_orders"},{"name":"order__check_order"},{"name":"extra"}],"nextCursor":"abc"}}""";
 
     [Fact]
-    public async Task ShadowCannotGrantDenyOrBreakLegacyTraffic()
+    public async Task RejectShadowAndUnversionedPolicies()
     {
-        var events = new ConcurrentQueue<string>();
-        using var listener = Observe(events);
-        await using var f = await Start(mode:"shadow");
-        await Post(f, "/link", LinkBody, 204);
-        f.Capability = q => new(q.ReleaseId, [], []);
-        await Post(f, "/mcp", Call("generic__list_orders", new { }), 200);
-        Assert.Equal("data-only", await f.Redeem(Call("list_orders", new { }), "gateway"));
-        Assert.Null(f.LastContext);
-        Assert.Equal(2, f.Queries.Count);
-        f.Capability = _ => throw new HttpRequestException();
-        await Post(f, "/mcp", Call("generic__list_orders", new { }), 200);
-        await Post(f, "/mcp", Call("generic__not_registered", new { }), 403);
-        f.GatewayContent = () => new StringContent(Page, Encoding.UTF8, "application/json");
-        using var response = await f.Client.PostAsJsonAsync("/mcp", ListRequest, Ct);
-        Assert.Equal(Page, await response.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(5, f.Queries.Count);
-        Assert.Equal(["issue/narrower", "redeem/narrower", "issue/unavailable", "issue/unavailable",
-            "issue/unavailable"], events.ToArray());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Start(mode:"shadow"));
+        var policy = JsonSerializer.Deserialize<ReleasePolicy>(File.ReadAllText(ReleaseFile), ReleasePolicy.Json)!;
+        Assert.Throws<InvalidOperationException>(() => (policy with { Revision = 0 }).Validate());
     }
 
-    [Theory]
-    [InlineData("shadow")]
-    [InlineData("enforce")]
-    public async Task AllExistingReadsAndBusinessDependencyRemainUsable(string mode)
+    [Fact]
+    public async Task AllRegisteredReadsAndBusinessDependencyRemainUsable()
     {
-        var events = new ConcurrentQueue<string>();
-        using var listener = Observe(events);
-        await using var f = await Start(mode:mode);
+        await using var f = await Start();
         await Post(f, "/link", LinkBody, 204);
-        foreach (var name in Delegation.Reads)
+        foreach (var name in HttpFixture.Reads)
         {
             var arguments = new { };
             await Post(f, "/mcp", Call("generic__" + name, arguments), 200);
             Assert.Equal("data-only", await f.Redeem(Call(name, arguments), "gateway"));
-            Assert.Equal(mode == "enforce", f.LastContext != null);
+            Assert.NotNull(f.LastContext);
             if (f.LastContext != null) Assert.Contains("generic__" + name, f.LastContext.Tools);
         }
         var id = Guid.NewGuid();
@@ -75,10 +39,6 @@ public sealed partial class HttpContractTests
         Assert.Equal("data-only", await f.Redeem(Call("get_orders", new { id })));
         Assert.Equal(16, f.Queries.Count);
         Assert.Equal("nested", f.Queries.Last().Kind);
-        if (mode == "shadow")
-            Assert.Equal(Enumerable.Range(0, 8).SelectMany(_ => new[] { "issue/same", "redeem/same" }), events.ToArray());
-        else
-            Assert.Empty(events);
     }
 
     [Fact]
@@ -238,6 +198,29 @@ public sealed partial class HttpContractTests
         using var response = await f.Client.PostAsJsonAsync("/mcp", ListRequest, Ct);
         Assert.False(response.IsSuccessStatusCode);
         Assert.Empty(await response.Content.ReadAsStringAsync(Ct));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ApprovalCoversOriginalPolicyBytes(bool utf16)
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var text = File.ReadAllText(ReleaseFile);
+            File.WriteAllText(path, text, utf16 ? Encoding.Unicode : Encoding.UTF8);
+            Assert.Equal(text, File.ReadAllText(path));
+            var cfg = new ConfigurationBuilder().AddInMemoryCollection().Build();
+            cfg["CATALOG_MODE"] = "enforce";
+            cfg["CATALOG_FILE"] = path;
+            cfg["GENERIC"] = "https://generic:8445/mcp";
+            cfg["CAPABILITIES"] = "https://generic:8445/internal/capabilities";
+            cfg["CATALOG_SHA256"] = cfg["CATALOG_APPROVED_SHA256"] = Vault.Hash(text);
+            var error = Assert.Throws<InvalidOperationException>(() => ReleasePolicy.Load(cfg));
+            Assert.Equal("Catalog digest mismatch.", error.Message);
+        }
+        finally { File.Delete(path); }
     }
 
     [Fact]

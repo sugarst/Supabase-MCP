@@ -1,12 +1,12 @@
 #Requires -Version 7.4
-# Configure only the two .NET hosts. Both changes share one Pod template revision.
+# Preview or update one registered workload. Never patch the proxy or database sidecar.
 [CmdletBinding(DefaultParameterSetName='Off')]
 param(
     [Parameter(Mandatory)][string]$Kubeconfig,
     [Parameter(Mandatory, ParameterSetName='Off')][switch]$Disable,
     [Parameter(Mandatory, ParameterSetName='On')][uri]$Endpoint,
-    [string]$Namespace = 'supabase',
-    [string]$Deployment = 'mcp-pilot',
+    [Parameter(Mandatory)][ValidatePattern('^[a-z0-9][a-z0-9-]{0,62}$')][string]$Namespace,
+    [Parameter(Mandatory)][ValidatePattern('^[a-z][a-z0-9]{0,23}$')][string]$Deployment,
     [switch]$Apply
 )
 $ErrorActionPreference = 'Stop'
@@ -22,7 +22,11 @@ if ($enabled) {
 }
 $cluster = @('--kubeconfig', $Kubeconfig, '--namespace', $Namespace)
 $current = kubectl @cluster get deployment $Deployment -o json | ConvertFrom-Json
-$containers = foreach ($name in 'generic','order') {
+if (!$current.metadata.resourceVersion -or $current.metadata.name -cne $Deployment -or $current.metadata.namespace -cne $Namespace -or
+    $current.spec.selector.matchLabels.app -cne $Deployment -or $Deployment -in 'gateway','delegation','postgrest','edge') {
+    throw 'Unexpected workload identity.'
+}
+$containers = foreach ($name in @($Deployment)) {
     if ($name -notin $current.spec.template.spec.containers.name) {
         throw "Deployment is missing the $name container."
     }
@@ -41,7 +45,7 @@ $containers = foreach ($name in 'generic','order') {
 }
 $patch = @{
     metadata = @{ resourceVersion = $current.metadata.resourceVersion }
-    spec = @{ template = @{ spec = @{ containers = $containers } } }
+    spec = @{ template = @{ spec = @{ containers = @($containers) } } }
 } | ConvertTo-Json -Depth 10 -Compress
 if ($Apply) {
     $updated = kubectl @cluster patch deployment $Deployment --type=strategic -p $patch -o json | ConvertFrom-Json
@@ -49,7 +53,7 @@ if ($Apply) {
     $updated = kubectl @cluster patch deployment $Deployment --dry-run=server --type=strategic -p $patch -o json | ConvertFrom-Json
 }
 foreach ($container in $updated.spec.template.spec.containers) {
-    if ($container.name -in 'generic','order') {
+    if ($container.name -ceq $Deployment) {
         [pscustomobject]@{
             Container = $container.name
             Enabled = ($container.env | Where-Object name -eq 'Telemetry__Enabled').value

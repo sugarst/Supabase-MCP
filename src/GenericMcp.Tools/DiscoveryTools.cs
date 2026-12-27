@@ -36,7 +36,6 @@ public sealed class DiscoveryTools(
         return await guard.RunAsync(
             toolName: "list_tables",
             principal,
-            parameters: null,
             rateLimited: true,
             action: async innerCt =>
             {
@@ -66,7 +65,6 @@ public sealed class DiscoveryTools(
         return await guard.RunAsync(
             toolName: "describe_table",
             principal,
-            parameters: tableName,
             rateLimited: true,
             action: async innerCt =>
             {
@@ -90,7 +88,6 @@ public sealed class DiscoveryTools(
         return await guard.RunAsync(
             toolName: "list_views",
             principal,
-            parameters: null,
             rateLimited: true,
             action: async innerCt =>
             {

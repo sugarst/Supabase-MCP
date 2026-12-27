@@ -4,6 +4,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../GenericMcp.Integration.Runner/LabProcess.cs" Link="LabProcess.cs" />
     <InternalsVisibleTo Include="GenericMcp.K3s.Tests" />
     <ProjectReference Include="../../tools/GenericMcp.Governance/GenericMcp.Governance.csproj" />
     <ProjectReference Include="../../tools/GenericMcp.Catalog/GenericMcp.Catalog.csproj" />

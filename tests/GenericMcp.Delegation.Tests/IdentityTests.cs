@@ -29,9 +29,8 @@ public sealed class IdentityTests
             ["ISSUER"] = Issuer, ["RESOURCE"] = Resource, ["AUTH_URL"] = "https://auth.invalid",
             ["EXCHANGE_CLIENT"] = "exchange", ["EXCHANGE_SECRET"] = Guid.NewGuid().ToString(),
             ["WEB_CLIENT"] = "desktop", ["RENEW_SESSIONS"] = renew.ToString(),
-            ["RULES"] = """[{"service":"review","audience":"review-mcp","scope":"review.read","tool":"review__visible","from":"item","target":"get_orders"}]"""
+            ["GATEWAY_TOKEN_AUDIENCE"] = "https://router.invalid/mcp"
         }).Build();
-        if (discovery)
         {
             config["CATALOG_MODE"] = "enforce";
             config["CATALOG_FILE"] = HttpFixture.ReleaseFile;
@@ -39,17 +38,17 @@ public sealed class IdentityTests
             config["CATALOG_APPROVED_SHA256"] = config["CATALOG_SHA256"];
             config["GENERIC"] = "https://generic.invalid/mcp";
             config["CAPABILITIES"] = "https://generic.invalid/internal/capabilities";
-            config["OAUTH_DISCOVERY_ENABLED"] = "true";
+            config["OAUTH_DISCOVERY_ENABLED"] = discovery.ToString();
             config["OAUTH_ADDITIONAL_CLIENTS"] = "native";
             config["GATEWAY_TOKEN_AUDIENCE"] = "https://router.invalid/mcp";
         }
-        return new Identity(new Settings(config), new Stub(claims), TimeProvider.System);
+        return new Identity(new Settings(config), new Stub(claims), TimeProvider.System, new FixtureGuard());
     }
 
     private static object Claims(string sid = "session", bool active = true, string client = "desktop",
         string scope = "generic.read", long? exp = null, string[]? aud = null) => new
     {
-        active, iss = Issuer, azp = client, sub = "user", sid, scope,
+        active, mcp_auth_time = DateTimeOffset.UtcNow.ToUnixTimeSeconds(), iss = Issuer, azp = client, sub = "user", sid, scope,
         exp = exp ?? DateTimeOffset.UtcNow.AddMinutes(1).ToUnixTimeSeconds(), aud = aud ?? [Resource, "exchange"]
     };
 
@@ -61,7 +60,7 @@ public sealed class IdentityTests
         {
             Claims(active: false), Claims(exp: 1), Claims(client: "other"), Claims(sid: ""),
             Claims(scope: "generic.read.more"), Claims(aud: [Resource]),
-            Claims(aud: [Resource, "exchange", "review-mcp"])
+            Claims(aud: [Resource, "exchange", "order-mcp"])
         })
         {
             var service = Setup(true, () => payload);

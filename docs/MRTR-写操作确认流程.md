@@ -1,5 +1,7 @@
 # MRTR 写操作确认流程（已落地）
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
 > 目标：写操作（`insert_` / `update_` / `delete_`）在真正执行前必须由用户逐次确认，且确认结果
 > 与"这一次操作"强绑定（用户 + 工具 + 参数 + 租户），不能被篡改、重放或张冠李戴。
 >
@@ -121,7 +123,7 @@ curl -s -X POST http://localhost:5180/mcp -H 'Content-Type: application/json' \
 
 ## 9. 可选的原子写入和操作回执
 
-默认只读。已有 009、010 和订单写入基础迁移的环境，在单独审批后先应用 [016](migrations/optional/016_atomic_order_writes.sql)，再应用 [019](migrations/optional/019_order_receipt.sql)。第二阶段还需完成[身份和审计迁移](第二阶段增强-k3s隔离验证与交付.md)。需要持久审计、确认密钥、表级允许写、工具 RBAC、`Features__Crud__Write`、`Features__WriteAdapter=orders-v1` 和递增的 `Features__WritePolicyVersion`。新装及旧开关迁移见[写入扩展指南](Generic-MCP-数据库基线与写入扩展.md)。通过网关访问时还需 `ENABLE_MRTR`、工具目录与授权规则、试点写入身份和 `generic.write`。普通读者不能查询回执。
+默认只读。已有 009、010 和订单写入基础迁移的环境，在单独审批后先应用 [016](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/optional/016_atomic_order_writes.sql)，再应用 [019](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/optional/019_order_receipt.sql)。第二阶段还需完成[身份和审计迁移](第二阶段增强-k3s隔离验证与交付.md)。需要持久审计、确认密钥、表级允许写、工具 RBAC、`Features__Crud__Write`、`Features__WriteAdapter=orders-v1` 和递增的 `Features__WritePolicyVersion`。新装及旧开关迁移见[写入扩展指南](Generic-MCP-数据库基线与写入扩展.md)。通过网关访问时还需 `ENABLE_MRTR`、工具目录与授权规则、试点写入身份和 `generic.write`。普通读者不能查询回执。
 
 1. 在第一轮确认文本中取得 64 位大写十六进制操作号并保留到对账结束。它由本次确认的 nonce 派生，不能替代签名状态或用户确认。
 2. 确认消费、数据变更和回执写入在同一事务内。更新和删除还会核对第一轮看到的行版本。取消、参数变更、版本冲突或重放可能导致本次请求失败。
