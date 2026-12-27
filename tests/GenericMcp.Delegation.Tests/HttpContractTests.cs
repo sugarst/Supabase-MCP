@@ -45,6 +45,52 @@ public sealed partial class HttpContractTests
     }
 
     [Fact]
+    public async Task SharedStateDistinguishesSingleLogoutFromFullUnlink()
+    {
+        await using var a = await Start();
+        await using var b = await Start(previous: a);
+        await Post(a, "/link", LinkBody, 204);
+        await Post(b, "/mcp", Init, 200);
+        await Post(b, "/link", LinkBody, 409);
+        b.Sid = "second-login";
+        await Post(b, "/link", LinkBody, 204);
+        a.Sid = b.Sid;
+        using var logout = await a.Client.DeleteAsync("/session", Ct);
+        Assert.Equal(204, (int)logout.StatusCode);
+        await Post(b, "/mcp", Init, 403);
+        b.Sid = "login";
+        await Post(b, "/mcp", Init, 200);
+        await Post(a, "/link", LinkBody, 204);
+        using var unlink = await b.Client.DeleteAsync("/link", Ct);
+        Assert.Equal(204, (int)unlink.StatusCode);
+        await Post(a, "/mcp", Init, 403);
+        await Post(b, "/mcp", Init, 403);
+    }
+
+    [Theory]
+    [InlineData("refresh")]
+    [InlineData("account")]
+    public async Task LostRefreshResponseRequiresNewLink(string stage)
+    {
+        await using var f = await Start();
+        var now = DateTimeOffset.UtcNow;
+        f.Clock.Fixed = now;
+        f.DataLifetime = 80;
+        await Post(f, "/link", LinkBody, 204);
+        f.Clock.Fixed = now.AddSeconds(20);
+        if (stage == "refresh") f.OnRefresh = () => throw new HttpRequestException();
+        else f.OnAccount = () => throw new TaskCanceledException();
+        await Post(f, "/mcp", Init, 503);
+        f.OnRefresh = f.OnAccount = null;
+        await Post(f, "/mcp", Init, 403);
+        Assert.Equal(1, f.Refreshes);
+        Assert.Equal(0, f.Forwarded);
+        Assert.Equal(0, f.Reservations);
+        await Post(f, "/link", LinkBody, 204);
+        await Post(f, "/mcp", Init, 200);
+    }
+
+    [Fact]
     public async Task PublicHttpContract()
     {
         await using var f = await Start();

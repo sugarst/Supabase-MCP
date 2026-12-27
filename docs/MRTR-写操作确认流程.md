@@ -43,11 +43,13 @@
 - 确认表单是 **form elicitation**：客户端需展示 `message` 与 `confirm` 布尔项；`action=accept` 且
   `content.confirm=true` 才算确认（`confirm=false` / `decline` / `cancel` 均视为取消）。
 
-### 第二阶段隔离网关
+### 第二阶段隔离网关（历史验证）
+
+当前聚合入口只读。直接写入只在显式配置的隔离夹具中验证，见 [MRTR 及审计测试](../tests/GenericMcp.Tests/WriteToolExecutorTests.cs)和[聚合写入拒绝测试](../tests/GenericMcp.Delegation.Tests/HttpContractTests.cs)。以下为旧网关测试记录，不能用作当前启用写入的操作步骤。
 
 默认只读。[隔离验收](第二阶段增强-k3s隔离验证与交付.md)中的 `write-suite` 才追加写工具到精确的路由白名单并启用委托写开关。要求入口身份同时满足 `generic.read`、`generic.write`、`pilot=enabled`、`writer=enabled`，还须通过数据面的角色与 RLS。仅有写 scope 不足以获取写权限。
 
-[网关协议测试](../tests/p1/write.mjs) 先用 SDK 建立网关会话，再向 `/pilot/mcp` 发送两轮请求。保留前述元数据和当前用户的 Bearer，另带以下请求头。工具名前缀和请求体必须一致。
+[网关协议测试](https://github.com/sugarst/Supabase-MCP/blob/1822ebc/tests/p1/write.mjs) 先用 SDK 建立网关会话，再向 `/pilot/mcp` 发送两轮请求。保留前述元数据和当前用户的 Bearer，另带以下请求头。工具名前缀和请求体必须一致。
 
 ```http
 Mcp-Session-Id: <当前网关会话>

@@ -146,6 +146,79 @@ public sealed partial class HttpContractTests
     }
 
     [Fact]
+    public void SelectionSurvivesOnlyWhileTheApprovedToolAndResourceStayAvailable()
+    {
+        var policy = Business;
+        var resources = new[] { "public.orders", "public.stock_items" };
+        var live = new Decision(policy.Direct.Select(t => t.Tool).Concat(policy.Rules.Select(t => t.Tool))
+            .ToHashSet(StringComparer.Ordinal), resources, 2);
+        var available = TokenRight.Available(policy, live);
+        string[] names = ["inventory__check_stock", "order__check_order"];
+        var selected = available.Where(t => names.Contains(t.Name)).ToArray();
+        Assert.Equal(names, selected.Select(t => t.Name));
+        TokenRight.Validate(selected, available);
+        var restricted = TokenRight.Restrict(live, selected, null);
+        Assert.Equal(names, restricted.Tools.Order());
+        foreach (var right in selected)
+            Assert.Equal(right.Resources, TokenRight.Restrict(live, selected, right.Name).Resources);
+        foreach (var name in new[] { "generic__get_orders", "generic__export_orders_csv",
+                     "generic__get_stock_items", "generic__export_stock_items_csv" })
+            Assert.Empty(TokenRight.Restrict(live, selected, name).Tools);
+
+        var changed = live with { Epoch = 3, Resources = ["public.stock_items"] };
+        Assert.Equal("inventory__check_stock", Assert.Single(TokenRight.Restrict(changed, selected, null).Tools));
+        Assert.Throws<Rejected>(() => TokenRight.Validate(selected, TokenRight.Available(policy, changed)));
+        Assert.Contains("generic__get_orders", live.Tools);
+        var issue = new PersonalManagement.Issue("selection", Vault.Hash("revision-2"), selected);
+        issue.Validate(Vault.Hash("revision-2"));
+        Assert.Equal(409, Assert.Throws<Rejected>(() => (issue with { ReleaseDigest = null! }).Validate(null)).Status);
+        Assert.Equal(409, Assert.Throws<Rejected>(() => (issue with { ReleaseDigest = "" }).Validate("")).Status);
+        Assert.Equal(409, Assert.Throws<Rejected>(() => issue.Validate(Vault.Hash("revision-3"))).Status);
+        var renewal = issue with { ReleaseDigest = Vault.Hash("revision-3"), Tools = [selected[0]] };
+        renewal.Validate(Vault.Hash("revision-3"));
+        TokenRight.Validate(renewal.Tools, TokenRight.Available(policy, changed));
+    }
+
+    [Fact]
+    public async Task PartnerExitRevokesBothLookupsWithoutWithdrawingOtherServices()
+    {
+        await using var active = await Activate(review: true, twoRows: true);
+        var id = Guid.NewGuid();
+        var read = Call("get_orders", new { id });
+        var order = Call("review__order_seen", new { orderId = id });
+        var stock = Call("review__stock_seen", new { itemId = id });
+        await Post(active, "/mcp", Call("review__order_seen", new { itemId = id }), 400);
+        await Post(active, "/mcp", stock, 200);
+        await Denied(() => active.Redeem(read, "review"));
+        Assert.Equal("data-only", await active.Redeem(Call("get_stock_items", new { id }), "review"));
+        await Post(active, "/mcp", order, 200);
+        await using var retired = await Activate(4, active);
+        await Denied(() => retired.Redeem(read, "review"));
+        await Post(retired, "/mcp", order, 403);
+        await Post(retired, "/mcp", stock, 403);
+        await Post(retired, "/mcp", Call("generic__get_orders", new { id }), 200);
+        Assert.Equal("data-only", await retired.Redeem(read, "gateway"));
+        await Post(retired, "/mcp", Call("inventory__check_stock", new { itemId = id, quantity = 2 }), 200);
+        Assert.Equal("data-only", await retired.Redeem(Call("get_stock_items", new { id }), "inventory"));
+    }
+
+    [Fact]
+    public async Task TimedOutWorkloadReleasesReservationAndAllowsRecovery()
+    {
+        await using var f = await Activate();
+        var id = Guid.NewGuid();
+        var request = Call("order__check_order", new { orderId = id, expectedStatus = "paid" });
+        f.OnForward = _ => throw new TaskCanceledException();
+        await Post(f, "/mcp", request, 503);
+        Assert.Equal(0, f.Reservations);
+        f.OnForward = null;
+        await Post(f, "/mcp", Call("inventory__check_stock", new { itemId = id, quantity = 2 }), 200);
+        Assert.Equal("data-only", await f.Redeem(Call("get_stock_items", new { id }), "inventory"));
+        await Post(f, "/mcp", request, 200);
+        Assert.Equal("data-only", await f.Redeem(Call("get_orders", new { id })));
+    }
+
+    [Fact]
     public async Task RemovingOneServiceAndRollingBackNeverRevivesAnOldGrant()
     {
         await using var active = await Activate();

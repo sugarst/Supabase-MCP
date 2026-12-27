@@ -50,7 +50,12 @@ public sealed class LifecycleTests
             var approved=Check().Text("sha256");
             var registration=Check(approved).Obj("registry");
             Assert.Equal(units?2:1,registration.Items("registrations").Count());
-            Assert.Equal(12,registration.Items("releases").ElementAt(1).Number("revision"));
+            var releases=registration.Items("releases").ToArray();
+            Assert.Equal([1,12,77], releases.Select(r=>r.Number("revision")));
+            Assert.Equal(["order"], releases[0]["services"]!.AsArray().Select(s=>s!.ToString()));
+            var expected=registration.Items("registrations").Select(r=>r.Text("service")).Prepend("order");
+            Assert.Equal(expected.Order(), releases[1]["services"]!.AsArray().Select(s=>s!.ToString()).Order());
+            Assert.True(JsonNode.DeepEquals(releases[0]["services"],releases[2]["services"]));
             VerifyExport(box,approved);
             Assert.Throws<InvalidDataException>(()=>Check(new string('f',64)));
             input["revisions"]![1]=2;

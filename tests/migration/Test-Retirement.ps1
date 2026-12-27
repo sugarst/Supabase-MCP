@@ -35,7 +35,7 @@ try {
         'deploy/k3s/Provision.cs','deploy/docs/Release.cs','tests/phase1/Replay.cs'
     )
     foreach ($group in $inventory | Where-Object Stage -in 'P3','P4','P5') {
-        $base = if ($group.Target -match '\.(Tests|Runner)$') { 'tests' } else { 'tools' }
+        $base = if ($group.Target -match '(^|\.)(Tests|Runner)$') { 'tests' } else { 'tools' }
         $name = "GenericMcp.$($group.Target)"
         $targets += "$base/$name/$name.csproj"
     }
@@ -46,15 +46,19 @@ try {
     }
 
     # Inventory checks and the restricted-PATH probe name retired runtimes in refusal assertions only.
-    $retiredModules = @($legacy.Keys | Where-Object { $_ -match '^(tests/phase1/replay|tests/k3s/m[0-2]-contract(\.test)?)\.mjs$' })
-    if ($retiredModules.Count -ne 7) { throw 'Missing retired replay or metric module in inventory' }
-    $modulePattern = ($retiredModules | ForEach-Object { [regex]::Escape((Split-Path $_ -Leaf)) }) -join '|'
+    # Keep paths distinct: tests/p1/load.mjs remains a live SDK client and soak uses a local login module.
+    $retiredModules = @($legacy.Keys | Where-Object { $_ -match '^tests/.+\.mjs$' })
+    if ($retiredModules.Count -ne 34) { throw 'Review retired test modules in Inventory.csv' }
+    $modulePattern = ($retiredModules | ForEach-Object {
+        $name = Split-Path $_ -Leaf
+        if ($name -in 'load.mjs','login.mjs') { [regex]::Escape($_.Substring('tests/'.Length)).Replace('/', '[/\\]') }
+        else { '(?<![\w.-])' + [regex]::Escape($name) }
+    }) -join '|'
     $references = foreach ($file in $tracked) {
         if ($file -in 'tests/migration/Test-Retirement.ps1','tests/migration/Test-Baseline.ps1','tests/migration/Test-Offline.ps1' -or $file -in $pending) { continue }
         if ($file -notmatch '\.(cs|csproj|ps1|sh|cmd|props|targets|ya?ml|m?js|ts)$|(^|/)Dockerfile[^/]*$|(^|/)package\.json$|^README.*\.md$|^CONTRIBUTING\.md$|^deploy/[^/]+/README\.md$|^docs/access\.md$') { continue }
-        $matchesFound = Select-String -LiteralPath $file -Pattern '(?i)\bpython(3(\.\d+)?)?(\.exe)?\b|\.py\b|GenericMcp\.Catalog[/\\][\w.-]+\.mjs|npm.*GenericMcp\.Catalog|workbuddy[/\\](relay|discover)\.mjs'
+        $matchesFound = Select-String -LiteralPath $file -Pattern $modulePattern,'(?i)\bpython(3(\.\d+)?)?(\.exe)?\b|\.py\b|GenericMcp\.Catalog[/\\][\w.-]+\.mjs|npm.*GenericMcp\.Catalog|workbuddy[/\\](relay|discover)\.mjs'
         foreach ($hit in $matchesFound) { "$file#$($hit.LineNumber)" }
-        foreach ($hit in Select-String -LiteralPath $file -Pattern $modulePattern) { "$file#$($hit.LineNumber)" }
     }
     $references = @($references | Where-Object { $_ })
     Write-Output "Legacy files including package manifests: $($pending.Count). Potential active references: $($references.Count)."

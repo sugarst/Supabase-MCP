@@ -63,14 +63,14 @@ public class WriteToolExecutorTests
     }
 
     private static Harness Create(bool allowWrite = true, bool writeEnabled = true, bool exists = true,
-        VersionedGateway? gateway = null)
+        VersionedGateway? gateway = null, IDurableAuditSink? durable = null)
     {
         var audit = new CollectingAuditSink();
         gateway ??= new VersionedGateway();
         var features = new FeatureOptions { Extended = true, WriteAdapter = OrderWriteAdapter.Name };
         features.Crud.Write = writeEnabled;
         using var limiter = new ToolRateLimiter(Options.Create(new RateLimitOptions { Enabled = false }));
-        var guard = new ToolGuard(audit, limiter);
+        var guard = new ToolGuard(durable is null ? audit : durable, limiter);
         var time = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-22T00:00:00Z"));
         var confirmation = new ConfirmationService(
             new ConfirmationOptions { Secret = Secret, TtlSeconds = 180 }, time);
@@ -158,6 +158,21 @@ public class WriteToolExecutorTests
         Assert.Contains(OrderId.ToString(), elicit.Message, StringComparison.Ordinal);
         Assert.Contains("confirm", elicit.RequestedSchema!.Required!);
         Assert.IsType<ElicitRequestParams.BooleanSchema>(elicit.RequestedSchema.Properties!["confirm"]);
+    }
+
+    [Fact]
+    public async Task ConfirmedWriteCannotBypassFailedAuditIntent()
+    {
+        var sink = new AuditFailureTests.Sink(failIntent: true) { FailResult = false };
+        var h = Create(durable: sink);
+        var token = await FirstRoundToken(h);
+        Assert.DoesNotContain(sink.Events, e => e.Phase == "intent");
+        Task<string> Confirm() => h.Executor.ExecuteCoreAsync(true, token, Accept(), Principal(),
+            "orders", "delete_orders", Args(OrderId), TestContext.Current.CancellationToken);
+        await Assert.ThrowsAsync<InvalidOperationException>(Confirm);
+        await Assert.ThrowsAsync<InvalidOperationException>(Confirm);
+        Assert.Single(sink.Events, e => e.Phase == "intent");
+        Assert.Equal(0, h.Rpc.Writes);
     }
 
     [Fact]

@@ -20,25 +20,16 @@ internal static class Receipts
             record.Text("platform")==after.Text("platform") && DeepEquals(record["policy"],after["isolation"]) &&
             DeepEquals(record["runtimeImages"],images) && DeepEquals(record["businessPods"],platform["businessPods"]),"fault scope");
         var (tool,lookup)=fault=="order"?("check_order","get_orders"):("check_stock","get_stock_items");
-        var metrics=record.Obj("metrics");
-        var burst=metrics.Items("burst").ToArray();
+        Observation.FaultMetrics(record.Obj("metrics"));
         var waves=record["summary"]!.AsArray();
-        Require(waves.Count==2 && burst.Length==16 && burst[8]["ms"]!.GetValue<double>()>=4000,"fault samples");
+        Require(waves.Count==2,"fault samples");
         for (int i=0;i<2;i++)
         {
-            var outcomes=burst.Skip(8*i).Take(8).Select(r=>r.Text("outcome")).ToArray();
-            Require(outcomes.Count(v=>v=="aborted")==1-i &&
-                outcomes.All(v=>v=="aborted" || v.StartsWith("error-",StringComparison.Ordinal)),"burst outcomes");
             var entries=waves[i]!.AsArray().Select(e=>e!.AsObject()).ToArray();
             var counts=entries.ToDictionary(e=>(e.Text("service"),e.Text("tool"),e.Text("outcome")),e=>e.Number("n"));
             Require(entries.Length==3 && entries.All(e=>e.Number("n")==e.Number("traces")) &&
                 counts[(fault,tool,"rate_limited")]==7 && counts[(fault,tool,"cancelled")]==1 &&
                 counts[("generic",lookup,"cancelled")]==1,"audit trace counts");
-        }
-        foreach (var (key,percentile,limit) in new[]{("samples","readP95",500),("checks","controlP95",2000)})
-        {
-            var values=metrics[key]!.AsArray().Select(v=>v!.GetValue<double>()).Order().ToArray();
-            Require(values.Length==20 && values[0]>0 && values[18]==metrics[percentile]!.GetValue<double>() && values[18]<=limit,"p95 budget");
         }
     }
 
@@ -69,7 +60,8 @@ internal static class Receipts
             Require(locks.Text(key)==Hash(Path.Combine(builds,project,project+".Host","packages.lock.json")),"consumer lock drift");
 
         var owner=Load("plan-2").Obj("owner");
-        var baseline=Load("access").Obj("baseline");
+        var access=Load("access");
+        var baseline=access.Obj("baseline");
         Require(baseline.Number("revision")==2 && baseline.Number("epoch")==2 &&
             new[]{1,2,4}.All(r=>DeepEquals(Load("plan-"+r)["owner"],owner)),"initial ownership");
         Observation.State(baseline);
@@ -86,9 +78,11 @@ internal static class Receipts
             observed.Text("generic")==proofs.Obj("generic").Text("digest"),"runtime image drift");
         var roll=Load("roll");
         var platform=Load("platform");
+        Observation.BusinessAccess(access.Obj("metrics"), platform.Obj("metrics"));
         var metrics=roll.Obj("metrics");
         var windows=roll.Items("windows").ToArray();
-        Require(DeepEquals(roll["baseline"],baseline) && metrics.Number("orders")==8 && metrics.Number("stock")==8 &&
+        Observation.RolloutMetrics(metrics);
+        Require(DeepEquals(roll["baseline"],baseline) &&
             windows.Select(w=>w.Text("stage")).SequenceEqual(["promote","rollback"]),"rollout samples");
         var rows=new JsonArray();
         var plans=new Dictionary<int,JsonObject>();
@@ -133,8 +127,8 @@ internal static class Receipts
             previous==platform.Text("plan") && DeepEquals(plans[plans.Count]["after"],after) &&
             DeepEquals(after["services"],baseline["services"]) && after.Number("revision")==4 && after.Number("epoch")==3 &&
             after.Text("active")!=baseline.Text("active") &&
-            Load("plan-4").Obj("state").Obj("services").Obj("order").Text("image").Split('@')[1]!=observed.Text("order") &&
-            DeepEquals(platform["metrics"],Canonical.Parse("""{"old":403,"stale":409,"reauthorized":true,"revoked":401}""")),"platform transition");
+            Load("plan-4").Obj("state").Obj("services").Obj("order").Text("image").Split('@')[1]!=observed.Text("order"),
+            "platform transition");
         if (!b15)
         {
             var race=Load("race");
@@ -143,9 +137,11 @@ internal static class Receipts
             next["epoch"]=4;
             var browser=Load("browser");
             var native=Load("native");
-            Require(DeepEquals(next,race["after"]) && race.Obj("metrics").Number("blocked")==403 &&
-                rows.All(row=>row![1]!.ToString()!=race.Text("rejected")) && Load("audit-gap").Obj("exception").Number("attempts")==1 &&
-                !race.Obj("metrics")["patHint"]!.GetValue<bool>() && browser["stockCheck"]!.GetValue<bool>() &&
+            var audit=Load("audit-gap");
+            Observation.RevocationMetrics(race.Obj("metrics"),audit.Obj("metrics"));
+            Require(DeepEquals(next,race["after"]) &&
+                rows.All(row=>row![1]!.ToString()!=race.Text("rejected")) && audit.Obj("exception").Number("attempts")==1 &&
+                browser["stockCheck"]!.GetValue<bool>() &&
                 browser.Number("stockRead")==403 && browser.Number("stockExport")==403 && native.Number("businessTraces")==4 &&
                 native.Number("insufficientScope")==403 && DeepEquals(observed,native["runtimeImages"]) &&
                 DeepEquals(observed,browser["runtimeImages"]),"identity or race checks");

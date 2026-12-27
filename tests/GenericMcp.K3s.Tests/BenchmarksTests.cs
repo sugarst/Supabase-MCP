@@ -17,6 +17,47 @@ public sealed class BenchmarksTests
     }
 
     [Fact]
+    public void IsolationRequiresTwoCompleteWavesAndIndependentControlReads()
+    {
+        JsonObject Sample()
+        {
+            var burst = new JsonArray();
+            for (int i = 0; i < 16; i++)
+                burst.Add(new JsonObject { ["ms"] = i == 8 ? 4000d : 10d,
+                    ["outcome"] = i == 0 ? "aborted" : i == 8 ? "error-503" : "error-200" });
+            var metrics = new JsonObject { ["burst"] = burst, ["readP95"] = 500d, ["controlP95"] = 2000d };
+            foreach (var (key, limit) in new[] { ("samples", 500d), ("checks", 2000d) })
+            {
+                var samples = new JsonArray();
+                for (int i = 0; i < 20; i++) samples.Add(i == 0 ? limit + 1 : limit);
+                metrics[key] = samples;
+            }
+            return metrics;
+        }
+        Observation.FaultMetrics(Sample());
+        void Reject(Action<JsonObject> mutate)
+        {
+            var metrics = Sample();
+            mutate(metrics);
+            Assert.Throws<InvalidDataException>(() => Observation.FaultMetrics(metrics));
+        }
+        Reject(m => m["burst"]!.AsArray().RemoveAt(15));
+        Reject(m => m["burst"]![0]!["outcome"] = "error-200");
+        Reject(m => m["burst"]![8]!["outcome"] = "aborted");
+        Reject(m => m["burst"]![1]!["outcome"] = "error-401");
+        Reject(m => m["burst"]![1]!["outcome"] = "success");
+        Reject(m => m["burst"]![8]!["ms"] = 3999d);
+        Reject(m => m["burst"]![5]!["ms"] = -1d);
+        foreach (var (key, p95, limit) in new[] { ("samples", "readP95", 500d), ("checks", "controlP95", 2000d) })
+        {
+            Reject(m => m[key]!.AsArray().RemoveAt(0));
+            Reject(m => m[key]![0] = double.PositiveInfinity);
+            Reject(m => m[p95] = 1d);
+            Reject(m => { m[key]![1] = limit + 1; m[p95] = limit + 1; });
+        }
+    }
+
+    [Fact]
     public void EnforcesEveryBudget()
     {
         var runs = Reports();
