@@ -3,6 +3,63 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {sample} from '../k3s/bench.mjs';
+
+for (const mode of ['direct','read','order']) {
+  test('paired benchmark samples and teardown: '+mode, async () => {
+    const users = [{order:'a',pilot:true},{order:'b',pilot:false}];
+    const opened = [], closed = [], seen = new Set();
+    const input = {mode, users, batch:'paired', namespace:'lab', rounds:4};
+    let calls = 0;
+    const client = {
+      open(user, path) { assert.equal(path, mode); opened.push(user); return user; },
+      call(user, name, args) {
+        ++calls;
+        seen.add(user.order);
+        if (mode === 'order') {
+          assert.equal(name,'order__check_order');
+          assert.deepEqual(args,{orderId:'a',expectedStatus:'paid'});
+          return {result:'match'};
+        }
+        assert.equal(name,mode === 'direct' ? 'list_orders' : 'generic__list_orders');
+        return [{id:user.order}];
+      },
+      close(user) { closed.push(user); }
+    };
+    const result = await sample(input,client);
+    assert.equal(result.mode, mode);
+    assert.equal(result.batch, input.batch);
+    assert.equal(result.namespace, input.namespace);
+    assert.deepEqual(result.report.map(r=>[r.c,r.n]),[[1,4],[4,16],[8,32],[16,64]]);
+    assert(result.report.every(r=>r.p50>0 && r.p50<=r.p95 && r.p95<=r.p99));
+    assert.equal(calls, 1 + (1+4+8+16)*5);
+    assert.deepEqual([...seen],mode === 'order' ? ['a'] : ['a','b']);
+    assert.deepEqual(closed, opened);
+  });
+}
+
+for (const fault of ['open','request','isolation','cleanup']) {
+  test('benchmark rejects '+fault+' and closes all opened sessions', async () => {
+    const users = [{order:'a'},{order:'b'}];
+    const closed = [];
+    let calls = 0;
+    await assert.rejects(sample({mode:'read',users,batch:'sample',namespace:'lab',rounds:4},{
+      open(user) {
+        if (fault === 'open' && user === users[1]) throw Error('open');
+        return user;
+      },
+      call(user) {
+        if (fault === 'request' && ++calls === 8) throw Error('request');
+        return [{id:fault === 'isolation' ? 'other' : user.order}];
+      },
+      close(user) {
+        closed.push(user);
+        if (fault === 'cleanup' && user === users[0]) throw Error('close');
+      }
+    }), {open:/open/, request:/request/, isolation:/RLS mismatch/, cleanup:/cleanup failed/}[fault]);
+    assert.deepEqual(closed, fault === 'open' ? users.slice(0,1) : users);
+  });
+}
 
 const source = readFileSync(new URL('../k3s/lifecycle-client.mjs', import.meta.url),'utf8');
 const names = ['exampleunit1__first','exampleunit2__second'];

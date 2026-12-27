@@ -1,39 +1,51 @@
-// Loaded with the lab's client helpers via stdin, never log bearer tokens or payloads.
-const direct=input.mode==='direct';
-const order=input.mode==='order';
-const active=[];
-const report=[];
-const measured=async u=>{
-    const start=performance.now();
-    if(order) {
-        const args={orderId:u.order,expectedStatus:'paid'};
-        assert.equal((await tool(u,'order__check_order',args)).result,'match');
-    } else {
-        const rows=await tool(u,direct?'list_orders':'generic__list_orders',{});
-        assert(rows.length===1 && rows[0].id===u.order,'RLS mismatch');
+import assert from 'node:assert/strict';
+
+// The caller supplies isolated sessions. Only numeric observations and run identifiers leave the fixture.
+export async function sample({mode, batch, namespace, users, rounds}, {open, call, close}) {
+    assert(['direct', 'read', 'order'].includes(mode));
+    assert([batch, namespace].every(value => typeof value === 'string' && value.trim()));
+    assert(Number.isSafeInteger(rounds) && rounds >= 4 && rounds <= 6);
+    assert(users.length === 2 && users.every(u => u.order) && users[0].order !== users[1].order);
+    const order = mode === 'order';
+    const selected = order ? users.filter(u => u.pilot === true) : users;
+    assert(selected.length > 0);
+    const active = [];
+    async function measure(index) {
+        const {session, user} = active[index % active.length];
+        const start = performance.now();
+        if (order) {
+            const result = await call(session, 'order__check_order', {orderId:user.order, expectedStatus:'paid'});
+            assert(result.result === 'match', 'order mismatch');
+        } else {
+            const rows = await call(session, mode === 'direct' ? 'list_orders' : 'generic__list_orders', {});
+            assert(rows.length === 1 && rows[0].id === user.order, 'RLS mismatch');
+        }
+        // Sub-millisecond calls still occupy one millisecond in the integer report.
+        return Math.max(1, Math.ceil(performance.now() - start));
     }
-    return performance.now()-start;
-};
-try {
-    for(const u of input.users.filter(u=>!order||u.pilot)){
-        if(!direct) assert.equal((await send(u,'/link',{email:u.email,password:input.password})).status,204);
-        active.push(u);
-        await rpc(u,'initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'bench',version:'1'}});
-        await rpc(u,'tools/list');
-    }
-    const first=Math.ceil(await measured(active[0]));
-    for (const c of input.steps){
-        const run=i=>measured(active[i%active.length]);
-        await Promise.all(Array.from({length:c},(_,i)=>run(i)));
-        const times=[];
-        await Promise.all(Array.from({length:c},async(_,i)=>{
-            for(let j=0;j<input.rounds;j++) times.push(await run(i+j));
+    // Drain peers before teardown even when a worker fails.
+    async function wave(count, repeat) {
+        const times = [];
+        const workers = await Promise.allSettled(Array.from({length:count}, async (_, i) => {
+            for (let j = 0; j < repeat; ++j) times.push(await measure(i + j));
         }));
-        times.sort((a,b)=>a-b);
-        const p=q=>Math.ceil(times[Math.ceil(times.length*q)-1]);
-        report.push({c,n:times.length,p50:p(.5),p95:p(.95),p99:p(.99)});
+        const failure = workers.find(worker => worker.status === 'rejected');
+        if (failure) throw failure.reason;
+        return times;
     }
-    console.log(JSON.stringify({mode:input.mode,first,report}));
-}finally{
-    if(!direct)for(const u of active)await send(u,'/link',null,'DELETE');
+    try {
+        for (const user of selected) active.push({user, session:await open(user, mode)});
+        const first = await measure(0);
+        const report = [];
+        for (const c of [1, 4, 8, 16]) {
+            await wave(c, 1);
+            const times = (await wave(c, rounds)).sort((a, b) => a - b);
+            const p = q => times[Math.ceil(times.length * q) - 1];
+            report.push({c, n:times.length, p50:p(.5), p95:p(.95), p99:p(.99)});
+        }
+        return {mode, batch, namespace, first, report};
+    } finally {
+        const results = await Promise.allSettled(active.map(async entry => close(entry.session)));
+        assert(results.every(result => result.status === 'fulfilled'), 'session cleanup failed');
+    }
 }

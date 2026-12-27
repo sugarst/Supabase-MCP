@@ -33,9 +33,12 @@ P5,测试,tests/k3s,governed-audit.mjs governed-isolation.mjs governed-platform.
 P5,测试,tests/p0,login.mjs,既有离线验收,K3s.Runner,旧令牌导出已删除,现有 M0 保留登录验证,回调不一致
 P5,测试,tests/k3s,load.mjs,既有离线验收,K3s.Tests,重复的短并发片段已删除,现有 bench 及报告校验,样本不完整
 P5,测试,tests/k3s,writes.mjs,既有离线验收,Delegation.Tests,旧聚合写流程已删除,聚合只读,出现写入口或旧回执
-Keep,测试,tests/f4,tool-units.test.mjs,ci.yml,Node,离线断言,工具故障隔离,非预期跨工具影响
+P5,测试,tests/k3s,inspector.mjs probe.mjs soak.mjs,旧 lab 装配已退出,Retired,隧道与临时告警和旧长稳容器已移除,无活动引用,恢复旧拼接入口
+P5,测试,tests/k3s,client.mjs,旧投影客户端,Delegation.Tests,当前授权与隔离验证,按批准投影限制调用,越权或解绑后仍可读取
+P5,测试,tests/k3s,order-contract.mjs order-contract.test.mjs,独立订单示例,OrderMcp.Tests,订单协议核对及反例,八组字段和唯一追踪标识,漏检或追踪标识重复
+Keep,测试,tests/f4,tool-units.test.mjs,ci.yml,Node,离线断言,工具故障隔离和采样,跨工具影响或异常采样
 Keep,测试,tests/p1,load.mjs,第二阶段 P1 验收,Node,隔离负载,读取和故障观察,异常响应
 Keep,测试,tests/k3s,m0-client.mjs m1-client.mjs m2-client.mjs m3-browser.mjs m4-client.mjs,LabPlan / LabSimulation / ClusterTarget,Node,协议及浏览器采集,满足对应检查,语法或契约不符
-Keep,测试,tests/k3s,m3-contract.test.mjs m4-contract.test.mjs order-contract.mjs order-contract.test.mjs,ci.yml / Node 测试,Node,门户和原生客户端及订单契约,满足对应检查,语法或契约不符
+Keep,测试,tests/k3s,m3-contract.test.mjs m4-contract.test.mjs,ci.yml / Node 测试,Node,门户和原生客户端契约,满足对应检查,语法或契约不符
 Keep,测试,tests/k3s,lifecycle-client.mjs,Stage / tests/f4/tool-units.test.mjs,Node,生命周期夹具,满足对应检查,语法或契约不符
-Keep,测试,tests/k3s,bench.mjs client.mjs inspector.mjs probe.mjs soak.mjs,ci.yml 仅检查语法 / 外部装配待核对,Node,保留的隔离夹具,满足对应检查,语法或契约不符
+Keep,测试,tests/k3s,bench.mjs,tests/f4/tool-units.test.mjs,Node,注入隔离客户端的四档采样,配对报告和会话清理,串户或请求失败

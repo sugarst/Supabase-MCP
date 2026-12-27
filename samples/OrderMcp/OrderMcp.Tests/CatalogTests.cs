@@ -24,7 +24,7 @@ public sealed class CatalogTests
     // Only the downstream transport is a fixture. Observe the actual nested MCP request.
     private sealed class Lookup : HttpMessageHandler
     {
-        internal JsonElement? Call { get; private set; }
+        internal JsonElement? Call { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -46,11 +46,51 @@ public sealed class CatalogTests
                 Assert.Equal("tools/call", rpc.GetProperty("method").GetString());
                 Assert.Null(Call);
                 Call = rpc.GetProperty("params");
-                var text = JsonSerializer.Serialize(new { id = Id, amount = 12.50m, status = "paid" });
+                var requested = Call.Value.GetProperty("arguments").GetProperty("id").GetGuid();
+                var text = requested == Id ? JsonSerializer.Serialize(new { id = Id, amount = 12.50m, status = "paid" }) : "null";
                 result = new { content = new[] { new { type = "text", text } } };
             }
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { jsonrpc = "2.0", id, result }) };
         }
+    }
+
+    private sealed record Comparison(Guid Order, string? Amount, string? Status, string Result,
+        string[] Checked, string[] Differences);
+
+    private static void Verify(Comparison expected, JsonNode value, HashSet<string> traces)
+    {
+        Assert.Equal(expected.Result, value["result"]?.GetValue<string>());
+        Assert.Equal(expected.Checked, value["checked"]?.Deserialize<string[]>());
+        Assert.Equal(expected.Differences, value["differences"]?.Deserialize<string[]>());
+        var trace = value["traceId"]?.GetValue<string>();
+        Assert.Matches(@"\A[0-9a-f]{32}\z", trace);
+        Assert.True(traces.Add(trace!), "Repeated order trace");
+    }
+
+    [Theory]
+    [InlineData("amount")]
+    [InlineData("status")]
+    [InlineData("missing")]
+    [InlineData("duplicate")]
+    [InlineData("reversed")]
+    public void RejectsIncompleteComparison(string defect)
+    {
+        var expected = new Comparison(Id, "10.00", "cancelled", "mismatch", ["amount", "status"], ["amount", "status"]);
+        var value = JsonNode.Parse("""
+            {"result":"mismatch","checked":["amount","status"],"differences":["amount","status"],
+             "traceId":"0123456789abcdef0123456789abcdef"}
+            """)!;
+        var traces = new HashSet<string>();
+        Verify(expected, value, traces);
+        if (defect != "duplicate") traces.Clear();
+        switch (defect)
+        {
+            case "amount": value["differences"] = new JsonArray("status"); break;
+            case "status": value["differences"] = new JsonArray("amount"); break;
+            case "missing": value.AsObject().Remove("checked"); break;
+            case "reversed": value["differences"] = new JsonArray("status", "amount"); break;
+        }
+        Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => Verify(expected, value, traces));
     }
 
     [Fact]
@@ -98,16 +138,40 @@ public sealed class CatalogTests
             Assert.True(rejected.IsError);
             Assert.Null(lookup.Call);
         }
-        var arguments = new Dictionary<string, object?> { ["orderId"] = Id, ["expectedAmount"] = "12.50", ["expectedStatus"] = "paid" };
-        var reply = await client.CallToolAsync(tool.Name, arguments, cancellationToken: ct);
-        Assert.False(reply.IsError == true, JsonSerializer.Serialize(reply.Content));
-        var value = JsonNode.Parse(Assert.IsType<TextContentBlock>(Assert.Single(reply.Content)).Text!)!;
-        Assert.Equal("match", value["result"]!.GetValue<string>());
-        Assert.Matches("^[0-9a-f]{32}$", value["traceId"]!.GetValue<string>());
+        var foreign = Guid.Parse("22222222-2222-4222-8222-222222222222");
+        var missing = Guid.Parse("33333333-3333-4333-8333-333333333333");
+        string[] both = ["amount", "status"];
+        Comparison[] cases =
+        [
+            new(Id, "12.50", "paid", "match", both, []),
+            new(Id, "12.51", "paid", "mismatch", both, ["amount"]),
+            new(Id, "12.50", "cancelled", "mismatch", both, ["status"]),
+            new(Id, "12.49", "created", "mismatch", both, both),
+            new(Id, "12.5", null, "match", ["amount"], []),
+            new(Id, null, "paid", "match", ["status"], []),
+            new(foreign, "12.50", "paid", "not_found_or_not_visible", [], []),
+            new(missing, "12.50", "paid", "not_found_or_not_visible", [], [])
+        ];
+        var traces = new HashSet<string>();
+        async Task<(Dictionary<string, object?> Arguments, JsonNode Value, JsonElement Nested)> Check(Comparison expected)
+        {
+            lookup.Call = null;
+            var args = new Dictionary<string, object?> { ["orderId"] = expected.Order };
+            if (expected.Amount != null) args.Add("expectedAmount", expected.Amount);
+            if (expected.Status != null) args.Add("expectedStatus", expected.Status);
+            var reply = await client.CallToolAsync(tool.Name, args, cancellationToken: ct);
+            Assert.False(reply.IsError == true, JsonSerializer.Serialize(reply.Content));
+            var data = JsonNode.Parse(Assert.IsType<TextContentBlock>(Assert.Single(reply.Content)).Text!)!;
+            Verify(expected, data, traces);
+            var call = lookup.Call!.Value;
+            Assert.Equal("get_orders", call.GetProperty("name").GetString());
+            Assert.Equal(expected.Order, call.GetProperty("arguments").GetProperty("id").GetGuid());
+            return (args, data, call);
+        }
+        var (arguments, value, nested) = await Check(cases[0]);
+        foreach (var item in cases.Skip(1)) await Check(item);
+        Assert.Equal(8, traces.Count);
         value["traceId"] = "<traceId>";
-        var nested = lookup.Call!.Value;
-        Assert.Equal("get_orders", nested.GetProperty("name").GetString());
-        Assert.Equal(Id, nested.GetProperty("arguments").GetProperty("id").GetGuid());
         if (Environment.GetEnvironmentVariable("MCP_CATALOG_OUTPUT") is { Length: > 0 } output)
         {
             Directory.CreateDirectory(output);
