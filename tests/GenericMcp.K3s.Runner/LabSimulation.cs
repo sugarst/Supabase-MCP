@@ -173,7 +173,7 @@ internal sealed class LabSimulation(string sourceRoot=".") : ILabTarget
                         pods.Add(ObjOf(new {metadata=new {name=app+"-"+i,@namespace=ns,labels=new {app}},
                             spec=new {containers=names.Select(n=>new {name=n})},
                             status=new {containerStatuses=names.Select(n=>new {name=n,ready=true,
-                                imageID=data!.Text(n switch {"gateway"=>"router","client" or "relay"=>"adapter",_=>n})})}}));
+                                imageID=data!.Text(LabEvidence.ImageKey(n))})}}));
                 }
                 LabEvidence.Runtime(pods,data!,ns);
                 checkedPods=true;
@@ -242,7 +242,7 @@ internal sealed class LabSimulation(string sourceRoot=".") : ILabTarget
                 break;
             default: throw new InvalidDataException("unknown simulation action");
         }
-        trace.Add(ObjOf(new {phase=op.Phase,action=op.Action,target=name,seconds=op.Seconds,sha256=data==null?null:Digest(data)}));
+        trace.Add(ObjOf(new {phase=op.Phase,action=op.Action,target=name,seconds=op.Seconds,sha256=Digest(data)}));
         return Task.CompletedTask;
     }
 

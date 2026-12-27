@@ -1,19 +1,19 @@
 # Generic MCP 全新架构与历史兼容清理技术方案
 
-**状态**　C0 仓内盘点和 C1 已提交，C2～C5 已推进至离线验证。C6 真实环境暂跳过，C7 禁止发布。基线为 [main 的 0020a08](https://github.com/sugarst/Supabase-MCP/commit/0020a08621229d6687fc116809a7e40421748a86)，已包含 .NET 10 工具迁移 PR #14。下文的现状描述以该提交为准。执行记录单独列出，未取得证据的验收项均保持待确认。
+**状态**　C0 仓内盘点和 C1 已提交，[C2～C5 首批实现](https://github.com/sugarst/Supabase-MCP/commit/ab86eaa)已提交，并已补充离线验证。C6 真实环境暂跳过，C7 禁止发布。基线为 [main 的 0020a08](https://github.com/sugarst/Supabase-MCP/commit/0020a08621229d6687fc116809a7e40421748a86)，已包含 .NET 10 工具迁移 PR #14。下文的现状描述以该提交为准。执行记录单独列出，未取得证据的验收项均保持待确认。
 
 ## 本轮执行记录
 
 | 阶段 | 已核验内容 | 未闭合事项 |
 | --- | --- | --- |
 | C0、C1 | [09ec4fa](https://github.com/sugarst/Supabase-MCP/commit/09ec4fa79c352092597bdab890809e96d0561cb3) 覆盖仓内处置清单、单一 SDK 和模板契约。31 个项目核验 MCP 三包精确版本，覆盖重复包名、缺包及多目标框架错版反例。 | 外部消费仓、存量发布和数据清单仍需责任人签收。 |
-| C2 | 空平台仅有三个发现工具。独立登记测试在无订单输入时生成八个工具并生成发布计划。纯平台和带批准投影的 Host 均已发布到本地临时目录。拒绝旧构建属性、额外文件、摘要错配、重复登记及快照漂移。 | 正式镜像需按目标库重新生成投影并复核最终镜像内容。 |
-| C3 | 只读宿主、内部独立签发、受保护的状态入口、逐工具审计和空库模块已接入。断网 PostgreSQL 18 临时容器已运行空平台、库存和订单扩展的 SQL 回归，包括租户隔离、撤权、令牌、门户和审计。 | 本机只构建了完整 DatabaseChecks 项目，含 .NET 并发与端到端断言的进程级回归仍需在 CI 运行。 |
-| C4 | 规范化候选重放、镜像与副本漂移拒绝、全新账本、Windows 自包含包及清单与策略同时替换的拒绝测试。移除固定订单部署和影子覆盖。 | 桌面端真实登录、证书及自动续期待 C6。 |
-| C5 | 限制 PATH 的离线流程、清单退役门禁、M0～M4 实际归档渲染模拟、F4 合成场景、账本竞争与中断恢复。断网容器执行及清理通过，集群命令以替身核对目标、命名空间所有权和失败清理。 | 集群运行还依赖环境侧预审的基础资源和探针镜像。缺少这些输入时不得宣告真实编排通过。 |
+| C2 | 空平台仅有三个发现工具。独立登记测试在无订单输入时生成八个工具并生成发布计划。纯平台和带批准投影的 Host 均已发布到本地临时目录。拒绝旧构建属性、额外文件、摘要错配、重复登记及快照漂移。发布前由编译出的 Host 复核投影，已验证摘要匹配但列不一致时不会交付。 | 正式镜像需按目标库重新生成投影并复核最终镜像内容。 |
+| C3 | 只读宿主、内部独立签发、受保护的状态入口、逐工具审计和空库模块已接入。断网 PostgreSQL 18 临时容器已运行空平台、库存和订单扩展的 SQL 回归，包括租户隔离、撤权、令牌、门户和审计。 | 完整 DatabaseChecks 已在本机断网容器通过。真实身份提供方、目标库与集群链路待 C6。 |
+| C4 | 规范化候选重放、镜像与副本漂移拒绝、全新账本、Windows 自包含包及清单与策略同时替换的拒绝测试。移除固定订单部署和影子覆盖。十组归档按批准策略核对签发端、接收端与每个工作负载的逐工具凭据。 | 桌面端真实登录、证书及自动续期待 C6。 |
+| C5 | 限制 PATH 的离线流程、清单退役门禁、M0～M4 实际归档渲染模拟、F4 合成场景、账本竞争与中断恢复。断网容器执行及清理通过，集群命令以替身核对目标、命名空间所有权和失败清理。M4 已复跑离线审批预检与计划漂移反例。 | 集群运行还依赖环境侧预审的基础资源和探针镜像。缺少这些输入时不得宣告真实编排通过。 |
 | C6、C7 | 保留验收门禁及发布核对清单。 | 本轮不操作外部环境、不切流、不发布包或镜像。 |
 
-历史章节中的文件名、示例版本和风险描述用于说明原始基线。旧报告链接固定到清理前提交，仅供追溯。当前命令与审批输入见第 5.2 节。
+历史章节中的文件名、示例版本和风险描述用于说明原始基线。旧报告链接固定到清理前提交，仅供追溯。当前命令与审批输入见第 5.2～5.3 节。
 
 ## 1. 决策摘要
 
@@ -237,9 +237,38 @@ if (!$rows -or @($rows | Where-Object { $_.Version -cne '2.5.0' -or !$_.Hash }).
 2. 登记文件的批准摘要从独立审批记录取得。运行 `dotnet run --project tools/GenericMcp.Catalog -c Release -- compile REGISTRY SHA256 EVIDENCE NEW_DIR`。空平台使用空表、空视图、空资源、空业务契约和正 revision 的空服务列表。生成目录不得事先存在。[投影与登记回归](../tests/architecture/Test-Projection.ps1) 展示了空平台、新服务登记、计划生成及负例。
 3. 要生成可审计划，先将 `MCP_CATALOG_IMAGES` 指向镜像锁 JSON，各项值为 `sha256:` 加 64 位小写十六进制摘要，覆盖 generic、delegation、gateway、postgrest、edge、psql 和已选服务。编译、计划、激活使用同一份锁与快照。设置 `MCP_CATALOG_OUTPUT` 为证据目录。计划请求使用 `profile=registered`、`registry`、`registrySha256`、`directory`、`revision`、`previous`、`environment` 与 `visibility`。调用 `plan REQUEST` 复算归档及前序版本。未锁镜像的候选只供检查。工作树有修改、业务与数据审批不独立、计划摘要不匹配时不得激活。
 4. 根据候选的 `generic.json` 生成投影。按[投影发布说明](../src/GenericMcp.Tools/Generated/README.md)复核列、主键和操作，再使用独立批准的 `projection.json` 摘要。表投影只编入隔离发布副本。通用数据调用和能力检查均走 8445 的双向 TLS，逐工具审计经 8444。桌面端用 `Publish.ps1 -Bundle <目录> -ManifestSha256 <审批摘要>` 打包并执行 `--check-policy`。
-5. 断网数据库回归可用 `dotnet run --project tests/GenericMcp.Integration.Runner -c Release -- database-container <本机镜像名@sha256:摘要>`。要求 Docker 本地已有镜像，仅使用新建临时容器，禁用网络和主机挂载。完整 .NET 进程级回归仍使用 `MCP_PG_BIN` 与 [DatabaseChecks](../tests/DatabaseChecks/Program.cs)。
+5. 断网数据库回归可用 `dotnet run --project tests/GenericMcp.Integration.Runner -c Release -- database-container <本机镜像名@sha256:摘要>`。要求 Docker 本地已有镜像，仅使用新建临时容器，禁用网络和主机挂载。完整 .NET 进程级回归可设置本地 `MCP_PG_BIN` 运行 [DatabaseChecks](../tests/DatabaseChecks/Program.cs)，也可按 5.3 节在断网临时容器运行。
 6. [集群 Runner](../tests/GenericMcp.K3s.Runner/Program.cs) 的 `simulate PROFILE INPUTS ARCHIVE --approved SHA256` 仅做本地渲染与状态机检查。五个场景均从经过批准的镜像启动设计，不再装载本地 DLL 覆盖镜像。真实执行使用独立的 `execute` 子命令，额外要求 `--lab`、`--lab-sha256` 和 `--kubeconfig`。只允许在 C6 隔离目标运行。
-7. [集群执行器](../tests/GenericMcp.K3s.Runner/ClusterTarget.cs) 的环境输入绑定 profile、archive、images、server、configSha256、publicJwks 和 resources。资源按 `动作/目标` 分组，每组有计划输入的规范化摘要 input 和 objects 数组，覆盖测试证书、realm、基础服务、保护策略及合成数据。含合成密钥的文件留在仓外。受控客户端镜像需提供 `/lab/check`，从标准输入读取运行命名空间、UID、步骤和前序摘要，返回请求摘要、通过状态与收集结果。此镜像由隔离环境提供，未随仓库交付。缺少探针、返回错误、命名空间 UID 变化或清理未确认均不得签收。集群端完整回执、浏览器和回退行为仍须独立核验。
+7. [集群执行器](../tests/GenericMcp.K3s.Runner/ClusterTarget.cs) 的环境输入绑定 profile、archive、images、planSha256、server、configSha256、publicJwks 和 resources。资源按 `动作/目标` 分组，每组有计划输入的规范化摘要 input 和 objects 数组，覆盖测试证书、realm、基础服务、保护策略及合成数据。含合成密钥的文件留在仓外。受控客户端镜像需提供 `/lab/check`，从标准输入读取运行命名空间、UID、步骤和前序摘要，返回请求摘要、通过状态与收集结果。此镜像由隔离环境提供，未随仓库交付。缺少探针、返回错误、命名空间 UID 变化或清理未确认均不得签收。集群端完整回执、浏览器和回退行为仍须独立核验。
+
+### 5.3 补充验证与集群审批输入
+
+**C2 发布**　[发布脚本](../tools/GenericMcp.Generator/Publish-Projection.ps1)先输出到临时目录，再调用 `dotnet GenericMcp.Host.dll --verify-projection CATALOG SHA256`。此处 SHA256 是 `generic.json` 原始字节的摘要，区别于脚本接收的 `projection.json` 审批摘要。Host 校验编译标记、发布标识、表集合并构造实际工具目录，检查投影列和工具数量。任何一步失败均不得创建最终交付目录。纯平台没有编译标记，目录中不得包含表。
+
+**C3 本机复跑**　准备 PowerShell 7.4 及以上、本地 Linux 容器引擎和已缓存的两份同架构 Alpine 镜像。使用本次快照和镜像锁，在同一 `MCP_CATALOG_OUTPUT` 下通过 Catalog 的 `business --inventory-only` 生成 `inventory-only/r1` 至 `r3`，通过 `rehearse` 生成唯一的 `rehearsal-*/review.json`。先完成依赖还原，再从仓库根目录运行。以下摘要为本次通过的组合。
+
+```powershell
+dotnet restore tests/DatabaseChecks/DatabaseChecks.csproj --locked-mode
+$pg = 'postgres:18.0-alpine3.22@sha256:48c8ad3a7284b82be4482a52076d47d879fd6fb084a1cbfccbd551f9331b0e40'
+$runtime = 'mcr.microsoft.com/dotnet/aspnet:10.0.16-alpine3.24@sha256:9dd98219c969bce690111b002347724bbcb903c4604ec3bd09b452ed640b816a'
+./tests/DatabaseChecks/Test-Container.ps1 -Postgres $pg -Runtime $runtime -Evidence $env:MCP_CATALOG_OUTPUT
+```
+
+[脚本](../tests/DatabaseChecks/Test-Container.ps1)只复制运行时、测试发布物、SQL 与选定证据。容器使用 `--pull=never --network none`，不映射端口、不挂载宿主目录、不接入既有数据库，结束后按本次创建的 ID 清理。四组独立数据库覆盖库存、业务扩展、受治理平台及非空库拒绝。断言包括 HTTP 发现工具从 7 个收缩到 3 个、旧调用拒绝、RLS、分页与 CSV 对账、并发撤权与消费、响应丢失后审计留存、激活与回退。
+
+**C4 归档**　渲染后以批准策略为准，逐服务核对工具与凭据集合。每个工具的证明必须指向对应 Secret 和键。缺失、额外、复用、明文或可选引用均不得通过。检查同时覆盖签发端、平台接收端和业务工作负载，避免只验证示例服务。
+
+**C5 预检**　以下为 Runner 子命令，前两条可离线运行。第三条仅列出 C6 授权后使用的入口，本轮未执行。
+
+```text
+simulate PROFILE INPUTS ARCHIVE --approved ARCHIVE_SHA
+verify-lab PROFILE INPUTS ARCHIVE --approved ARCHIVE_SHA --lab LAB --lab-sha256 LAB_SHA
+execute PROFILE INPUTS ARCHIVE --approved ARCHIVE_SHA --lab LAB --lab-sha256 LAB_SHA --kubeconfig FILE
+```
+
+1. `PROFILE` 取 `m0`～`m4`。`INPUTS/images.json` 保存完整镜像摘要引用。`ARCHIVE_SHA` 是归档清单的审批摘要。审阅模拟输出的步骤、超时、渲染资源、SQL 与客户端摘要后，将 `planSha256` 写入 LAB。计划摘要排除每次随机生成的命名空间名称。对 LAB 原始字节独立审批得到 `LAB_SHA`。
+2. `resources` 必须恰好覆盖 `certificate`、`configuration`、`foundation`、`guard` 与 `fixture` 步骤，以 `action/target` 为键，`input` 取对应步骤的 `sha256`，即使步骤数据为 null 也使用其规范化摘要。`objects` 非空，禁止预设命名空间、重名或覆盖计划资源。公钥集只接受至少 3072 位的 RSA 签名公钥，键标识必须唯一并包含 `lab-1`。若提供 `alg`、`use`，分别须为 `RS256`、`sig`。离线预检不读取 kubeconfig，不验证资源能否启动或探针是否可用。
+3. 执行时核对 kubeconfig 摘要、目标 HTTPS 地址、命名空间归属和 UID。探针响应使用 `request` 绑定本次请求并返回 `passed=true`。收集结果同时提供 `prior` 与 `evidence`。每份回执绑定同一命名空间与 UID，涉及运行镜像的回执还要核对镜像摘要。M0 使用 `result`，上游账号恢复后旧会话访问平台必须返回 403。M1、M2 使用 `checks` 和 `result`。M3、M4 使用 `checks`、`regression`、`browser` 和 `rollback`，M4 还要求 `native`。缺项、多项、跨运行拼接或清理失败均拒绝签收。
 
 ## 6. 最终验收与证据
 

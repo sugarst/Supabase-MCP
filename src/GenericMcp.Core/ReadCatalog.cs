@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace GenericMcp.Core;
 
-/// <summary>Optional, closed set of public read resources shared by the generator and the Generic host.</summary>
+/// <summary>Approved public read resources shared by the generator and the Generic host.</summary>
 public sealed record ReadCatalog(string ReleaseId, Dictionary<string, ReadResource> Tables,
     Dictionary<string, string[]> Views)
 {

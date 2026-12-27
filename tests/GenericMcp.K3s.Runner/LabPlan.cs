@@ -34,6 +34,26 @@ internal static class LabPlan
         }
     }
 
+    // Only the random namespace varies between review and execution.
+    internal static string Approval(IReadOnlyList<LabStep> plan)
+    {
+        var ns=plan[0].Target;
+        var summary=new JsonArray();
+        foreach (var op in plan)
+        {
+            var data=op.Data?.DeepClone().AsObject();
+            if (op.Action=="apply")
+            {
+                var meta=data!.Obj("metadata");
+                Require(meta.Text("namespace")==ns,"plan namespace drift");
+                meta.Remove("namespace");
+            }
+            summary.Add(ObjOf(new {op.Phase,op.Action,target=op.Action=="create"?"":op.Target,
+                input=Digest(data),op.Seconds}));
+        }
+        return Digest(summary);
+    }
+
     internal static List<LabStep> Build(string profile,string ns,JsonObject images,JsonArray workloads,string sourceRoot=".")
     {
         LabEvidence.Owner(profile,ns);

@@ -77,6 +77,19 @@ try {
     $publish='./tools/GenericMcp.Generator/Publish-Projection.ps1'
     & $publish @argsMap -Destination "$work/out"
     if (!(Test-Path "$work/out/GenericMcp.Host.dll")) { throw 'Missing host' }
+    # A valid digest is insufficient when the generated source describes a different projection.
+    $bad="$work/narrow.json"
+    $profile=Get-Content $catalog -Raw | ConvertFrom-Json -AsHashtable
+    $profile.tables.stock_items.columns=@('id','sku')
+    $profile | ConvertTo-Json -Depth 20 | Set-Content $bad
+    $original=Get-Content "$projection/projection.json" -Raw
+    $wrong=$original | ConvertFrom-Json -AsHashtable
+    $wrong.catalogSha256=Get-Sha $bad
+    $wrong | ConvertTo-Json | Set-Content "$projection/projection.json"
+    $badSha=Get-Sha "$projection/projection.json"
+    Assert-Rejected { & $publish -Source $projection -Catalog $bad -ApprovedSha256 $badSha -Destination "$work/narrow" }
+    if (Test-Path "$work/narrow") { throw 'Rejected projection was published' }
+    [IO.File]::WriteAllText("$projection/projection.json",$original)
     Add-Content "$projection/StockItemsRow.cs" ' '
     Assert-Rejected { & $publish @argsMap -Destination "$work/tamper" }
     Set-Content "$projection/Unexpected.cs" ' '
@@ -108,11 +121,42 @@ try {
         $refs[$name]="registry.example.invalid/lab/$name@sha256:"+('1'*64)
     }
     $refs | ConvertTo-Json | Set-Content "$lab/images.json"
+    $runner='tests/GenericMcp.K3s.Runner/bin/Release/net10.0/GenericMcp.K3s.Runner.dll'
     foreach ($mode in 'm0','m1','m2','m3','m4') {
-        $trace=dotnet tests/GenericMcp.K3s.Runner/bin/Release/net10.0/GenericMcp.K3s.Runner.dll simulate $mode $lab $archive --approved $approved | ConvertFrom-Json
-        if (!$trace.cleaned -or !$trace.offlineOnly -or $trace.profile -ne $mode) { throw "Bad simulation $mode" }
+        $trace=dotnet $runner simulate $mode $lab $archive --approved $approved | ConvertFrom-Json
+        if (!$trace.cleaned -or !$trace.offlineOnly -or $trace.profile -ne $mode -or $trace.planSha256 -cnotmatch '^[a-f0-9]{64}$') { throw "Bad simulation $mode" }
         Write-Output "PASS $mode rendered deployment simulation"
     }
+    # The final M4 simulation and preflight use different disposable namespace names.
+    # Use inert placeholders to test input binding only, without a cluster or kubeconfig.
+    $resources=@{}
+    foreach ($step in $trace.steps) {
+        if ($step.action -in 'certificate','configuration','foundation','guard','fixture') {
+            $resources["$($step.action)/$($step.target)"]=@{input=$step.sha256;objects=@(
+                @{apiVersion='v1';kind='ConfigMap';metadata=@{name="placeholder-$($resources.Count)"}}
+            )}
+        }
+    }
+    $rsa=[Security.Cryptography.RSA]::Create(3072)
+    try { $pub=$rsa.ExportParameters($false) } finally { $rsa.Dispose() }
+    function ConvertTo-Base64Url([byte[]]$Bytes) {
+        [Convert]::ToBase64String($Bytes).TrimEnd('=').Replace('+','-').Replace('/','_')
+    }
+    $spec=@{profile='m4';archive=$approved;images=$refs;planSha256=$trace.planSha256
+        server='https://test.invalid';configSha256='1'*64;resources=$resources
+        publicJwks=@{keys=@(@{kid='lab-1';kty='RSA';n=(ConvertTo-Base64Url $pub.Modulus);e=(ConvertTo-Base64Url $pub.Exponent)})}}
+    $path="$work/lab.json"
+    $spec | ConvertTo-Json -Depth 15 | Set-Content $path
+    $options=@('verify-lab','m4',$lab,$archive,'--approved',$approved,'--lab',$path,'--lab-sha256')
+    $result=dotnet $runner @options (Get-Sha $path) | ConvertFrom-Json
+    if (!$result.offlineOnly -or $result.planSha256 -cne $trace.planSha256) { throw 'Lab preflight mismatch' }
+    $spec.planSha256='0'*64
+    $spec | ConvertTo-Json -Depth 15 | Set-Content $path
+    $PSNativeCommandUseErrorActionPreference=$false
+    $errorText=dotnet $runner @options (Get-Sha $path) 2>&1
+    if ($LASTEXITCODE -ne 1 -or "$errorText" -notmatch 'unapproved lab plan') { throw 'Plan drift check failed' }
+    $PSNativeCommandUseErrorActionPreference=$true
+    Write-Output 'PASS offline M4 lab preflight and plan drift rejection'
     Write-Output 'PASS empty, custom registration, pins, duplicate rejection, approved publish and tamper checks'
 } finally {
     $env:MCP_CATALOG_IMAGES=$oldImages

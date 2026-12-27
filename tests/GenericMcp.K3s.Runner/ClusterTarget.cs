@@ -1,3 +1,5 @@
+using System.Buffers.Text;
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using static Canonical;
@@ -20,7 +22,57 @@ internal sealed class ClusterTarget(JsonObject lab,string config,LabCommand kube
             JsonNode.DeepEquals(lab["images"],images) && Uri.TryCreate(lab.Text("server"),UriKind.Absolute,out var url) &&
             url.Scheme=="https" && url.UserInfo+url.Query+url.Fragment=="" && url.AbsolutePath=="/","unexpected lab target");
         Observation.Hash(lab.Text("configSha256"));
+        ValidatePublicKeys(lab.Obj("publicJwks"));
         return lab;
+    }
+
+    internal static void ValidatePublicKeys(JsonObject jwks)
+    {
+        var ids=new HashSet<string>(StringComparer.Ordinal);
+        Require(jwks.Count==1,"unexpected JWKS metadata");
+        foreach (var key in jwks.Items("keys"))
+        {
+            var id=key.Text("kid");
+            Require(Regex.IsMatch(id,@"\A[a-zA-Z0-9_-]{1,64}\z") && ids.Add(id) && key.Text("kty")=="RSA" &&
+                key.All(p=>p.Key is "kid" or "kty" or "alg" or "use" or "e" or "n") &&
+                (!key.ContainsKey("alg") || key.Text("alg")=="RS256") &&
+                (!key.ContainsKey("use") || key.Text("use")=="sig"),"expected unique public lab signing keys");
+            try
+            {
+                using var rsa=RSA.Create();
+                rsa.ImportParameters(new RSAParameters {
+                    Modulus=Base64Url.DecodeFromChars(key.Text("n")), Exponent=Base64Url.DecodeFromChars(key.Text("e"))
+                });
+                Require(rsa.KeySize>=3072,"expected at least 3072-bit lab signing keys");
+            }
+            catch (Exception error) when (error is CryptographicException or FormatException or ArgumentException)
+            {
+                throw new InvalidDataException("invalid lab public key");
+            }
+        }
+        Require(ids.Contains("lab-1"),"missing lab signer");
+    }
+
+    internal static void ValidatePlan(JsonObject lab,IReadOnlyList<LabStep> plan)
+    {
+        Require(lab["planSha256"]?.ToString()==LabPlan.Approval(plan),"unapproved lab plan");
+        var inputs=lab.Obj("resources");
+        var required=plan.Where(o=>o.Action is "certificate" or "configuration" or "foundation" or "guard" or "fixture")
+            .ToDictionary(o=>o.Action+"/"+o.Target,StringComparer.Ordinal);
+        Require(inputs.Select(p=>p.Key).ToHashSet().SetEquals(required.Keys),"unexpected lab resource set");
+        var reserved=plan.Where(o=>o.Action=="apply").Select(o=>o.Target).ToHashSet();
+        foreach (var (key,op) in required)
+        {
+            var entry=inputs.Obj(key);
+            Require(entry.Text("input")==Digest(op.Data) && entry.Items("objects").Any(),"unbound lab fixture");
+            foreach (var item in entry.Items("objects"))
+            {
+                var meta=item.Obj("metadata");
+                Require(!meta.ContainsKey("namespace") && reserved.Add(item.Text("kind")+"/"+meta.Text("name")),
+                    "lab fixture would overwrite a planned resource");
+                CheckResource(item,lab.Obj("images"));
+            }
+        }
     }
 
     private Task<string> Command(CancellationToken stop,string? input,params string[] args)
@@ -57,11 +109,8 @@ internal sealed class ClusterTarget(JsonObject lab,string config,LabCommand kube
             await Task.Delay(1000,stop);
     }
 
-    private async Task Apply(string ns,JsonObject resource,CancellationToken stop)
+    private static void CheckResource(JsonObject resource,JsonObject images)
     {
-        var meta=resource.Obj("metadata");
-        Require(!meta.ContainsKey("namespace") || meta.Text("namespace")==ns,"foreign lab namespace");
-        meta["namespace"]=ns;
         var kind=resource.Text("kind");
         Require(resource.Text("apiVersion")== (kind switch {
             "ResourceQuota" or "Secret" or "ConfigMap" or "Service"=>"v1",
@@ -74,10 +123,21 @@ internal sealed class ClusterTarget(JsonObject lab,string config,LabCommand kube
         {
             var pod=resource.Obj("spec").Obj("template").Obj("spec");
             Require(!pod["automountServiceAccountToken"]!.GetValue<bool>(),"unexpected service account access");
-            foreach (var key in new[]{"containers","initContainers"}.Where(pod.ContainsKey))
-                foreach (var app in pod.Items(key))
-                    Require(lab.Obj("images").Any(i=>i.Value!.ToString()==app.Text("image")),"unexpected lab image");
+            Require(!pod.ContainsKey("initContainers") && pod.Items("containers").Any(),"unexpected lab pod layout");
+            foreach (var app in pod.Items("containers"))
+            {
+                var image=LabEvidence.ImageKey(app.Text("name"));
+                Require(images[image]?.ToString()==app.Text("image"),"unexpected lab image");
+            }
         }
+    }
+
+    private async Task Apply(string ns,JsonObject resource,CancellationToken stop)
+    {
+        var meta=resource.Obj("metadata");
+        Require(!meta.ContainsKey("namespace") || meta.Text("namespace")==ns,"foreign lab namespace");
+        meta["namespace"]=ns;
+        CheckResource(resource,lab.Obj("images"));
         await Command(stop,Encode(resource),"-n",ns,"apply","--server-side","--field-manager=mcp-lab","-f","-");
     }
 
@@ -94,8 +154,6 @@ internal sealed class ClusterTarget(JsonObject lab,string config,LabCommand kube
                 {
                     var route=resource.Obj("data").Text("route.yaml");
                     var keys=lab.Obj("publicJwks");
-                    Require(keys.Items("keys").Any() && keys.Items("keys").All(k=>k.Text("kty")=="RSA" &&
-                        k.All(p=>p.Key is "kid" or "kty" or "alg" or "use" or "e" or "n")),"expected only public verification keys");
                     resource.Obj("data")["route.yaml"]=route.Replace("__INTERNAL_PUBLIC_KEYS__",Encode(keys).Replace("'","''"));
                 }
                 await Apply(ns,resource,stop);
@@ -140,8 +198,7 @@ internal sealed class ClusterTarget(JsonObject lab,string config,LabCommand kube
                 Require(response.Text("request")==Digest(request) && response["passed"]!.GetValue<bool>(),"lab probe failed");
                 if (op.Action=="collect")
                 {
-                    var profile=lab.Text("profile");
-                    LabEvidence.Metrics(profile,response.Obj("result"));
+                    LabEvidence.VerifyRun(lab.Text("profile"),ns,uid,lab.Obj("images"),response.Obj("evidence"));
                     Require(response.Text("prior")==ReceiptDigest,"incomplete lab receipt chain");
                 }
                 receipts.Add(Digest(response));

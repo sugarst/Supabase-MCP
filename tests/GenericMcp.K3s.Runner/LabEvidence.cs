@@ -25,6 +25,11 @@ internal static class LabEvidence
         return result;
     }
 
+    internal static string ImageKey(string name)=>name switch
+    {
+        "gateway"=>"router", "client" or "relay"=>"adapter", _=>name
+    };
+
     internal static void Runtime(JsonArray pods,JsonObject expected,string ns)
     {
         var observed=new HashSet<string>();
@@ -41,7 +46,7 @@ internal static class LabEvidence
             foreach (var status in pod.Obj("status").Items("containerStatuses"))
             {
                 var name=status.Text("name");
-                var key=name switch { "gateway"=>"router","client" or "relay"=>"adapter",_=>name };
+                var key=ImageKey(name);
                 var image=status.Text("imageID");
                 Require(containers.Remove(name) && status["ready"]!.GetValue<bool>() &&
                     (image==expected.Text(key) || image.EndsWith("@"+expected.Text(key),StringComparison.Ordinal)),"unready or unapproved container");
@@ -91,11 +96,11 @@ internal static class LabEvidence
         {
             var old=metrics["oldAccessAfterEnable"]!.GetValue<bool>();
             Require(result.Text("status")=="feasibility-only" && metrics.Number("supabaseRefreshAfterLogout") is 400 or 401 or 403 &&
-                (metrics.Number("oldMcpAfterEnable")==403 || old && metrics.Number("oldMcpAfterEnable")==200),"inconsistent M0 recovery");
+                metrics.Number("oldMcpAfterEnable")==403,"inconsistent M0 recovery");
             foreach (var key in new[]{"keycloakDeniedMs","supabaseDeniedMs","suspensionProbeMs","disabledProbeMs"})
                 Require(metrics.Number(key) is >=0 and <=5000,"denial outside probe window");
             extras=7;
-            recovery=old?"platform-revocation-required":"no-reactivation-observed";
+            recovery=old?"provider-restored-platform-denied":"no-reactivation-observed";
         }
         if (profile=="m1")
         {
@@ -109,13 +114,34 @@ internal static class LabEvidence
 
     internal static JsonObject Verify(string profile,string directory,string ns)
     {
+        return VerifyReceipts(profile,ns,Read(Path.Combine(directory,"images.json")),
+            key=>Read(Path.Combine(directory,key+".json")));
+    }
+
+    internal static JsonObject VerifyRun(string profile,string ns,string uid,JsonObject images,JsonObject evidence)
+    {
+        var keys=new HashSet<string>();
+        var record=VerifyReceipts(profile,ns,images,key=>
+        {
+            Require(evidence[key] is JsonObject,"missing lab receipt");
+            var value=evidence.Obj(key).DeepClone().AsObject();
+            Require(value["uid"]?.ToString()==uid && keys.Add(key),"lab run UID mismatch");
+            value.Remove("uid");
+            return value;
+        });
+        Require(evidence.Count==keys.Count,"unexpected lab receipt");
+        return record;
+    }
+
+    private static JsonObject VerifyReceipts(string profile,string ns,JsonObject images,Func<string,JsonObject> read)
+    {
         Owner(profile,ns);
-        var expected=Digests(Read(Path.Combine(directory,"images.json")));
+        var expected=Digests(images);
         var record=new JsonObject {["namespace"]=ns};
         record["runtimeImages"]=expected;
         JsonObject Receipt(string key,bool runtime)
         {
-            var value=Read(Path.Combine(directory,key+".json"));
+            var value=read(key);
             Require(value.Text("namespace")==ns,"evidence from a different run");
             value.Remove("namespace");
             if (runtime)

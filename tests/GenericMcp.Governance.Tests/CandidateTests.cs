@@ -28,6 +28,35 @@ public sealed class CandidateTests
         Assert.Equal(before, Digest(plan));
     }
 
+    [Theory]
+    [InlineData("cross-tool")]
+    [InlineData("cross-service")]
+    [InlineData("literal")]
+    [InlineData("missing")]
+    [InlineData("alias")]
+    [InlineData("optional")]
+    public void WorkloadCredentialsAreBoundToOneTool(string mutation)
+    {
+        const string name="Audit__Tools__check_stock__Key";
+        var entry=Parse("""
+            {"name":"Audit__Tools__check_stock__Key","valueFrom":{"secretKeyRef":{"name":"inventory-proof","key":"audit-check_stock"}}}
+            """);
+        var bindings=new Dictionary<string,(string,string)> { [name]=("inventory","audit-check_stock") };
+        var env=new Dictionary<string,JsonObject> { [name]=entry };
+        Catalog.CheckProofs(env,bindings);
+        var secret=entry.Obj("valueFrom").Obj("secretKeyRef");
+        switch (mutation)
+        {
+            case "cross-tool": secret["key"]="audit-check_amount"; break;
+            case "cross-service": secret["name"]="order-proof"; break;
+            case "literal": entry["value"]="fixture"; break;
+            case "missing": env.Clear(); break;
+            case "alias": env["Audit:Tools:check_stock:Key"]=entry; break;
+            case "optional": secret["optional"]=true; break;
+        }
+        Assert.Throws<InvalidDataException>(()=>Catalog.CheckProofs(env,bindings));
+    }
+
     [Fact]
     public void FailedCandidateIsNotPublished()
     {

@@ -184,7 +184,7 @@ public static class Delivery
         Require(deployments.Select(o=>o.Obj("metadata").Text("name")).Order(StringComparer.Ordinal)
             .SequenceEqual(workloads.Concat(["delegation","gateway","generic"]).Order(StringComparer.Ordinal)),"workload drift");
         Observation.CheckResources(rendered,workloads.Select(name=>(name,name)));
-        Catalog.CheckWorkloadBindings(rendered,workloads);
+        Catalog.CheckWorkloadBindings(rendered,current.Obj("delegation.json"));
         var maintenance=rendered.Single(o=>o!.Text("kind")=="CronJob")!.Obj("spec").Obj("jobTemplate").Obj("spec")
             .Obj("template").Obj("spec").Items("containers").Single();
         Require(maintenance.Text("name")=="psql","unexpected maintenance container");

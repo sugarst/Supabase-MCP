@@ -16,7 +16,7 @@ internal static class LabDeployment
         var digest=Sha(policy);
         var docs=Catalog.Render(root);
         Catalog.Verify(root,archive);
-        Catalog.CheckWorkloadBindings(docs,["order"]);
+        Catalog.CheckWorkloadBindings(docs,data);
         var expected=LabEvidence.Digests(images);
         var resources=new JsonArray();
         var pods=new HashSet<string>();
@@ -54,7 +54,7 @@ internal static class LabDeployment
                     foreach (var container in pod.Items("containers"))
                     {
                         var key=container.Text("name");
-                        var image=key=="gateway"?"router":key;
+                        var image=LabEvidence.ImageKey(key);
                         Require(container.Text("image").EndsWith("@"+expected.Text(image),StringComparison.Ordinal),"template image mismatch");
                         var managed=key is "order" or "generic" or "delegation";
                         var replacement=images.Text(image);

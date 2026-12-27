@@ -49,9 +49,11 @@ test('M0 rejects missing, negative and invalid durations', () => {
 });
 
 test('M0 records upstream recovery separately from mandatory platform containment', () => {
-    const restored = {...observation, oldAccessAfterEnable:true, oldMcpAfterEnable:200};
-    assert.equal(validateM0(restored), 'platform-revocation-required');
-    assert.throws(() => validateM0({...restored,oldAccessAfterEnable:false}));
+    const restored = {...observation, oldAccessAfterEnable:true, oldMcpAfterEnable:403};
+    assert.equal(validateM0(restored), 'provider-restored-platform-denied');
+    for (const oldAccessAfterEnable of [true,false]) {
+        assert.throws(() => validateM0({...restored,oldAccessAfterEnable,oldMcpAfterEnable:200}));
+    }
     for (const key of ['suspendedMcp','unblockedMcp','afterReverify']) {
         assert.throws(() => validateM0({...restored,[key]:200}));
     }

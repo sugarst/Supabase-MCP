@@ -269,10 +269,7 @@ async function disableUser(metrics) {
     metrics.oldAccessAfterEnable = (await inspect(u.token)).active;
     const before = await rawCall(u);
     metrics.oldMcpAfterEnable = before.status;
-    if (before.status === 200) {
-        const rows = await tool(u, 'generic__list_orders', {});
-        requireOk(rows.length === 1 && rows[0].id === own, 'restored-rls');
-    }
+    requireOk(before.status === 403, 'old-session-reactivated');
     await step('contain');
     metrics.suspendedMcp = (await rawCall(u)).status;
     await step('release');

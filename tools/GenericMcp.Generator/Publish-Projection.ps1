@@ -47,7 +47,12 @@ try {
     $null=$project.Project.ItemGroup[0].AppendChild($metadata)
     $project.Save($projectFile)
     dotnet restore $projectFile --locked-mode
-    dotnet publish $projectFile -c Release --no-restore -warnaserror -o $Destination
+    $output="$($stage.FullName)/publish"
+    dotnet publish $projectFile -c Release --no-restore -warnaserror -o $output
+    [IO.File]::WriteAllBytes("$($stage.FullName)/catalog.json",$catalogBytes)
+    dotnet "$output/GenericMcp.Host.dll" --verify-projection "$($stage.FullName)/catalog.json" $manifest.catalogSha256
+    $null=New-Item -ItemType Directory -Path $Destination -ErrorAction Stop
+    Get-ChildItem -LiteralPath $output -Force | Copy-Item -Destination $Destination -Recurse
 } finally {
     if ($stage.Parent.FullName -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -and $stage.Name -like 'mcp-projection-*') {
         Remove-Item -LiteralPath $stage.FullName -Recurse -Force

@@ -9,6 +9,21 @@ using GenericMcp.Host;
 using GenericMcp.Tools;
 using Npgsql;
 
+if (args.FirstOrDefault() == "--verify-projection")
+{
+    try
+    {
+        if (args.Length != 3) throw new InvalidOperationException("Expected a catalog file and SHA256.");
+        ApprovedProjection.Verify(args[1], args[2]);
+    }
+    catch (Exception error) when (error is InvalidOperationException or IOException or System.Text.Json.JsonException)
+    {
+        Console.Error.WriteLine($"Projection rejected: {error.Message}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 if (builder.Configuration["SecretsDirectory"] is { } directory)
     builder.Configuration.AddKeyPerFile(directory, optional: false, reloadOnChange: false);
@@ -94,15 +109,9 @@ if (!builder.Configuration.GetValue<bool>("Catalog:DelegatedOnly") ||
     builder.Configuration["Catalog:ComparisonOnly"] != null || builder.Configuration["Catalog:Sha256"] == null ||
     !string.IsNullOrEmpty(builder.Configuration["Mcp:PathBase"]))
     throw new InvalidOperationException("A pinned delegated catalog on /mcp is required.");
-var catalogText = builder.Configuration["Catalog:File"] is { } file ? File.ReadAllText(file) : null;
-if (builder.Configuration["Catalog:Sha256"] is { } digest && (catalogText == null ||
-    Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(catalogText))) != digest))
-    throw new InvalidOperationException("Generic catalog digest mismatch.");
-var catalog = ReadCatalog.Parse(catalogText ?? throw new InvalidOperationException("Missing catalog."));
-var projection = typeof(ToolCatalog).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
-    .Cast<System.Reflection.AssemblyMetadataAttribute>().SingleOrDefault(a => a.Key == "Projection")?.Value;
-if (catalog.Tables.Count > 0 ? projection != builder.Configuration["Catalog:Sha256"] : projection != null)
-    throw new InvalidOperationException("The compiled projection and the approved catalog must match.");
+var catalog = ApprovedProjection.Load(
+    builder.Configuration["Catalog:File"] ?? throw new InvalidOperationException("Missing catalog."),
+    builder.Configuration["Catalog:Sha256"]!);
 builder.Services.AddToolCatalog(features, catalog);
 
 CatalogGate.Register(builder.Services, builder.Configuration, database.ReadOnlyConnectionString);
