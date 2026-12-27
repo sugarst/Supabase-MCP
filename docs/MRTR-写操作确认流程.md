@@ -49,7 +49,7 @@
 
 默认只读。[隔离验收](第二阶段增强-k3s隔离验证与交付.md)中的 `write-suite` 才追加写工具到精确的路由白名单并启用委托写开关。要求入口身份同时满足 `generic.read`、`generic.write`、`pilot=enabled`、`writer=enabled`，还须通过数据面的角色与 RLS。仅有写 scope 不足以获取写权限。
 
-[网关协议测试](https://github.com/sugarst/Supabase-MCP/blob/1822ebc/tests/p1/write.mjs) 先用 SDK 建立网关会话，再向 `/pilot/mcp` 发送两轮请求。保留前述元数据和当前用户的 Bearer，另带以下请求头。工具名前缀和请求体必须一致。
+[网关协议测试](https://github.com/sugarst/Supabase-MCP/blob/2b3030bfea751f849765dcb482fede4c44d34b9c/tests/p1/write.mjs) 先用 SDK 建立网关会话，再向 `/pilot/mcp` 发送两轮请求。保留前述元数据和当前用户的 Bearer，另带以下请求头。工具名前缀和请求体必须一致。
 
 ```http
 Mcp-Session-Id: <当前网关会话>
