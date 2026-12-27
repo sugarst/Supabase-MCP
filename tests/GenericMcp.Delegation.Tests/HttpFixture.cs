@@ -224,15 +224,15 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
         return data.Access;
     }
 
-    // Keep only the rows touched by these single-login tests. Unknown operations must fail.
+    // A shared store represents one subject with multiple independent logins.
     private sealed class Store : State
     {
         internal CatalogStatus? Status = new(1, []);
         internal long GrantUntil;
-        private Session? session;
-        private string? login;
-        private Guid? lease;
-        internal readonly HashSet<Guid> Reservations = [];
+        private readonly Dictionary<string, Session> sessions = [];
+        private string? owner;
+        private readonly Dictionary<Guid, Guid> leases = [];
+        internal readonly Dictionary<Guid, Guid> Reservations = [];
         internal readonly TaskCompletionSource Contention = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Dictionary<string, Receipt> tickets = [];
         private readonly HashSet<string> used = [];
@@ -243,7 +243,8 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
             var data = JsonSerializer.SerializeToElement(payload, JsonSerializerOptions.Web);
             lock (tickets)
             {
-                var current = data.Text("login") == login ? session : null;
+                var login = data.Text("login") ?? "";
+                var current = sessions.GetValueOrDefault(login);
                 var digest = data.Text("digest") ?? "";
                 object? result;
                 if (data.Text("environment") != null && op is "issue" or "consume" or "live" &&
@@ -252,14 +253,29 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                 {
                     case "session": case "authorized_session": result = current; break;
                     case "link":
-                        if (session != null) { result = false; break; }
-                        login = data.Need("login");
-                        session = new(data.Field("id").GetGuid(), data.Need("actor"), data.Need("sealed"),
+                        if (current != null || owner != null && owner != data.Need("principal")) { result = false; break; }
+                        owner = data.Need("principal");
+                        sessions[data.Need("login")] = new(data.Field("id").GetGuid(), data.Need("actor"), data.Need("sealed"),
                             1, data.Field("until").GetInt64(), false);
                         result = true;
                         break;
-                    case "unlink": case "logout": case "suspend":
-                        if (current != null) { session = null; tickets.Clear(); Reservations.Clear(); }
+                    case "unlink": case "suspend":
+                        if (owner != data.Need("principal")) { result = false; break; }
+                        if (op == "unlink") owner = null;
+                        sessions.Clear();
+                        tickets.Clear();
+                        Reservations.Clear();
+                        leases.Clear();
+                        result = current != null;
+                        break;
+                    case "logout":
+                        if (current != null)
+                        {
+                            sessions.Remove(login);
+                            leases.Remove(current.Id);
+                            foreach (var pair in tickets.Where(p => p.Value.Id == current.Id).ToArray()) tickets.Remove(pair.Key);
+                            foreach (var pair in Reservations.Where(p => p.Value == current.Id).ToArray()) Reservations.Remove(pair.Key);
+                        }
                         result = current != null;
                         break;
                     case "catalog": result = Status; break;
@@ -267,44 +283,48 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                     case "reserve":
                         if (current == null || current.Id != data.Field("id").GetGuid()) { result = null; break; }
                         result = !current.Busy && current.Generation == data.Field("generation").GetInt64()
-                            && Reservations.Add(data.Field("reservation").GetGuid());
+                            && Reservations.TryAdd(data.Field("reservation").GetGuid(), current.Id);
                         break;
                     case "finish":
-                        result = session?.Id == data.Field("id").GetGuid() && Reservations.Remove(data.Field("reservation").GetGuid());
+                        var reservation = data.Field("reservation").GetGuid();
+                        result = Reservations.GetValueOrDefault(reservation) == data.Field("id").GetGuid() && Reservations.Remove(reservation);
                         break;
                     case "issue":
                         if (current is not { Busy: false } || current.Generation != data.Field("generation").GetInt64()
-                            || !Reservations.Contains(data.Field("reservation").GetGuid())) { result = false; break; }
+                            || Reservations.GetValueOrDefault(data.Field("reservation").GetGuid()) != current.Id) { result = false; break; }
                         GrantUntil = data.Field("until").GetInt64();
                         result = tickets.TryAdd(digest, new(current!.Id, data.Need("sealed")));
                         break;
                     case "peek": result = tickets.GetValueOrDefault(digest); break;
-                    case "consume": result = current != null && used.Add(digest); break;
+                    case "consume":
+                        result = current != null && tickets.GetValueOrDefault(digest)?.Id == current.Id && used.Add(digest);
+                        break;
                     case "abandon":
                         Contention.TrySetResult();
                         result = false; // The short fixture lease has not expired.
                         break;
                     case "claim":
-                        if (Reservations.Count != 0) Contention.TrySetResult();
-                        result = Reservations.Count == 0 && current is { Busy: false } && current.Generation == data.Field("generation").GetInt64();
+                        var reserved = current != null && Reservations.ContainsValue(current.Id);
+                        if (reserved) Contention.TrySetResult();
+                        result = !reserved && current is { Busy: false } && current.Generation == data.Field("generation").GetInt64();
                         if ((bool)result)
                         {
-                            lease = data.Field("lease").GetGuid();
-                            session = current! with { Busy = true };
+                            leases[current!.Id] = data.Field("lease").GetGuid();
+                            sessions[login] = current with { Busy = true };
                         }
                         break;
                     case "rotate":
                         result = current is { Busy: true } && current.Generation == data.Field("generation").GetInt64()
-                            && lease == data.Field("lease").GetGuid();
+                            && leases.GetValueOrDefault(current.Id) == data.Field("lease").GetGuid();
                         if ((bool)result)
                         {
-                            session = current! with { Busy = false, Generation = current.Generation + 1, Sealed = data.Need("sealed") };
-                            lease = null;
+                            sessions[login] = current! with { Busy = false, Generation = current.Generation + 1, Sealed = data.Need("sealed") };
+                            leases.Remove(current.Id);
                         }
                         break;
                     case "live":
                         result = current is { Busy: false } && current.Generation == data.Field("generation").GetInt64()
-                            && tickets.ContainsKey(digest) && used.Contains(digest) == data.Field("call").GetBoolean();
+                            && tickets.GetValueOrDefault(digest)?.Id == current.Id && used.Contains(digest) == data.Field("call").GetBoolean();
                         break;
                     default: throw new InvalidOperationException(op);
                 }

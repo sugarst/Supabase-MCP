@@ -50,7 +50,7 @@ dotnet publish samples/InventoryMcp/InventoryMcp.Host -c Release --no-restore -o
 | r3 | Order | 12 | 移除库存服务的目录、换票、路由、审计入口与网络访问。保留库存读取 |
 | r4 | Order、Inventory | 13 | 按新代次恢复服务，拒绝 r2 未消费票据 |
 
-仅有基础读取权时可见 7 项。仅增加 `inventory.read` 时可见 10 项。库存 CSV 还需 `inventory.export`。单独授予 `inventory.check` 和 pilot 无法看到库存工具或库存表。用于多工具隔离测试的 [review](../tests/k3s/review.mjs) 不进入这四个发布包。
+仅有基础读取权时可见 7 项。仅增加 `inventory.read` 时可见 10 项。库存 CSV 还需 `inventory.export`。单独授予 `inventory.check` 和 pilot 无法看到库存工具或库存表。用于多工具隔离测试的 [review](https://github.com/sugarst/Supabase-MCP/blob/2b3030bfea751f849765dcb482fede4c44d34b9c/tests/k3s/review.mjs) 不进入这四个发布包。
 
 ### B15 业务并发与共享资源预算
 

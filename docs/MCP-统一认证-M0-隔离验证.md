@@ -65,49 +65,18 @@
 
 ## 5. 如何复现
 
-### 5.1 本地离线检查
-
-[CI](../.github/workflows/ci.yml) 对两个 Python 脚本做语法检查，并执行 [M0 结果契约反例测试](../tests/k3s/m0-contract.test.mjs)。反例包括遗漏字段、意外携带凭据、把令牌自然过期当作撤权、把 503 当作权限拒绝和超出观测时限。离线测试不能替代真实提供方验证。
+[测试客户端](../tests/k3s/m0-client.mjs)保留跨语言采集职责。[LabEvidence.Metrics](../tests/GenericMcp.K3s.Runner/LabEvidence.cs) 统一判定回执，[LabTests](../tests/GenericMcp.K3s.Tests/LabTests.cs) 在现有 CI 中覆盖正反例。以下命令从仓库根目录执行，只进行离线检查。
 
 ```powershell
-python -m py_compile tests/k3s/lab.py tests/k3s/m0.py
 node --check tests/k3s/m0-client.mjs
-node --test tests/k3s/m0-contract.test.mjs
+dotnet test tests/GenericMcp.K3s.Tests -c Release
 ```
 
-### 5.2 现有 k3s 集群上的一次性副本
+M0 使用 `images.json`、`result.json`，核对 `status=feasibility-only`、步骤、镜像摘要和恢复结论。四项拒绝时延均为 0～5000 毫秒的整数。自然到期、服务故障、缺项或额外敏感字段都不能当作撤权。上游恢复后旧 MCP 调用仍应被拒绝。
 
-使用 Python 3.12、PyYAML、cryptography、Node 24 和含 Kustomize 的 kubectl。在仓库根目录运行，禁止使用 Python 优化模式。测试使用集群资源和镜像仓库，不使用本地 Docker。不要对共享 Supabase 数据库、已有 realm 或正式委托服务直接执行测试步骤。
+如已有本次隔离实验的脱敏回执，设置 `$ns` 为对应的 `mcp-verify-m0-` 加八位小写十六进制后缀，执行 `dotnet run --project tests/GenericMcp.K3s.Runner -c Release -- report m0 artifacts/m0 $ns`。核对退出码与摘要。`offlineOnly=true` 仅表示已有材料符合约束，不证明真实服务可用。不要上传令牌、凭据或原始业务响应。
 
-**复跑与历史证据的差别**　上文“安装至 023”指当次实验。当前 [m0.initialize](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/m0.py) 默认调用 [lab.migrate_readonly](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/lab.py)，沿历史升级路径安装至 [027](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/027_delegation_reservations.sql)。M0 仍使用锁定归档内的应用镜像，建库版本和运行镜像要分别记录。该实验不能证明当前委托程序集、PAT 或门户已经通过验收。
-
-1. 指定单个 `KUBECONFIG`，核对当前集群。有命名空间创建权限，集群支持 NetworkPolicy。配额为 19 个 Pod、CPU 请求 950m、内存请求 3300 MiB、内存限制合计 5800 MiB。测试用临时存储，Pod 丢失后应重新建实验。
-2. 在 Git 忽略的 `artifacts/m0/images.json` 提供获批的十个完整镜像引用，每项含 `@sha256:` 和 64 位小写摘要。键为 `db`、`auth`、`kc`、`adapter`（Node 测试客户端）、`edge`、`postgrest`、`router`、`generic`、`order` 和 `delegation`。不把仓库账号写进该文件。
-3. `M0_RELEASE` 指向[平台交付流程](Generic-MCP-交付与治理.md)保存的八工具 `phase2-readonly-v1-r1` 归档。脚本校验清单、逐文件内容、应用镜像和独立策略摘要。本次基准清单 SHA-256 为 `091a3707ade6f1c421b12af458d2fccdeeb9229370162788eac0e239b59f5c2f`。新版本应单独评审，并更新基线和测试，禁止临时跳过校验。
-4. 先运行 `prepare`。如需私有镜像拉取权限，在新命名空间配专用只读拉取 Secret，将 `LAB_PULL_SECRET` 设为其名称，再运行 `provision`。输出里的实验名和 `artifacts/m0/owner.json` 中的 UID 用于防止误操作其他环境。
-
-```powershell
-$env:KUBECONFIG = $kubeconfig
-$env:M0_RELEASE = $approvedBundle
-kubectl config current-context
-python tests/k3s/m0.py prepare
-if ($LASTEXITCODE -ne 0) { throw 'M0 prepare failed' }
-$ns = (Get-Content -Raw artifacts/m0/owner.json | ConvertFrom-Json).name
-# 如需要，先在 $ns 配置专用拉取引用，再继续
-foreach ($action in @('provision', 'database', 'deploy', 'fixtures', 'verify')) {
-    python tests/k3s/m0.py $action $ns
-    if ($LASTEXITCODE -ne 0) { throw "M0 $action failed" }
-}
-```
-
-[实验编排](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/m0.py)调用[隔离实验公共方法](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/lab.py)。[客户端](../tests/k3s/m0-client.mjs)在集群内部运行，和编排器按阶段同步，只有合成环境的管理控制端能切换测试用户状态。客户端通过标准输入获取本轮所需参数，拒绝记录令牌、授权码和业务响应。`verify` 等待真实到期。重复执行前，测试编排会等到上一轮审计事件已过去 62 秒。曾在连续复跑时触发 Generic 能力检查限流，该次失败未计入通过记录。保持原配额，禁止将限流当作撤权或静默重试。观察所有阶段的通过标识、进程退出码和 `artifacts/m0/result.json`，勿将历史文件作为本轮凭证。结果中的 `platform-revocation-required` 表示还必须实施平台侧撤权。
-
-结束时即使验证失败也要核对命名空间，移除本轮专用副本。清理脚本会核对名称、前缀与 UID，保留本地脱敏结果。禁止把旧隔离环境或业务命名空间作为参数。
-
-```powershell
-python tests/k3s/m0.py destroy $ns
-kubectl get namespace $ns --ignore-not-found
-```
+[原实验步骤](https://github.com/sugarst/Supabase-MCP/blob/2b3030bfea751f849765dcb482fede4c44d34b9c/docs/MCP-统一认证-M0-隔离验证.md)仅供历史记录追溯。当前[编排入口](../tests/GenericMcp.K3s.Runner/Program.cs)将计划模拟、批准检查和真实执行分开。真实复跑须另行批准独立实验环境、核对镜像、命名空间所有权和清理结果，禁止使用共享业务库。
 
 ## 6. M0 的验证边界与后续覆盖
 

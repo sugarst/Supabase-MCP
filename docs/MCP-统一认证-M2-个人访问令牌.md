@@ -85,24 +85,18 @@ PAT 的 `ttlDays` 默认为 7，可选 1～30 的整数，截止时间不超过�
 
 ## 5. 复跑
 
-[集群编排](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/m2.py)复用 [M0 准备步骤](MCP-统一认证-M0-隔离验证.md)的独立 `KUBECONFIG`、获批归档 `M0_RELEASE` 及十项镜像摘要清单。将镜像清单放入 Git 忽略的 `artifacts/m2/images.json`。仅允许新建 `mcp-verify-m2-` 前缀的命名空间，并校验 `owner.json` 中的 UID。所有真实写入、用户和订单均在临时副本内。不得对共享域或业务数据库运行验证脚本。
+[测试客户端](../tests/k3s/m2-client.mjs)保留跨语言采集职责。[LabEvidence.Metrics](../tests/GenericMcp.K3s.Runner/LabEvidence.cs) 统一判定回执，[LabTests](../tests/GenericMcp.K3s.Tests/LabTests.cs) 在现有 CI 中覆盖正反例。以下命令从仓库根目录执行，只进行离线检查。
 
 ```powershell
-dotnet publish src/GenericMcp.Delegation.Host -c Release -p:McpProfile=Platform -p:UseAppHost=false -o artifacts/m2/adapter
-if ($LASTEXITCODE) { throw 'publish failed' }
-python tests/k3s/m2.py prepare
-if ($LASTEXITCODE) { throw 'prepare failed' }
-$ns = (Get-Content -Raw artifacts/m2/owner.json | ConvertFrom-Json).name
-# 若使用私有仓库，先在新命名空间配置只读拉取 Secret，再设置 LAB_PULL_SECRET
-foreach ($action in @('provision','database','deploy','fixtures','checks','verify')) {
-    python tests/k3s/m2.py $action $ns
-    if ($LASTEXITCODE) { throw "M2 $action failed" }
-}
+node --check tests/k3s/m2-client.mjs
+dotnet test tests/GenericMcp.K3s.Tests -c Release
 ```
 
-检查 `artifacts/m2/checks.json` 和 `artifacts/m2/result.json` 的命名空间、镜像与程序集摘要、步骤、指标及 `recovery=verified`。失败和 `pending` 均不得作为通过证据。复跑前按审计时间等待新的限流窗口。完成后检查临时环境名并执行 `python tests/k3s/m2.py destroy $ns`。
+M2 使用 `images.json`、`checks.json`、`result.json`，核对命名空间、运行镜像摘要、`recovery=verified`，以及 PAT 隔离、续期和撤销。M3、M4 的 `regression` 复用这组规则。[数据库测试](../tests/DatabaseChecks/personal-tokens.sql)另行覆盖租约竞争和清理。 数据库检查顺序为 `inventory`、`extension`、`nonempty`、`governed`。
 
-[测试客户端](../tests/k3s/m2-client.mjs)使用合成账号，不在日志中打印口令、令牌、地址参数和业务数据。通过不同 Pod IP 交替请求，TLS 仍校验 `delegation` 主机名和实验 CA。[验收契约](../tests/k3s/m2-contract.mjs)拒绝缺项、异常状态码和多余字段。[数据库测试](../tests/DatabaseChecks/personal-tokens.sql)使用真实 PostgreSQL 事务校验租约竞争、旧代次、丢失响应、权限分离和清理。
+如已有本次隔离实验的脱敏回执，设置 `$ns` 为对应的 `mcp-verify-m2-` 加八位小写十六进制后缀，执行 `dotnet run --project tests/GenericMcp.K3s.Runner -c Release -- report m2 artifacts/m2 $ns`。核对退出码与摘要。`offlineOnly=true` 仅表示已有材料符合约束，不证明真实服务可用。不要上传令牌、凭据或原始业务响应。
+
+[原实验步骤](https://github.com/sugarst/Supabase-MCP/blob/2b3030bfea751f849765dcb482fede4c44d34b9c/docs/MCP-统一认证-M2-个人访问令牌.md)仅供历史记录追溯。当前[编排入口](../tests/GenericMcp.K3s.Runner/Program.cs)将计划模拟、批准检查和真实执行分开。真实复跑须另行批准独立实验环境、核对镜像、命名空间所有权和清理结果，禁止使用共享业务库。
 
 ## 6. 验收记录
 

@@ -64,14 +64,18 @@ internal static class LabEvidence
 
     internal static void Metrics(string profile,JsonObject result)
     {
-        var metrics=result.Obj("metrics");
+        var metrics=result["metrics"] as JsonObject ?? throw new InvalidDataException("missing metrics");
+        int Integer(string key) => metrics[key] is JsonValue field && field.TryGetValue<int>(out var n)
+            ? n : throw new InvalidDataException("expected integer metric");
         var steps=profile switch
         {
             "m0"=>"linked rotated suspend resume revoked disable enable contain release data-revoked tenant audit",
             "m1"=>"disable enable rapid block release tenant audit",
-            _=>"issued expire sample scoped restart renewed disable enable clean"
+            "m2" or "m3" or "m4"=>"issued expire sample scoped restart renewed disable enable clean",
+            _=>throw new InvalidDataException("invalid profile")
         };
-        Require(Candidate.Strings(result["steps"]!).SequenceEqual(steps.Split()),"missing or reordered probe");
+        Require(result["steps"] is JsonArray actual && actual.Select(s=>s?.ToString()).SequenceEqual(steps.Split()),
+            "missing or reordered probe");
         var required=Parse(profile switch
         {
             "m0"=>"""
@@ -94,22 +98,23 @@ internal static class LabEvidence
         var extras=0;
         if (profile=="m0")
         {
-            var old=metrics["oldAccessAfterEnable"]!.GetValue<bool>();
-            Require(result.Text("status")=="feasibility-only" && metrics.Number("supabaseRefreshAfterLogout") is 400 or 401 or 403 &&
-                metrics.Number("oldMcpAfterEnable")==403,"inconsistent M0 recovery");
+            if (metrics["oldAccessAfterEnable"] is not JsonValue access || !access.TryGetValue<bool>(out var old))
+                throw new InvalidDataException("missing M0 access observation");
+            Require(JsonNode.DeepEquals(result["status"],"feasibility-only") && Integer("supabaseRefreshAfterLogout") is 400 or 401 or 403 &&
+                Integer("oldMcpAfterEnable")==403,"inconsistent M0 recovery");
             foreach (var key in new[]{"keycloakDeniedMs","supabaseDeniedMs","suspensionProbeMs","disabledProbeMs"})
-                Require(metrics.Number(key) is >=0 and <=5000,"denial outside probe window");
+                Require(Integer(key) is >=0 and <=5000,"denial outside probe window");
             extras=7;
             recovery=old?"provider-restored-platform-denied":"no-reactivation-observed";
         }
         if (profile=="m1")
         {
-            Require(metrics.Number("oldRefresh") is 400 or 403 && result.Text("restart")=="preserved","restart not verified");
+            Require(Integer("oldRefresh") is 400 or 403 && JsonNode.DeepEquals(result["restart"],"preserved"),"restart not verified");
             recovery="enforced";
             extras=1;
         }
         Require(metrics.Count==required.Count+extras && required.All(p=>JsonNode.DeepEquals(p.Value,metrics[p.Key])) &&
-            result.Text("recovery")==recovery,"unexpected probe metrics");
+            JsonNode.DeepEquals(result["recovery"],recovery),"unexpected probe metrics");
     }
 
     internal static JsonObject Verify(string profile,string directory,string ns)

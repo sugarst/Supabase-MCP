@@ -139,6 +139,27 @@ public class GeneratedToolsTests
     }
 
     [Fact]
+    public async Task ExplicitReadProjectionKeepsListGetCountAndCsvConsistent()
+    {
+        var row = SampleRow();
+        var (tools, audit) = CreateTools(new FakeTables { Row = row, CountResult = 1 });
+        var ct = TestContext.Current.CancellationToken;
+        using var rows = JsonDocument.Parse(await tools.ListOrders(ct: ct));
+        using var single = JsonDocument.Parse(await tools.GetOrders(row.Id!.Value, ct));
+        using var count = JsonDocument.Parse(await tools.CountOrders(ct));
+        var csv = await tools.ExportOrdersCsv(limit: 10, ct: ct);
+        var item = Assert.Single(rows.RootElement.EnumerateArray());
+        Assert.True(JsonElement.DeepEquals(item, single.RootElement));
+        Assert.Equal(1, count.RootElement.GetProperty("count").GetInt32());
+        var lines = csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        Assert.Equal("id,user_id,tenant_id,status,amount,created_at", lines[0]);
+        Assert.StartsWith($"{row.Id},{row.UserId},{row.TenantId},{row.Status},", lines[1]);
+        Assert.Equal(["list_orders", "get_orders", "count_orders", "export_orders_csv"],
+            audit.Records.Select(r => r.ToolName));
+    }
+
+    [Fact]
     public async Task ListOrders_ReturnsJsonAndWritesAudit()
     {
         var (tools, audit) = CreateTools(new FakeTables { Row = SampleRow() });

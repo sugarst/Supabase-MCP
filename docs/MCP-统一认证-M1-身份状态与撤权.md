@@ -89,23 +89,18 @@ RESET ROLE;
 
 ## 4. 复跑与证据
 
-按 [M0 隔离准备](MCP-统一认证-M0-隔离验证.md)提供单个 `KUBECONFIG`、获批 `M0_RELEASE` 和十项镜像锁。M1 使用独立的 `artifacts/m1/images.json`、`owner.json`、`checks.json` 与 `result.json`。在源代码根目录执行。`prepare` 只允许新建临时命名空间。后续动作同时核对命名空间名和 UID。若私有镜像需要拉取凭据，在 `prepare` 后、`provision` 前为临时命名空间配置独立只读引用并设置 `LAB_PULL_SECRET`。
-
-当前 `database` 使用历史建库路径并启用 `required`。`checks` 在独立实例验证空库、历史库和治理库，三条路径都包含 027。`persistence` 另行验证委托副本重建后的撤权状态。数据库脚本检查通过不能代替身份提供方的启停和重新验证测试。
+[测试客户端](../tests/k3s/m1-client.mjs)保留跨语言采集职责。[LabEvidence.Metrics](../tests/GenericMcp.K3s.Runner/LabEvidence.cs) 统一判定回执，[LabTests](../tests/GenericMcp.K3s.Tests/LabTests.cs) 在现有 CI 中覆盖正反例。以下命令从仓库根目录执行，只进行离线检查。
 
 ```powershell
-dotnet publish src/GenericMcp.Delegation.Host -c Release -p:McpProfile=Platform -p:UseAppHost=false -o artifacts/m1/adapter
-if ($LASTEXITCODE) { throw 'publish failed' }
-python tests/k3s/m1.py prepare
-if ($LASTEXITCODE) { throw 'prepare failed' }
-$ns = (Get-Content -Raw artifacts/m1/owner.json | ConvertFrom-Json).name
-foreach ($action in @('provision','database','deploy','fixtures','checks','verify','persistence')) {
-    python tests/k3s/m1.py $action $ns
-    if ($LASTEXITCODE) { throw "M1 $action failed" }
-}
+node --check tests/k3s/m1-client.mjs
+dotnet test tests/GenericMcp.K3s.Tests -c Release
 ```
 
-检查 [M1 编排](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/m1.py)、[客户端](../tests/k3s/m1-client.mjs)和[结果契约](../tests/k3s/m1-contract.mjs)。必须检查进程退出码、命名空间、本次程序集摘要、`checks.json` 的三条路径、`recovery=enforced` 和 `restart=preserved`。`pending`、结果缺项、503、自然过期、遗留文件都不能用于证明撤权。实验结束后核对目标并执行 `python tests/k3s/m1.py destroy $ns`。不要将用户令牌、数据库密码、管理事件正文或测试账号写入验收记录。
+M1 使用 `images.json`、`checks.json`、`result.json`，核对命名空间、运行镜像摘要、`recovery=enforced` 与 `restart=preserved`。旧访问链和刷新链均须拒绝。旧刷新仅接受 400 或 403，503 不计作撤权。 数据库检查顺序为 `inventory`、`extension`、`nonempty`、`governed`。
+
+如已有本次隔离实验的脱敏回执，设置 `$ns` 为对应的 `mcp-verify-m1-` 加八位小写十六进制后缀，执行 `dotnet run --project tests/GenericMcp.K3s.Runner -c Release -- report m1 artifacts/m1 $ns`。核对退出码与摘要。`offlineOnly=true` 仅表示已有材料符合约束，不证明真实服务可用。不要上传令牌、凭据或原始业务响应。
+
+[原实验步骤](https://github.com/sugarst/Supabase-MCP/blob/2b3030bfea751f849765dcb482fede4c44d34b9c/docs/MCP-统一认证-M1-身份状态与撤权.md)仅供历史记录追溯。当前[编排入口](../tests/GenericMcp.K3s.Runner/Program.cs)将计划模拟、批准检查和真实执行分开。真实复跑须另行批准独立实验环境、核对镜像、命名空间所有权和清理结果，禁止使用共享业务库。
 
 ## 5. 放行边界
 

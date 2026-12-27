@@ -3,6 +3,87 @@ using static Canonical;
 
 public sealed class CandidateTests
 {
+    [Fact]
+    public void PlatformChangeRequiresFreshAuthorizationAndMinimalGrants()
+    {
+        var access = Parse("""{"desktop":true,"pat":true,"unselectedDenied":4,"missingRead":403}""");
+        var platform = Parse("""{"old":403,"stale":409,"reauthorized":true,"revoked":401}""");
+        Observation.BusinessAccess(access, platform);
+        foreach (var key in access.Select(p => p.Key))
+        {
+            var altered = access.DeepClone().AsObject();
+            altered.Remove(key);
+            Assert.Throws<InvalidDataException>(() => Observation.BusinessAccess(altered, platform));
+        }
+        foreach (var key in platform.Select(p => p.Key))
+        {
+            var altered = platform.DeepClone().AsObject();
+            if (key == "reauthorized") altered[key] = false;
+            else altered[key] = 200;
+            Assert.Throws<InvalidDataException>(() => Observation.BusinessAccess(access, altered));
+        }
+    }
+
+    [Fact]
+    public void RolloutRequiresObservationsDuringBothChangesAndFinalRevocation()
+    {
+        var metrics = Parse("""{"orders":8,"stock":8,"revoked":401,"samples":[]}""");
+        var samples = metrics["samples"]!.AsArray();
+        foreach (var phase in new[] { "promote","promote","during-promote","rollback","rollback","during-rollback","verified","verified" })
+            samples.Add(new JsonObject { ["phase"]=phase, ["start"]=samples.Count * 10d, ["elapsed"]=5d });
+        Observation.RolloutMetrics(metrics);
+        foreach (var key in new[] { "orders","stock","revoked" })
+        {
+            var altered = metrics.DeepClone().AsObject();
+            altered[key] = 200;
+            Assert.Throws<InvalidDataException>(() => Observation.RolloutMetrics(altered));
+        }
+        foreach (var index in new[] { 2, 5 })
+        {
+            var altered = metrics.DeepClone().AsObject();
+            altered["samples"]![index]!["phase"] = "verified";
+            Assert.Throws<InvalidDataException>(() => Observation.RolloutMetrics(altered));
+        }
+        samples[3]!["start"] = 1d;
+        Assert.Throws<InvalidDataException>(() => Observation.RolloutMetrics(metrics));
+    }
+
+    [Fact]
+    public void RevocationRequiresBothIndependentControlsAndAuditRecovery()
+    {
+        var race = Parse("""{"stale":401,"blocked":403,"patHint":false,"inventory":true,"generic":true}""");
+        var audit = Parse("""
+            {
+                "metrics":{"gap":"0123456789abcdef0123456789abcdef","restored":true},
+                "exception":{"trace":"0123456789abcdef0123456789abcdef","attempts":1}
+            }
+            """);
+        Observation.RevocationMetrics(race, audit);
+        race["stale"] = 403;
+        Observation.RevocationMetrics(race, audit);
+        foreach (var (key, value) in race)
+        {
+            var altered = race.DeepClone().AsObject();
+            if (key is "stale" or "blocked") altered[key] = 503;
+            else altered[key] = !value!.GetValue<bool>();
+            Assert.Throws<InvalidDataException>(() => Observation.RevocationMetrics(altered, audit));
+        }
+        audit.Obj("metrics")["restored"] = false;
+        Assert.Throws<InvalidDataException>(() => Observation.RevocationMetrics(race, audit));
+        audit.Obj("metrics")["restored"] = true;
+        audit.Obj("exception")["attempts"] = 2;
+        Assert.Throws<InvalidDataException>(() => Observation.RevocationMetrics(race, audit));
+        audit.Obj("exception")["attempts"] = 1;
+        audit.Obj("exception")["trace"] = "abcdef0123456789abcdef0123456789";
+        Assert.Throws<InvalidDataException>(() => Observation.RevocationMetrics(race, audit));
+        foreach (var invalid in new[] { "", "sample-trace" })
+        {
+            audit.Obj("metrics")["gap"] = invalid;
+            audit.Obj("exception")["trace"] = invalid;
+            Assert.Throws<InvalidDataException>(() => Observation.RevocationMetrics(race, audit));
+        }
+    }
+
     [Theory]
     [InlineData("clean")]
     [InlineData("dirty")]

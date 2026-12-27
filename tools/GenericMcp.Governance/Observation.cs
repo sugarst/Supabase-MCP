@@ -20,6 +20,64 @@ public static class Observation
     }
 
     public static void Hash(string value) => Require(Regex.IsMatch(value, @"\A[a-f0-9]{64}\z"), "expected sha256");
+
+    // Verify measurements independently of the receiver's aggregate pass/fail flag.
+    public static void FaultMetrics(JsonObject metrics)
+    {
+        var burst = metrics.Items("burst").ToArray();
+        Require(burst.Length == 16, "incomplete fault waves");
+        for (var i = 0; i < burst.Length; i++)
+        {
+            var ms = burst[i]["ms"]!.GetValue<double>();
+            var outcome = burst[i].Text("outcome");
+            Require(double.IsFinite(ms) && ms >= 0 && (i != 8 || ms >= 4000), "invalid fault duration");
+            // error-200 is an explicit JSON-RPC error inside an HTTP success response.
+            Require(i == 0 ? outcome == "aborted" : outcome is "error-200" or "error-502" or "error-503" or "error-504",
+                "unexpected fault outcome");
+        }
+        foreach (var (key, percentile, limit) in new[] { ("samples", "readP95", 500), ("checks", "controlP95", 2000) })
+        {
+            var values = metrics[key]!.AsArray().Select(v => v!.GetValue<double>()).Order().ToArray();
+            Require(values.Length == 20 && values.All(double.IsFinite) && values[0] > 0 &&
+                values[18] == metrics[percentile]!.GetValue<double>() && values[18] <= limit, "p95 budget");
+        }
+    }
+
+    public static void BusinessAccess(JsonObject access, JsonObject platform)
+    {
+        Require(JsonNode.DeepEquals(access, Parse("""{"desktop":true,"pat":true,"unselectedDenied":4,"missingRead":403}""")),
+            "missing business access controls");
+        Require(JsonNode.DeepEquals(platform, Parse("""{"old":403,"stale":409,"reauthorized":true,"revoked":401}""")),
+            "invalid platform reauthorization");
+    }
+
+    public static void RolloutMetrics(JsonObject metrics)
+    {
+        string[] phases = ["promote", "promote", "during-promote", "rollback", "rollback", "during-rollback", "verified", "verified"];
+        var samples = metrics.Items("samples").ToArray();
+        Require(metrics.Number("orders") == 8 && metrics.Number("stock") == 8 && metrics.Number("revoked") == 401 &&
+            samples.Select(s => s.Text("phase")).SequenceEqual(phases), "incomplete rollout or revocation");
+        double previous = 0;
+        foreach (var sample in samples)
+        {
+            var start = sample["start"]!.GetValue<double>();
+            var elapsed = sample["elapsed"]!.GetValue<double>();
+            Require(start >= previous && elapsed >= 0 && double.IsFinite(start + elapsed), "invalid rollout interval");
+            previous = start + elapsed;
+        }
+    }
+
+    public static void RevocationMetrics(JsonObject race, JsonObject audit)
+    {
+        Require(race.Number("stale") is 401 or 403 && race.Number("blocked") == 403 &&
+            !race["patHint"]!.GetValue<bool>() && race["inventory"]!.GetValue<bool>() && race["generic"]!.GetValue<bool>(),
+            "revocation must preserve unrelated reads");
+        var metrics = audit.Obj("metrics");
+        var exception = audit.Obj("exception");
+        var gap = metrics.Text("gap");
+        Require(metrics["restored"]!.GetValue<bool>() && Regex.IsMatch(gap, @"\A[0-9a-f]{32}\z") &&
+            exception.Text("trace") == gap && exception.Number("attempts") == 1, "unmatched audit recovery");
+    }
     public static void Image(string value) => Require(Regex.IsMatch(value, @"\A[^\s@]+@sha256:[a-f0-9]{64}\z"), "immutable image required");
     private static bool IsUnit(string name) => Regex.IsMatch(name, @"\A[a-z][a-z0-9]{0,18}unit[12]\z");
     public static JsonObject Isolation(IEnumerable<string> services)

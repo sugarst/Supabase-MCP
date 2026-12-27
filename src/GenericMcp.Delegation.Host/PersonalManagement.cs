@@ -11,7 +11,15 @@ internal sealed class PersonalManagement(Settings cfg, State state, Identity ide
     ReleaseAuthorization authorization, Vault vault, PersonalAuthorizations storage, PersonalKeys keys)
 {
     private sealed record Callback(string State, string Code, string Email, string Password);
-    private sealed record Issue(string Name, string ReleaseDigest, TokenRight[] Tools, int TtlDays = 7);
+    internal sealed record Issue(string Name, string ReleaseDigest, TokenRight[] Tools, int TtlDays = 7)
+    {
+        internal void Validate(string? activeDigest)
+        {
+            Require(!string.IsNullOrWhiteSpace(activeDigest) && ReleaseDigest == activeDigest, 409);
+            Require(Tools != null && Name != null && TtlDays is >= 1 and <= 30 && Name.Trim().Length is >= 1 and <= 64
+                && !Name.Any(char.IsControl), 400);
+        }
+    }
     private sealed record Rotate(int Version);
     private sealed record Renewal(string Verifier, Guid? Previous);
 
@@ -130,10 +138,8 @@ internal sealed class PersonalManagement(Settings cfg, State state, Identity ide
         var version = rotate ? Input<Rotate>(req, body).Version : 0;
         if (issue != null)
         {
-            Require(issue.ReleaseDigest == cfg.ActiveDigest, 409);
-            Require(issue.Tools != null && issue.Name != null && issue.TtlDays is >= 1 and <= 30 && issue.Name.Trim().Length is >= 1 and <= 64
-                && !issue.Name.Any(char.IsControl), 400);
-            TokenRight.Validate(issue.Tools!, TokenRight.Available(cfg.Candidate!, await Current(owner, desktop.Access)));
+            issue.Validate(cfg.ActiveDigest);
+            TokenRight.Validate(issue.Tools, TokenRight.Available(cfg.Candidate!, await Current(owner, desktop.Access)));
         }
         else Require(version > 0, 400);
         var token = keys.Generate();
