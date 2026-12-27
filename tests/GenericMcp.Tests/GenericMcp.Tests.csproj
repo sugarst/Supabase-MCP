@@ -18,8 +18,9 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <ProjectReference Include="../../sdk/GenericMcp.Business.Hosting/GenericMcp.Business.Hosting.csproj" />
-    <None Include="../../catalog/releases/phase2-readonly-v1/generic.json" Link="generic-candidate.json" CopyToOutputDirectory="PreserveNewest" />
-    <Compile Include="../../samples/InventoryMcp/Generated/*.cs" Condition="'$(IncludeStockExample)' != 'true'" />
+    <None Include="../fixtures/orders/generic.json" Link="generic-candidate.json" CopyToOutputDirectory="PreserveNewest" />
+    <Compile Include="../fixtures/orders/Host/**/*.cs" />
+    <Compile Include="../../samples/InventoryMcp/Generated/*.cs" />
     <None Include="../../samples/InventoryMcp/Generated/*.cs" Link="StockFixture/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../catalog/stock-items.example.json" Link="stock-items.example.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

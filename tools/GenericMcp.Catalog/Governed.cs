@@ -46,11 +46,11 @@ internal static class Governed
         }
 
         var pins=new JsonObject();
-        foreach (var key in new[]{"generic","delegation","gateway","edge","postgrest","inventory","order"})
+        foreach (var key in new[]{"generic","delegation","gateway","edge","postgrest","psql","inventory","order"})
             pins.Add(key,Pin(key switch
             {
                 "generic" or "inventory"=>refs.Text(key), "order"=>refs.Text("a"),
-                "gateway"=>images.Text("router"), _=>images.Text(key)
+                "gateway"=>images.Text("router"), "psql"=>images.Text("db"), _=>images.Text(key)
             }));
         var registry=Read("catalog/business/partners.v1.json");
         if (lifecycle)

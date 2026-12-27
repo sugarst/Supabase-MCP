@@ -10,14 +10,37 @@ internal sealed class Ledger : IDisposable
     public Ledger(string path)
     {
         db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource=path, Pooling=false, DefaultTimeout=5 }.ToString());
+        try { Initialize(); }
+        catch { db.Dispose(); throw; }
+    }
+
+    private void Initialize()
+    {
         db.Open();
         using var create = db.CreateCommand();
+        using var tx = db.BeginTransaction();
+        create.Transaction=tx;
+        create.CommandText="SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'";
+        if (Convert.ToInt64(create.ExecuteScalar())!=0)
+        {
+            create.CommandText="PRAGMA application_id";
+            Require(Convert.ToInt64(create.ExecuteScalar())==0x4D435031,"unrecognized release ledger");
+            create.CommandText="PRAGMA user_version";
+            Require(Convert.ToInt64(create.ExecuteScalar())==1,"unsupported ledger format");
+            create.CommandText="SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='journal'";
+            Require(Convert.ToInt64(create.ExecuteScalar())==1,"missing journal");
+            tx.Commit();
+            return;
+        }
         create.CommandText = """
-            CREATE TABLE IF NOT EXISTS journal(
+            PRAGMA application_id=0x4D435031;
+            PRAGMA user_version=1;
+            CREATE TABLE journal(
                 seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, body TEXT NOT NULL,
                 approval TEXT NOT NULL, receipt TEXT)
             """;
         create.ExecuteNonQuery();
+        tx.Commit();
     }
 
     public void Dispose() => db.Dispose();
@@ -146,11 +169,11 @@ internal sealed class Ledger : IDisposable
         Observation.Live(observed,snapshot);
         switch (action)
         {
-            case "migrate":
-                Require(Last(tx)==null,"initial migration only");
-                var migration = new JsonObject { ["seq"]=1,["kind"]="migration",["after"]=observed.DeepClone(),["previous"]=null };
-                Insert(tx,migration,request.Text("approval"),Digest(observed));
-                return migration;
+            case "initialize":
+                Require(Last(tx)==null,"ledger already initialized");
+                var initialization = new JsonObject { ["seq"]=1,["kind"]="initialization",["after"]=observed.DeepClone(),["previous"]=null };
+                Insert(tx,initialization,request.Text("approval"),Digest(observed));
+                return initialization;
             case "platform":
             case "propose":
                 var candidate = request.Obj("candidate");

@@ -1,6 +1,8 @@
 # Generic MCP 业务解耦与统一工具登记授权技术方案
 
-> **第 1 步已实施离线契约冻结与差异检查。** 参见 [验收指南](Generic-MCP-只读工具契约与差异检查.md) 和 [v1 登记清单](../catalog/phase2-readonly.json)。代码基线为 [PR #7](https://github.com/sugarst/Supabase-MCP/pull/7) 合并后的 [`main · b740e5b`](https://github.com/sugarst/Supabase-MCP/commit/b740e5be8741182807e1ee5c8f98fc08d927ce8e)。现网行为见 [Generic MCP 专项介绍](Generic-MCP-专项介绍.md)。
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
+> **第 1 步已实施离线契约冻结与差异检查。** 参见 [验收指南](Generic-MCP-只读工具契约与差异检查.md) 和 [v1 登记清单](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/phase2-readonly.json)。代码基线为 [PR #7](https://github.com/sugarst/Supabase-MCP/pull/7) 合并后的 [`main · b740e5b`](https://github.com/sugarst/Supabase-MCP/commit/b740e5be8741182807e1ee5c8f98fc08d927ce8e)。现网行为见 [Generic MCP 专项介绍](Generic-MCP-专项介绍.md)。
 
 > **第 2 步已实现 [Generic 统一授权与列投影](Generic-MCP-统一授权与列投影.md)。** 库存表使用编译测试样例，内部能力查询默认关闭。尚未切换线上配置。
 
@@ -35,11 +37,11 @@
 | 元数据与工具生成 | [SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) 检查 `public`、白名单、可见列和基础表 RLS。[生成器](../tools/GenericMcp.Generator/Program.cs) 生成强类型 C#，单列主键决定是否有 `get`。基线缺少共享的机器可读契约，现已冻结 8 项工具 | 保留生成流程，同时输出工具描述。把生成物视为可替换的业务产物 |
 | 目录与授权 | [McpEndpoints](../src/GenericMcp.Host/McpEndpoints.cs) 分别注册发现、生成及扩展工具。改造前非扩展模式下调用过滤器直接进入工具，生成方法另查白名单。[ToolRoles](../src/GenericMcp.Host/ToolRoles.cs) 对生成读取默认允许，部分权限靠拼接名称判断 | 第 2 步已在 [CatalogAuthorization](../src/GenericMcp.Host/CatalogAuthorization.cs) 统一判定，保留执行前的实时校验 |
 | 委托 | [Delegation](../src/GenericMcp.Delegation.Host/Delegation.cs) 固定 7 个读取名、3 个订单写入名和回执名。[Settings](../src/GenericMcp.Delegation.Host/Settings.cs) 单独处理 Order 密钥，按 `get_` 前缀及回执例外判定目标 | 将直接调用和业务委托都绑定到确切工具与策略版本。按服务解析密钥引用 |
-| 网关与部署 | [route.yaml](../deploy/k3s/phase2/route.yaml) 重复列出后端选择和授权规则。[gateway.conf](../deploy/k3s/phase2/gateway.conf)、[generic.conf](../deploy/k3s/phase2/generic.conf)、[网络策略](../deploy/k3s/phase2/policies.yaml) 和 [Kustomize](../deploy/k3s/phase2/kustomization.yaml) 显式配置 Order | 保留默认拒绝，用同一发布清单渲染路由、精确身份匹配、网络边界和工作负载资源 |
-| 业务审计 | [018](migrations/018_workload_audit.sql) 与 [021](migrations/021_workload_tools.sql) 已支持 `(service, tool)` 登记，[PostgresAuditSink](../src/GenericMcp.Host/PostgresAuditSink.cs) 已可写入多个服务。[入口](../src/GenericMcp.Host/WorkloadAuditIngress.cs) 仍兼容 `Audit:OrderIngressKey`，代理仍固定订单路径 | 复用现有表、触发器及事件格式，统一生成逐工具入口和登记差异，迁完再移除兼容分支 |
-| WorkBuddy | [启动脚本](../tools/workbuddy/Start-WorkBuddy.ps1) 原先请求固定业务 scope，[转发程序](../tools/workbuddy/relay.mjs) 原先硬编码 8 个读取名 | 第 3 步已改为读取[客户端清单](../catalog/releases/phase2-readonly-v1/workbuddy.json)，校验摘要后使用获批 scope、可转发工具及可重试子集 |
-| 写入和回执 | [FeatureOptions](../src/GenericMcp.Core/FeatureOptions.cs)、[Host 启动](../src/GenericMcp.Host/Program.cs)、[写入执行器](../src/GenericMcp.Tools/WriteToolExecutor.cs) 与 [回执工具](../samples/OrderExtension/Host/OrderReceiptTools.cs) 包含订单开关、表名、版本和 RPC | 公共层保留确认、授权和审计。订单版本、原子写入和回执移入订单专属模块 |
-| 初始化与验证 | [bootstrap.sql](../deploy/k3s/bootstrap.sql)、[unified.sql](../deploy/k3s/unified.sql) 及部分历史迁移依赖订单。[实验脚本](../tests/k3s/lab.py) 已用 `review` 服务验证多工具，但仍手工拼装代理和规则 | 拆分平台基线与业务样例，复用实验断言，改为从生产同一套模板生成隔离配置 |
+| 网关与部署 | [route.yaml](../deploy/k3s/phase2/route.yaml) 重复列出后端选择和授权规则。[gateway.conf](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/phase2/gateway.conf)、[generic.conf](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/phase2/generic.conf)、[网络策略](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/phase2/policies.yaml) 和 [Kustomize](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/phase2/kustomization.yaml) 显式配置 Order | 保留默认拒绝，用同一发布清单渲染路由、精确身份匹配、网络边界和工作负载资源 |
+| 业务审计 | [018](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/018_workload_audit.sql) 与 [021](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/021_workload_tools.sql) 已支持 `(service, tool)` 登记，[PostgresAuditSink](../src/GenericMcp.Host/PostgresAuditSink.cs) 已可写入多个服务。[入口](../src/GenericMcp.Host/WorkloadAuditIngress.cs) 仍兼容 `Audit:OrderIngressKey`，代理仍固定订单路径 | 复用现有表、触发器及事件格式，统一生成逐工具入口和登记差异，迁完再移除兼容分支 |
+| WorkBuddy | [启动脚本](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/workbuddy/Start-WorkBuddy.ps1) 原先请求固定业务 scope，[转发程序](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/workbuddy/relay.mjs) 原先硬编码 8 个读取名 | 第 3 步已改为读取[客户端清单](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/releases/phase2-readonly-v1/workbuddy.json)，校验摘要后使用获批 scope、可转发工具及可重试子集 |
+| 写入和回执 | [FeatureOptions](../src/GenericMcp.Core/FeatureOptions.cs)、[Host 启动](../src/GenericMcp.Host/Program.cs)、[写入执行器](../src/GenericMcp.Tools/WriteToolExecutor.cs) 与 [回执工具](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/samples/OrderExtension/Host/OrderReceiptTools.cs) 包含订单开关、表名、版本和 RPC | 公共层保留确认、授权和审计。订单版本、原子写入和回执移入订单专属模块 |
+| 初始化与验证 | [bootstrap.sql](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/bootstrap.sql)、[unified.sql](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/unified.sql) 及部分历史迁移依赖订单。[实验脚本](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/lab.py) 已用 `review` 服务验证多工具，但仍手工拼装代理和规则 | 拆分平台基线与业务样例，复用实验断言，改为从生产同一套模板生成隔离配置 |
 
 **需要区分的两类引用。** 生成的 `OrdersTools.cs`、订单示例、历史迁移及订单契约测试可以保留订单名称。只要新表或新服务还要在公共逻辑中追加一个名称判断、RPC 分支或特殊密钥名，就没有完成解耦。把常量挪到七份手写配置里也无法消除版本漂移。
 
@@ -171,7 +173,7 @@ tools:
 | 消费方 | 产物与核对方式 |
 | --- | --- |
 | Generic | 已编译描述与获批策略的交集、资源与列映射、允许的操作集合。启动检查缺失实现或摘要不符，拒绝就绪 |
-| 委托 | 直接工具索引与逐工具规则，包含来源、目标、参数映射、受众、工作负载引用和版本。替换 [现有规则](../deploy/k3s/phase2/rules.json) 之外的硬编码名单 |
+| 委托 | 直接工具索引与逐工具规则，包含来源、目标、参数映射、受众、工作负载引用和版本。替换 [现有规则](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/phase2/rules.json) 之外的硬编码名单 |
 | 网关与代理 | 从同一集合生成 `backendRefs`、`toolSelector.include`、授权目标、scope、声明条件和专属请求头，以及 mTLS 上游和 NetworkPolicy。只传递目标后端所需的凭据 |
 | 身份系统 | 生成 Keycloak 客户端、可选 scope、受众映射和换票权限的变更计划。审批后由运维应用，发布前读取实际配置比对 |
 | 审计 | 生成 `Audit:Workloads:<service>:Tools:<tool>` 配置、`/internal/<service>-audit/<tool>` 精确路径及 `audit_workloads` 的新增和撤回差异 |
@@ -272,7 +274,7 @@ dotnet run --project tools/GenericMcp.Generator -- --catalog catalog/stock-items
 
 ### 7.1 发布状态与数据库职责
 
-使用现有 PostgreSQL 保存少量运行状态。[023](migrations/023_catalog_governance.sql) 已建立发布和撤权对象。数据库不再维护第二份完整工具定义。
+使用现有 PostgreSQL 保存少量运行状态。[023](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/023_catalog_governance.sql) 已建立发布和撤权对象。数据库不再维护第二份完整工具定义。
 
 | 对象 | 最少内容 | 写入方 |
 | --- | --- | --- |
@@ -317,7 +319,7 @@ dotnet run --project tools/GenericMcp.Generator -- --catalog catalog/stock-items
 | 固定读写工具名及回执排除项 | 将现有 7 项 Generic 读取、1 项业务核对和独立写入能力分别建模。委托按操作类型和目标记录判断 | 新旧规则对已批准案例决策一致，所有未知和未启用工具拒绝 |
 | Order 独有的 `WORKLOAD_KEY`、`Audit:OrderIngressKey` 和旧路径 | 迁到逐服务证明、逐工具审计配置及 `/internal/order-audit/check_order`。更新 Order 发送端和代理，旧格式仅在受控迁移期兼容 | 所有副本切换，旧入口无流量且旧凭据撤销。新旧配置冲突时拒绝启动 |
 | `AtomicOrderWrites`、`mcp_order_revision`、`mcp_apply_order`、`mcp_order_receipt` | 定义通用的写入策略接口，分别提供版本读取、确认后原子执行和回执查询。订单适配器及其注册由独立业务包提供，公共库不引用订单类型。构建时显式选择获批适配器，不从清单执行任意 RPC | 订单专属环境通过确认、并发版本冲突、回执归属、结果丢失和逐笔对账。无适配器时保持禁用，异常不得降级为普通 DML |
-| 订单建表、策略、示例登记和可选 RPC | 新装使用独立平台基线，按需叠加订单示例。将 [001](migrations/001_exposed_tables.sql)、[005](migrations/005_read_only_launch.sql)、[009](migrations/009_tool_rbac.sql) 及审计演进中的通用定义与订单数据分离。旧库通过向前迁移对齐，保留历史脚本 | 空库无需创建占位订单表。旧库升级后角色、会话、委托与历史审计满足兼容要求 |
+| 订单建表、策略、示例登记和可选 RPC | 新装使用独立平台基线，按需叠加订单示例。将 [001](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/001_exposed_tables.sql)、[005](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/005_read_only_launch.sql)、[009](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/009_tool_rbac.sql) 及审计演进中的通用定义与订单数据分离。旧库通过向前迁移对齐，保留历史脚本 | 空库无需创建占位订单表。旧库升级后角色、会话、委托与历史审计满足兼容要求 |
 | 订单专用部署与固定数量断言 | 生成配置按组合选择服务。保留原始订单环境作为固定回归样例，通用测试按身份对比确切工具集合 | 无订单配置可以单独构建、部署和验证。加入或移除业务服务无需修改通用测试逻辑 |
 
 **写入能力独立放行。** 只读版本不能因为拆出订单适配器而开放新增、修改、删除或回执查询。已有扩展环境要保留原工具名及确认语义，确认首轮与执行轮都重新授权。旧确认在策略切换后必须失效。写入功能可以晚于只读版本验收，但公共组件仍含订单特判时，不能宣布整个解耦专项完成。

@@ -1,5 +1,7 @@
 # MCP 统一认证与开发者接入体验改造技术方案
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
 > **版本与适用范围**　专项始于 [86c9990](https://github.com/sugarst/Supabase-MCP/tree/86c9990adda7aa34d1f6e497c71ebb8557fce78d)，M0～M4 随 [48fdc81](https://github.com/sugarst/Supabase-MCP/commit/48fdc81eec51cd62ee6c36ab614efef7ba8cb4c7) 合并。本文按 [main · 7e97355](https://github.com/sugarst/Supabase-MCP/tree/7e97355b8ba5ee39b9d8547c8248e650d956c083) 复核，包含后续的 027 迁移和并发刷新处理。开发 k3s 的接入记录与 WorkBuddy 操作见[登录与接入指南](access.md)。
 
 **阅读顺序**　用户接入先看第 1 节，客户端开发看第 6、7 节，部署与回退看第 8 节。第 9 节将隔离验收与目标环境待验证项分开。代码支持的功能、默认开关和实际部署配置需要分别核对。
@@ -14,10 +16,10 @@
 | --- | --- | --- |
 | WorkBuddy 等固定 Bearer 客户端 | 同一个 `/mcp`，填个人 PAT | 每个客户端一枚，可单独撤销。到期或泄露时更换 |
 | 支持浏览器授权的 MCP 客户端 | 同一个 `/mcp`，OAuth 授权码 + PKCE | 浏览器确认登录和授权，客户端管理自己的续期 |
-| 尚未启用 PAT 的环境 | [现有本机代理](../tools/workbuddy/Start-WorkBuddy.ps1) | 保持进程运行，使用本机令牌连接 `127.0.0.1:18764` |
+| 尚未启用 PAT 的环境 | [现有本机代理](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/workbuddy/Start-WorkBuddy.ps1) | 保持进程运行，使用本机令牌连接 `127.0.0.1:18764` |
 | 无人值守任务、其他服务 | 后续独立规划机器身份 | 禁止共用开发人员 PAT 或借用个人数据身份 |
 
-**首版边界**为已冻结的 [八项只读工具](../catalog/releases/phase2-readonly-v1/workbuddy.json)。保留原域名、端口、传输协议、OAuth 客户端和工具契约。不开启写入、SQL 执行、管理员代登录、任意客户端自注册或匿名入口。PAT 只能缩小当前用户可做的事情。新增业务仍按[业务接入与退出流程](Generic-MCP-独立业务接入与退出.md)发布。
+**首版边界**为已冻结的 [八项只读工具](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/releases/phase2-readonly-v1/workbuddy.json)。保留原域名、端口、传输协议、OAuth 客户端和工具契约。不开启写入、SQL 执行、管理员代登录、任意客户端自注册或匿名入口。PAT 只能缩小当前用户可做的事情。新增业务仍按[业务接入与退出流程](Generic-MCP-独立业务接入与退出.md)发布。
 
 ### 1.1 使用者看到的流程
 
@@ -33,11 +35,11 @@
 | 状态 | 当前代码事实 | 改造约束 |
 | --- | --- | --- |
 | Keycloak 用户登录 | [Identity.Inspect](../src/GenericMcp.Delegation.Host/Identity.cs) 内省访问令牌，核对签发方、客户端、资源及换票受众、`sub`、`sid`、`exp`、`generic.read`。主体键包含签发方、用户和 Supabase 认证源 | PAT 没有 Keycloak 声明。必须由已核验的用户授权还原身份，不能把 PAT 送去内省或自行填充声明 |
-| Supabase 绑定与会话 | [Delegation.Link / Current](../src/GenericMcp.Delegation.Host/Delegation.cs) 与 [015](migrations/015_delegation_lifecycle.sql) 区分不可变绑定、登录会话及密封凭据。启用续期时会话最长 8 小时、空闲 30 分钟 | 保留的绑定不能直接读取数据。每次仍需真实用户访问令牌，核对账号和 `app_metadata.tenant_id` 派生的 actor |
+| Supabase 绑定与会话 | [Delegation.Link / Current](../src/GenericMcp.Delegation.Host/Delegation.cs) 与 [015](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/015_delegation_lifecycle.sql) 区分不可变绑定、登录会话及密封凭据。启用续期时会话最长 8 小时、空闲 30 分钟 | 保留的绑定不能直接读取数据。每次仍需真实用户访问令牌，核对账号和 `app_metadata.tenant_id` 派生的 actor |
 | 工具授权及一次性票据 | [Issue / Redeem](../src/GenericMcp.Delegation.Host/Delegation.cs) 在签发和兑换时计算权限，工具调用票据最长 60 秒，受登录、会话及换票过期时间进一步限制 | PAT 不是内部票据。必须保留调用参数绑定、业务工作负载证明、实时复核与单次消费 |
-| MCP 传输会话 | [委托入口](../src/GenericMcp.Delegation.Host/DelegationEndpoint.cs)转发 OAuth 的网关会话，PAT 则使用独立的 `mcp_s1_` 外部句柄。[本机代理](../tools/workbuddy/relay.mjs)还会维护自己的本地会话 | 会话 ID 不能代替认证。每次请求都带对应凭据，更换 PAT 后重新握手 |
+| MCP 传输会话 | [委托入口](../src/GenericMcp.Delegation.Host/DelegationEndpoint.cs)转发 OAuth 的网关会话，PAT 则使用独立的 `mcp_s1_` 外部句柄。[本机代理](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/workbuddy/relay.mjs)还会维护自己的本地会话 | 会话 ID 不能代替认证。每次请求都带对应凭据，更换 PAT 后重新握手 |
 
-[冻结路由](../catalog/releases/phase2-readonly-v1/route.yaml)是基础模板。启用 M4 发现或配置独立网关签名时，须按[网关部署说明](MCP-统一认证-M4-OAuth自动发现与客户端接入.md)同步渲染内部 issuer、唯一受众与 JWKS。网关校验委托签发的内部令牌。[Identity.Exchange](../src/GenericMcp.Delegation.Host/Identity.cs)仍用真实用户访问令牌换取业务专属令牌。[Generic 能力端点](../src/GenericMcp.Host/CapabilityEndpoint.cs)使用 mTLS 认证的上下文和 Supabase 用户令牌。
+[冻结路由](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/releases/phase2-readonly-v1/route.yaml)是基础模板。启用 M4 发现或配置独立网关签名时，须按[网关部署说明](MCP-统一认证-M4-OAuth自动发现与客户端接入.md)同步渲染内部 issuer、唯一受众与 JWKS。网关校验委托签发的内部令牌。[Identity.Exchange](../src/GenericMcp.Delegation.Host/Identity.cs)仍用真实用户访问令牌换取业务专属令牌。[Generic 能力端点](../src/GenericMcp.Host/CapabilityEndpoint.cs)使用 mTLS 认证的上下文和 Supabase 用户令牌。
 
 **设计决定**是在 .NET 10 委托服务内解析 PAT，并通过用户事先授权的续期凭据获取短期身份。沿用 Keycloak 的签名、换票和 Supabase 的用户 RLS。避免延长所有桌面用户的访问令牌寿命，也不要求 Envoy、Generic 或每个业务服务新增 PAT 验证逻辑。若长期委托的可行性验证失败，保持现有 OAuth 和本机代理可用，暂停 PAT 放行。
 
@@ -150,7 +152,7 @@ PAT 可用上限 = 用户可用上限 ∩ 已同意的委托范围 ∩ 单枚 PA
 
 ### 5.2 PostgreSQL 增量设计
 
-以下对象均位于私有模式 `mcp_identity`。身份与撤权见 [024](migrations/024_identity_guard.sql)，PAT 与刷新见 [025](migrations/025_personal_tokens.sql)，门户见 [026](migrations/026_portal_sessions.sql)，在途读取见 [027](migrations/027_delegation_reservations.sql)。
+以下对象均位于私有模式 `mcp_identity`。身份与撤权见 [024](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/024_identity_guard.sql)，PAT 与刷新见 [025](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/025_personal_tokens.sql)，门户见 [026](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/026_portal_sessions.sql)，在途读取见 [027](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/027_delegation_reservations.sql)。
 
 | 对象 | 关键数据与约束 |
 | --- | --- |
@@ -163,7 +165,7 @@ PAT 可用上限 = 用户可用上限 ∩ 已同意的委托范围 ∩ 单枚 PA
 | `personal_events` | 保存主体摘要、令牌及授权编号、操作、请求编号和时间。`(principal, request_id)` 唯一，创建和轮换按此去重。生命周期历史独立保留 |
 | `read_reservations` | 保存读取登记编号、会话、凭据代次、首次争用和到期时间。仅协调刷新，不授予读取权限 |
 
-PAT 短会话与 OAuth 登录合计遵守[每个绑定 16 个活动会话的上限](migrations/015_delegation_lifecycle.sql)。同一枚 PAT 的多个传输会话可共用一个短运行会话，传输句柄仍分别校验。创建前清理已失效会话，达到上限时提示用户清理，不挤掉独立桌面登录。凭据换代后按新代次更新或重建短会话，任何重建都不得延长 PAT 或用户同意的期限。
+PAT 短会话与 OAuth 登录合计遵守[每个绑定 16 个活动会话的上限](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/015_delegation_lifecycle.sql)。同一枚 PAT 的多个传输会话可共用一个短运行会话，传输句柄仍分别校验。创建前清理已失效会话，达到上限时提示用户清理，不挤掉独立桌面登录。凭据换代后按新代次更新或重建短会话，任何重建都不得延长 PAT 或用户同意的期限。
 
 [Grant](../src/GenericMcp.Delegation.Host/State.cs) 绑定短会话、凭据代次、主体、登录键、工具、参数限制、策略摘要、权限快照、票据类型、可选治理代次和 PAT 编号。PAT 路径的 `Bearer` 是受托用户的短期访问令牌。兑换时按来源重新内省并验证授权。`tools/call` 的调用票据只能消费一次，不能把发现请求也当作一次业务消费。
 
@@ -173,7 +175,7 @@ PAT 短会话与 OAuth 登录合计遵守[每个绑定 16 个活动会话的上�
 
 1. **协调刷新。** `POST /mcp` 在签发前登记在途读取。OAuth 用 `reserve` 复核短会话和凭据代次，PAT 在 `pat_open` 中登记。同一 OAuth 会话或同一长期授权下任一 PAT 有有效登记时，对应刷新申请须等待。正常结束执行 `finish`，副本异常退出后最长阻塞刷新 25 秒。撤权无需等待登记过期。外部 HTTP 调用期间不持有数据库事务。
 2. **处理争用。** Keycloak 剩余不超过 35 秒或 Supabase 剩余不超过 20 秒时触发 PAT 按需刷新。未取得租约的副本等待读取新状态，不调用提供方。已取得租约后结果不明则尝试中断授权。下次读取发现租约已超过 30 秒也会中断。用 [ConcurrentRefreshTests](../tests/GenericMcp.Delegation.Tests/ConcurrentRefreshTests.cs) 回归签发和刷新边界。
-3. **落实撤权。** 单枚撤销删除相应令牌，整份撤销删除授权，级联清理关联短会话、票据和传输映射。主体阻断推进撤权时间及修订，暂停绑定。保留 [020 主体撤权](migrations/020_identity_upgrade.sql)和 [023 发布代次](migrations/023_catalog_governance.sql)的独立检查。工具调用按数据身份计配额，PAT 接入还按每枚令牌单独计量。
+3. **落实撤权。** 单枚撤销删除相应令牌，整份撤销删除授权，级联清理关联短会话、票据和传输映射。主体阻断推进撤权时间及修订，暂停绑定。保留 [020 主体撤权](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/020_identity_upgrade.sql)和 [023 发布代次](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/023_catalog_governance.sql)的独立检查。工具调用按数据身份计配额，PAT 接入还按每枚令牌单独计量。
 4. **界定时效。** 撤销提交后，新的签发、消费、刷新写回和最终校验不能沿用旧授权。已转发的操作可能完成。受保护的持续响应每 10 秒复核，失败后断流。此周期不含网络及提供方延迟。上游变更依赖内省和管理事件的可见性，平台阻断与提供方撤销需要分别确认。
 
 ## 6. 开发者门户与 API
@@ -257,7 +259,7 @@ M4 按 [MCP 2025-11-25 授权规范](https://modelcontextprotocol.io/specificati
 1. 读取实际安装记录和环境状态，区分启用 `enforce` 的固定目录与已有 `catalog_heads` 的版本化治理。先前开发环境迁移验收使用前者。上线前重新核实，不能从 Git 版本推断库版本。
 2. 空库直接执行[平台安装脚本](migrations/platform/install.sql)，已包含 027。旧库先备份并演练恢复。完成 020、021 的旧库按[数据库基线](Generic-MCP-数据库基线与写入扩展.md)依次补齐缺少的 022～027，各一次。已到 026 的库仅执行 `psql -X -v ON_ERROR_STOP=1 -f docs/migrations/027_delegation_reservations.sql`。不要重放初始化或自动激活目录。
 3. 排空旧签发实例与在途请求，再放行新版委托，避免混合不登记在途读取的旧程序。先验证受保护 OAuth 与网关验签，再由 DBA 确认 `guard_policy.required=true`，随后启用 `pat_enabled` 和相应应用开关。已启用保护的库不得重置。每个副本分别验证 `GET /healthz` 返回 204，并做真实令牌及撤销检查。
-4. 初期仅在 `enforce`、只读和凭据检查均通过时开放 PAT。固定目录按审批摘要校验。已激活治理的环境必须携带合法环境、策略、投影和代次，继续执行 [023](migrations/023_catalog_governance.sql) 的串行核对。两种状态分别验收，严禁运行时退回较宽松路径。
+4. 初期仅在 `enforce`、只读和凭据检查均通过时开放 PAT。固定目录按审批摘要校验。已激活治理的环境必须携带合法环境、策略、投影和代次，继续执行 [023](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/023_catalog_governance.sql) 的串行核对。两种状态分别验收，严禁运行时退回较宽松路径。
 5. 按测试主体灰度，核对真实应用镜像摘要、端点、双副本、回调、数据库留存和外部调用。最终使用 WorkBuddy 直接连接原地址，关闭本机代理复测。通过后才扩大用户范围。
 
 ### 8.2 审计、观察与故障处理
@@ -301,7 +303,7 @@ M0 的对照实验确定了持久撤权要求。M1～M4 已完成各自的隔离
 | A10 真实客户端 | 用 WorkBuddy 直连、原本机代理、原 OAuth 客户端分别验证，再执行 PAT 紧急关闭及回退 | 同一公开 URL 可继续使用 OAuth。PAT 停止，网关和业务服务不接受 PAT 原文，数据、绑定及审计保留 |
 | A11 在途读取与刷新 | 核对 027 的就绪前置条件、OAuth 同会话及同授权多 PAT 的并发读取与刷新，覆盖正常结束和副本异常退出 | 旧代次不得签发，正常结束释放登记，遗留登记到期后不再阻塞刷新。撤权不等待登记，旧凭据不能借机恢复 |
 
-自动化扩展到[委托契约测试](../tests/GenericMcp.Delegation.Tests)、[Generic 测试](../tests/GenericMcp.Tests)、[真实 PostgreSQL 检查](../tests/DatabaseChecks)和[本机代理测试](../tests/k3s/workbuddy.test.mjs)。CI 使用合成身份与可控时钟覆盖时间边界，隔离 k3s 使用实际提供方和真实到期事件复核关键路径。每次记录提交、镜像摘要、发布摘要、认证方式、预期与实测、失败原因及脱敏证据。没有执行的项目标记待验。
+自动化扩展到[委托契约测试](../tests/GenericMcp.Delegation.Tests)、[Generic 测试](../tests/GenericMcp.Tests)、[真实 PostgreSQL 检查](../tests/DatabaseChecks)和[本机代理测试](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/workbuddy.test.mjs)。CI 使用合成身份与可控时钟覆盖时间边界，隔离 k3s 使用实际提供方和真实到期事件复核关键路径。每次记录提交、镜像摘要、发布摘要、认证方式、预期与实测、失败原因及脱敏证据。没有执行的项目标记待验。
 
 ### 9.2 上线前的评审决策
 

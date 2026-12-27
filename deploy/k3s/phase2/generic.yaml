@@ -5,7 +5,6 @@ metadata:
 spec:
   selector: {app: generic}
   ports:
-    - {name: https-8443, port: 8443, targetPort: 8443}
     - {name: https-audit, port: 8444, targetPort: 8444}
 ---
 apiVersion: apps/v1
@@ -47,9 +46,8 @@ spec:
             - {name: ASPNETCORE_URLS, value: "http://127.0.0.1:8180;https://127.0.0.1:8082"}
             - {name: Kestrel__Certificates__Default__Path, value: "/tls/tls.crt"}
             - {name: Kestrel__Certificates__Default__KeyPath, value: "/tls/tls.key"}
-            - {name: Auth__Supabase__TokenValidation, value: "AuthServer"}
+            - {name: Auth__Supabase__TokenValidation, value: "Jwks"}
             - {name: Supabase__UsePostgrestSidecar, value: "true"}
-            - {name: Features__Extended, value: "true"}
             - {name: Features__Crud__Write, value: "false"}
             - {name: Audit__Required, value: "true"}
           volumeMounts:

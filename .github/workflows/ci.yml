@@ -33,17 +33,14 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '10.0.x'
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - name: Check migration inventory and compare file-based tools on synthetic inputs
+      - name: Verify retirement and file-based tools on synthetic inputs
         shell: pwsh
         run: |
           ./tests/architecture/Test-Architecture.ps1
+          ./tests/p1/Test-TelemetrySwitch.ps1
           ./tests/migration/Test-Baseline.ps1
-          ./tests/migration/Test-Retirement.ps1
-          ./tests/migration/Test-Tools.ps1 -Python python3
+          ./tests/migration/Test-Retirement.ps1 -RequireComplete
+          ./tests/migration/Test-Tools.ps1
           ./tests/migration/Test-Deployment.ps1
       - name: Test main solution including .NET 10 delegation contracts and pack Core
         run: |
@@ -55,8 +52,6 @@ jobs:
             dotnet pack "sdk/GenericMcp.Business.$project" -c Release --no-build --no-restore -o artifacts/phase2/feed
           done
           dotnet pack templates/GenericMcp.Business.Templates.csproj -c Release --no-build --no-restore -o artifacts/phase2/feed
-      - name: Install frozen catalog validator dependencies
-        run: npm --prefix tools/GenericMcp.Catalog ci --ignore-scripts --no-fund --no-audit
       - name: Restore independent workloads from local package
         shell: pwsh
         run: |
@@ -69,11 +64,9 @@ jobs:
         run: |
           dotnet test samples/OrderMcp/OrderMcp.slnx -c Release --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
           dotnet test samples/InventoryMcp/InventoryMcp.slnx -c Release --no-restore -warnaserror --logger trx --collect:"XPlat Code Coverage"
-          dotnet publish src/GenericMcp.Host -c Release --no-restore -p:IncludeStockExample=true -o artifacts/stock-generic
-          dotnet restore tests/DatabaseChecks/DatabaseChecks.csproj --locked-mode -p:McpProfile=Platform -p:IncludeStockExample=true
+          dotnet publish src/GenericMcp.Host -c Release --no-restore -o artifacts/stock-generic
+          dotnet restore tests/DatabaseChecks/DatabaseChecks.csproj --locked-mode
           dotnet run --file tools/scripts/Licenses.cs > "$RUNNER_TEMP/licenses.csv"
-          python3 tools/licenses.py > "$RUNNER_TEMP/legacy-licenses.csv"
-          cmp "$RUNNER_TEMP/legacy-licenses.csv" "$RUNNER_TEMP/licenses.csv"
           diff -u third-party.csv "$RUNNER_TEMP/licenses.csv"
       - name: Verify independent templates and multi-tool consumers
         shell: pwsh
@@ -90,49 +83,54 @@ jobs:
         run: |
           $box = Join-Path $env:RUNNER_TEMP ("matrix-"+[guid]::NewGuid())
           ./tests/f4/Test-AiMatrix.ps1 -Feed artifacts/phase2/feed -Box $box
-      - name: Compare the frozen MCP catalog with SDK and deployment contracts
+      - name: Compile governed read-only candidates
         run: |
-          node tools/GenericMcp.Catalog/check.mjs
-          node tools/GenericMcp.Catalog/baseline.mjs
-          node tools/GenericMcp.Catalog/check-overlays.mjs
-          dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- check "$MCP_CATALOG_OUTPUT" --compare-node > "$RUNNER_TEMP/catalog-dotnet.json"
-          dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- baseline
-          dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- check-overlays
-          npm --prefix tools/GenericMcp.Catalog test
           dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- business
           dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- business --inventory-only
           dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- business --partners
-          node --test tools/GenericMcp.Catalog/partners.test.mjs tests/f4/tool-units.test.mjs
           dotnet run --project tools/GenericMcp.Catalog -c Release --no-build -- rehearse
-          python3 tests/phase2/rehearse_implementations.py "$MCP_CATALOG_OUTPUT"/rehearsal-*/review.json
-          dotnet run --project tests/GenericMcp.Integration.Runner -c Release --no-build -- rehearse "$MCP_CATALOG_OUTPUT"/rehearsal-*/review.json --compare-node --compare-python python3
+          dotnet run --project tests/GenericMcp.Integration.Runner -c Release --no-build -- rehearse "$MCP_CATALOG_OUTPUT"/rehearsal-*/review.json
           echo '["synthetic-a","synthetic-b"]' | dotnet run --project tests/GenericMcp.K3s.Runner -c Release --no-build -- realm > "$RUNNER_TEMP/realm.json"
-          node --input-type=module -e "import {configuration} from './tests/k3s/realm.mjs'; import {readFileSync} from 'node:fs'; import assert from 'node:assert/strict'; assert.deepEqual(JSON.parse(readFileSync(process.argv[1])), configuration('synthetic-a','synthetic-b'))" "$RUNNER_TEMP/realm.json"
-      - name: Compare offline archives and governed release plans
+      - name: Verify deterministic offline archives and governed release plans
         shell: pwsh
         run: |
+          ./tests/architecture/Test-Projection.ps1
           ./tests/migration/Test-Candidates.ps1
           ./tests/migration/Test-Offline.ps1
-      - name: Publish delegation and test release safeguards
+      - name: Publish delegation
         run: |
-          node --test tests/k3s/gate.test.mjs tests/k3s/order-contract.test.mjs tests/k3s/workbuddy.test.mjs tests/k3s/m0-contract.test.mjs tests/k3s/m1-contract.test.mjs tests/k3s/m2-contract.test.mjs tests/k3s/m3-contract.test.mjs tests/k3s/m4-contract.test.mjs
-          python3 -m py_compile tests/k3s/lab.py tests/k3s/m0.py tests/k3s/m1.py tests/k3s/m2.py tests/k3s/m3.py tests/k3s/m4.py tests/k3s/business_rollout.py tests/k3s/governed.py tests/k3s/partner.py tests/phase2/verify_governed.py tests/k3s/business_policy.py tools/business_release.py
-          node --input-type=module --check < src/GenericMcp.Delegation.Host/Portal/app.js
-          for fixture in tests/k3s/*.mjs tools/workbuddy/*.mjs; do node --check "$fixture"; done
           dotnet publish src/GenericMcp.Delegation.Host -c Release --no-build --no-restore -o artifacts/delegation
-          python3 -m unittest discover -s tests/governance -v
-          python3 -m py_compile tests/k3s/lifecycle.py tests/k3s/lifecycle_run.py
-          python3 -m unittest discover -s tests/k3s -p 'test_lifecycle.py' -v
-      - name: Publish without the sample extension and verify clean install, writes and upgrade
+      - name: Verify isolated empty install, protected roles, rejection and write fixture
         run: |
           if ! command -v pg_config >/dev/null || ! test -x "$(pg_config --bindir)/initdb"; then
             sudo apt-get update
             sudo apt-get install -y postgresql-16
           fi
           export MCP_PG_BIN="$(pg_config --bindir)"
-          dotnet publish src/GenericMcp.Host -c Release --no-restore -p:McpProfile=Platform -p:McpGeneratedDir="$GITHUB_WORKSPACE/samples/InventoryMcp/Generated" -o artifacts/platform/generic
-          dotnet publish src/GenericMcp.Delegation.Host -c Release --no-restore -p:McpProfile=Platform -o artifacts/platform/delegation
-          dotnet run --project tests/DatabaseChecks -c Release --no-restore -p:McpProfile=Platform -p:IncludeStockExample=true
+          dotnet publish src/GenericMcp.Host -c Release --no-restore -o artifacts/platform/generic
+          dotnet publish src/GenericMcp.Delegation.Host -c Release --no-restore -o artifacts/platform/delegation
+          dotnet run --project tests/DatabaseChecks -c Release --no-restore
+      - name: Check tracked files
+        run: git diff --exit-code --stat
+
+  client-and-site:
+    name: client-and-site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Check cross-language client contracts
+        run: |
+          node --test tests/f4/tool-units.test.mjs
+          node --test tests/k3s/order-contract.test.mjs tests/k3s/m0-contract.test.mjs tests/k3s/m1-contract.test.mjs tests/k3s/m2-contract.test.mjs tests/k3s/m3-contract.test.mjs tests/k3s/m4-contract.test.mjs
+          node --input-type=module --check < src/GenericMcp.Delegation.Host/Portal/app.js
+          for fixture in tests/k3s/*.mjs tools/workbuddy/*.mjs; do node --check "$fixture"; done
       - name: Build and check documentation at both base paths
         run: |
           npm --prefix site ci --no-audit --no-fund
@@ -158,7 +156,11 @@ jobs:
           ./tests/migration/Test-Baseline.ps1
           ./tests/migration/Test-Tools.ps1
           ./tests/migration/Test-Deployment.ps1
-          ./tools/GenericMcp.WorkBuddy/Publish.ps1
+          $test = New-Item -ItemType Directory "$env:RUNNER_TEMP/desktop-example"
+          '{"releaseId":"synthetic-r1","scopes":["openid"],"tools":["generic__list_tables"],"retryOnSession404":["generic__list_tables"]}' | Set-Content "$test/workbuddy.json"
+          $digest = (Get-FileHash "$test/workbuddy.json").Hash.ToLowerInvariant()
+          @{ releaseId="synthetic-r1"; sha256=@{ "workbuddy.json"=$digest } } | ConvertTo-Json | Set-Content "$test/manifest.json"
+          ./tools/GenericMcp.WorkBuddy/Publish.ps1 -Bundle $test -ManifestSha256 (Get-FileHash "$test/manifest.json").Hash
 
   secrets:
     name: secret-scan

@@ -14,11 +14,17 @@ using Microsoft.Extensions.Logging;
 
 namespace GenericMcp.Delegation.Tests;
 
+internal sealed class FixtureGuard : IIdentityGuard
+{
+    public bool Ready => true;
+    public Task Check(Login login, CancellationToken ct) => Task.CompletedTask;
+}
+
 // Exercise the production request delegate on loopback. Only the external dependencies are replaced.
 // PostgreSQL locking, leases, TLS peers and migrations are tested separately in the k3s lab.
 internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsyncDisposable
 {
-    private const string Issuer = "https://issuer.invalid";
+    private const string Issuer = "https://issuer.invalid/realms/fixture";
     private const string Gateway = "https://gateway.invalid/mcp";
     private readonly WebApplication app;
     private readonly Store store;
@@ -59,6 +65,13 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     internal Func<CancellationToken, Task>? OnForward;
     internal HttpClient Client { get; private set; } = null!;
 
+    private static readonly Lazy<string> Pem = new(() =>
+    {
+        using var key = RSA.Create(3072);
+        return key.ExportPkcs8PrivateKeyPem();
+    });
+    internal static string[] Reads => JsonSerializer.Deserialize<ReleasePolicy>(
+        File.ReadAllText(ReleaseFile), ReleasePolicy.Json)!.Direct.Select(t => t.Tool[9..]).ToArray();
     internal static string ReleaseFile => Path.Combine(AppContext.BaseDirectory, "release-policy.json");
     internal Func<CapabilityQuery, CapabilityResponse> Capability = q => new(q.ReleaseId, q.Tools, q.Resources);
     internal List<CapabilityQuery> Queries { get; } = [];
@@ -86,39 +99,27 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
         {
             ["RENEW_SESSIONS"] = renew.ToString(), ["ISSUER"] = Issuer, ["RESOURCE"] = Gateway, ["GATEWAY"] = Gateway,
             ["GENERIC"] = "https://generic.invalid/mcp", ["AUTH_URL"] = "https://auth.invalid",
-            ["WEB_CLIENT"] = "desktop", ["EXCHANGE_CLIENT"] = "exchange", ["WORKLOAD_KEY"] = proof,
-            ["ANON_KEY"] = Key(), ["EXCHANGE_SECRET"] = Key(), ["SEAL_KEY"] = seal, ["ENABLE_MRTR"] = "true",
-            ["RULES"] = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "phase2-rules.json"))
+            ["WEB_CLIENT"] = "desktop", ["EXCHANGE_CLIENT"] = "exchange",
+            ["PUBLISHABLE_KEY"] = "sb_publishable_" + Key(), ["EXCHANGE_SECRET"] = Key(), ["SEAL_KEY"] = seal,
+            ["IDENTITY_GUARD"] = "true", ["EVENTS_CLIENT"] = "events", ["EVENTS_SECRET"] = Key(),
+            ["GATEWAY_TOKEN_ISSUER"] = "https://signer.invalid", ["GATEWAY_TOKEN_AUDIENCE"] = "https://internal.invalid",
+            ["GATEWAY_SIGNING_KID"] = "test", ["GATEWAY_SIGNING_PEM"] = Pem.Value,
+            ["CATALOG_ENVIRONMENT"] = "fixture", ["CATALOG_GENERIC_SHA256"] = new string('a', 64),
+            ["ORDER_WORKLOAD_KEY"] = proof, ["INVENTORY_WORKLOAD_KEY"] = InventoryProof, ["REVIEW_WORKLOAD_KEY"] = ReviewProof,
+            ["CATALOG_MODE"] = mode ?? "enforce", ["CATALOG_FILE"] = policy ?? ReleaseFile,
+            ["CAPABILITIES"] = "https://generic.invalid/internal/capabilities"
         }).Build();
-        if (mode != null)
-        {
-            config["CATALOG_MODE"] = mode;
-            if (policy != null)
-            {
-                config["CATALOG_ENVIRONMENT"] = "fixture";
-                config["CATALOG_GENERIC_SHA256"] = new string('a', 64);
-                config["WORKLOAD_KEY"] = null;
-                config["ORDER_WORKLOAD_KEY"] = proof;
-                config["INVENTORY_WORKLOAD_KEY"] = InventoryProof;
-                config["REVIEW_WORKLOAD_KEY"] = ReviewProof;
-                config["RULES"] = "[]";
-            }
-            config["CATALOG_FILE"] = policy ?? ReleaseFile;
-            config["CATALOG_SHA256"] = Vault.Hash(File.ReadAllText(policy ?? ReleaseFile));
-            config["CAPABILITIES"] = "https://generic.invalid/internal/capabilities";
-            config["ENABLE_MRTR"] = "false";
-            if (mode == "enforce") config["CATALOG_APPROVED_SHA256"] = config["CATALOG_SHA256"];
-        }
+        config["CATALOG_APPROVED_SHA256"] = config["CATALOG_SHA256"] = Vault.Hash(File.ReadAllText(policy ?? ReleaseFile));
         var cfg = new Settings(config);
         cfg.Validate();
-        builder.Services.AddSingleton(cfg).AddSingleton<TimeProvider>(Clock)
+        builder.Services.AddSingleton(cfg).AddSingleton<IIdentityGuard,FixtureGuard>().AddSingleton<GatewayTokens>().AddSingleton<TimeProvider>(Clock)
             .AddSingleton(new Vault(cfg.Required("SEAL_KEY"))).AddSingleton<State>(store)
             .AddSingleton<IHttpClientFactory>(this).AddSingleton<Identity>().AddSingleton<ReleaseAuthorization>().AddSingleton<Delegation>();
         app = builder.Build();
         app.Run(DelegationEndpoint.Create(app));
     }
 
-    internal static async Task<HttpFixture> Start(bool renew = false, string? mode = null,
+    internal static async Task<HttpFixture> Start(bool renew = true, string? mode = null,
         string? policy = null, HttpFixture? previous = null)
     {
         var f = new HttpFixture(renew, mode, policy, previous);
@@ -148,7 +149,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                 var token = QueryHelpers.ParseQuery(await req.Content!.ReadAsStringAsync(ct))["token"].ToString();
                 return Json(new { active = Active && token != "invalid", iss = Issuer, azp = "desktop",
                     aud = new[] { Gateway, "exchange" }, sub = token is "alice" or "refreshed" ? Subject : "other", sid = Sid,
-                    exp = Expired ? now - 1 : now + 300, scope = Scope, pilot = Pilot ? "enabled" : "", writer = Writer ? "enabled" : "" });
+                    mcp_auth_time = now, exp = Expired ? now - 1 : now + 300, scope = Scope, pilot = Pilot ? "enabled" : "", writer = Writer ? "enabled" : "" });
             case Issuer + "/protocol/openid-connect/token":
                 var exchange = QueryHelpers.ParseQuery(await req.Content!.ReadAsStringAsync(ct));
                 var claims = new { iss = Issuer, azp = "exchange", aud = exchange["audience"].ToString(), sub = Subject,
@@ -175,7 +176,8 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                 Assert.True(query.ReadOnly);
                 if (OnCapability != null) await OnCapability();
                 return Json(Capability(query));
-            case Gateway when req.Headers.Authorization?.Parameter is "alice" or "refreshed":
+            case Gateway:
+                Assert.Equal(3, req.Headers.Authorization!.Parameter!.Split('.').Length);
                 Exchanged = req.Headers.Contains("X-Order-Token");
                 Assert.False(req.Headers.Contains("X-Mcp-Context"));
                 Interlocked.Increment(ref Forwarded);

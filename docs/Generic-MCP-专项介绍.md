@@ -1,5 +1,7 @@
 # Generic MCP 专项介绍
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
 **一个基础设施型通用 MCP + N 个业务领域 MCP，每个业务领域 MCP 可以提供多个业务工具。**
 
 N 表示接入网关的业务领域 MCP 数量。增加一个领域和给已有领域增加一个工具，是两种不同的变更。客户端始终通过 `/mcp` 访问获准使用的工具。
@@ -127,7 +129,7 @@ flowchart TB
 
 Generic Host 支持按配置注册受控 SQL、通用导出、存储桶和文件列表、获批的只读函数、用户目录以及生成的写工具。扩展模式下，Reader、Analyst、Writer、Integrations 和 Admin 角色按工具授权。Writer 可在获批表上新增和修改，删除需要 Admin。功能开关、实际注册的方法和用户身份仍会限制这些能力。
 
-写入链路还要求支持多轮确认（MRTR）的客户端。当前代码包含一次性确认、订单原子操作、版本冲突检查和操作回执。将原子写入、版本检查和回执机制用于其他业务时，需要逐项设计和验收。详见 [写操作确认流程](MRTR-写操作确认流程.md)、[订单原子写入迁移](migrations/optional/016_atomic_order_writes.sql) 和 [订单回执迁移](migrations/optional/019_order_receipt.sql)。
+写入链路还要求支持多轮确认（MRTR）的客户端。当前代码包含一次性确认、订单原子操作、版本冲突检查和操作回执。将原子写入、版本检查和回执机制用于其他业务时，需要逐项设计和验收。详见 [写操作确认流程](MRTR-写操作确认流程.md)、[订单原子写入迁移](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/optional/016_atomic_order_writes.sql) 和 [订单回执迁移](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/optional/019_order_receipt.sql)。
 
 ## 5. 用订单核对理解业务委托
 
@@ -143,7 +145,7 @@ Generic Host 支持按配置注册受控 SQL、通用导出、存储桶和文件
 
 1. **入口校验身份。** 委托服务检查 Keycloak 令牌是否仍有效，以及当前登录是否已绑定 Supabase 用户。订单核对还需 `order.check` 和 `pilot=enabled`。
 2. **网关选择业务工具。** Order MCP 收到面向本服务的短期授权。它不需要取得用户的 Supabase 密码。
-3. **限定此次读取。** Order MCP 通过内部双向 TLS（mTLS）连接提交工作负载证明。委托服务核对主体、规则、目标工具和订单 ID，消费一次性委托。当前[业务委托规则](../deploy/k3s/phase2/rules.json)只允许这次核对使用指定 ID 调用 `get_orders`。
+3. **限定此次读取。** Order MCP 通过内部双向 TLS（mTLS）连接提交工作负载证明。委托服务核对主体、规则、目标工具和订单 ID，消费一次性委托。当前[业务委托规则](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/phase2/rules.json)只允许这次核对使用指定 ID 调用 `get_orders`。
 4. **Generic MCP 获取记录。** Generic 通过用户身份读取订单，RLS 决定该行是否可见。
 5. **Order MCP 判断结果。** 它比较金额和状态，返回 `result`、`checked`、`differences` 及 `traceId`。排查问题时，按这次请求的 `traceId` 关联 Generic 与 Order 审计事件。
 
@@ -166,7 +168,7 @@ Generic Host 支持按配置注册受控 SQL、通用导出、存储桶和文件
 | MCP 协议会话 | 用 `Mcp-Session-Id` 关联请求。会话失效时重新握手，不能跨账号复用 |
 | 本机连接令牌 | 仅用于 `http://127.0.0.1:18764/mcp`，每次启动重新生成。不得把它填到远程 HTTPS 入口 |
 
-使用固定 Bearer 的 WorkBuddy 可以通过[本机启动脚本](../tools/workbuddy/Start-WorkBuddy.ps1)接入。收到请求时，若上游令牌剩余不超过 75 秒，[本机连接程序](../tools/workbuddy/relay.mjs)会刷新令牌并重建上游会话。对已登记的读取请求，遇到上游会话 404 时重连并重试一次。403 不自动重试。刷新结果不确定时停止使用旧刷新令牌，要求重新登录。
+使用固定 Bearer 的 WorkBuddy 可以通过[本机启动脚本](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/workbuddy/Start-WorkBuddy.ps1)接入。收到请求时，若上游令牌剩余不超过 75 秒，[本机连接程序](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/workbuddy/relay.mjs)会刷新令牌并重建上游会话。对已登记的读取请求，遇到上游会话 404 时重连并重试一次。403 不自动重试。刷新结果不确定时停止使用旧刷新令牌，要求重新登录。
 
 登录回调临时使用 `127.0.0.1:18763`，与本机 MCP 端口 `18764` 用途不同。具体操作和故障排查见[接入指南](access.md)。
 
@@ -177,7 +179,7 @@ Generic Host 支持按配置注册受控 SQL、通用导出、存储桶和文件
 | 工程 | 主要职责 | 阅读入口 |
 | --- | --- | --- |
 | `GenericMcp.Core` | 可独立打包的 .NET 公共库，提供身份抽象、元数据、工具执行守卫、审计、限流和确认机制 | [Core 说明](../src/GenericMcp.Core/README.md)、[SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) |
-| `GenericMcp.Tools` | 实现发现工具、表契约、导出及写入执行器，订单生成物由示例扩展编译 | [DiscoveryTools](../src/GenericMcp.Tools/DiscoveryTools.cs)、[OrdersTools](../samples/OrderExtension/Host/Generated/OrdersTools.cs) |
+| `GenericMcp.Tools` | 实现发现工具、表契约、导出及写入执行器，订单生成物由示例扩展编译 | [DiscoveryTools](../src/GenericMcp.Tools/DiscoveryTools.cs)、[OrdersTools](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/samples/OrderExtension/Host/Generated/OrdersTools.cs) |
 | `GenericMcp.Host` | ASP.NET Core 服务宿主，注册和过滤工具，接入数据源、实时授权和审计 | [McpEndpoints](../src/GenericMcp.Host/McpEndpoints.cs)、[ToolCatalog](../src/GenericMcp.Host/ToolCatalog.cs)、[CatalogAuthorization](../src/GenericMcp.Host/CatalogAuthorization.cs) |
 | `GenericMcp.Generator` | 开发期读取获批结构，生成强类型模型和表工具，产物随服务编译发布 | [生成器](../tools/GenericMcp.Generator)、[生成产物说明](../src/GenericMcp.Tools/Generated/README.md) |
 | `GenericMcp.Delegation.Host` | 独立的 .NET 10 服务，处理登录绑定、委托签发、兑换与凭据刷新 | [Delegation](../src/GenericMcp.Delegation.Host/Delegation.cs)、[委托策略](../src/GenericMcp.Delegation.Host/Settings.cs) |
@@ -201,7 +203,7 @@ Generic Host 支持按配置注册受控 SQL、通用导出、存储桶和文件
 
 目前工具名分别出现在委托服务、网关和本机连接程序中。新增表时只更新其中一处，就可能出现“工具已生成，但网关不可见”或“目录可见，但调用被拒绝”。
 
-第一步已建立 [8 项工具的统一登记清单](../catalog/phase2-readonly.json)，通过 [离线差异检查](Generic-MCP-只读工具契约与差异检查.md) 比较 SDK 描述、调用样例、委托、网关和客户端配置。冻结清单用于验收。
+第一步已建立 [8 项工具的统一登记清单](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/phase2-readonly.json)，通过 [离线差异检查](Generic-MCP-只读工具契约与差异检查.md) 比较 SDK 描述、调用样例、委托、网关和客户端配置。冻结清单用于验收。
 
 第二步已在 Generic Host 统一目录、调用、表权限和内部能力查询。生成工具显式选择批准列，新表可通过[只读资源清单与列投影](Generic-MCP-统一授权与列投影.md)按操作限定读取范围。内部能力查询默认关闭。
 

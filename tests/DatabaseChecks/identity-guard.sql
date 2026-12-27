@@ -1,6 +1,6 @@
 -- Synthetic data, independent of the installed workload and of the catalog state.
 begin;
-select verify(not has_function_privilege('mcp_delegation_runtime','mcp_identity.apply_v4(text,jsonb)','execute')
+select verify(not has_function_privilege('mcp_delegation_runtime','mcp_identity.dispatch_catalog(text,jsonb)','execute')
   and not has_function_privilege('mcp_delegation_runtime','mcp_identity.set_principal_block(text,boolean,bigint)','execute')
   and not has_function_privilege('authenticated','mcp_identity.apply_guarded(text,jsonb)','execute')
   and not has_function_privilege('mcp_identity_operator','mcp_identity.apply_guarded(text,jsonb)','execute')
@@ -17,11 +17,7 @@ create function pg_temp.owner_payload() returns jsonb language sql stable as $$
        'keycloak','other.sealed','supabase','current.sealed','resource','https://example.invalid/mcp')
 $$;
 set role mcp_delegation_runtime;
-select verify(mcp_identity.apply('link',pg_temp.owner_payload())='true','legacy OAuth');
-select verify(mcp_identity.apply('authorize',pg_temp.owner_payload()) is null,'legacy cannot create consents');
-reset role;
-update mcp_identity.guard_policy set required=true;
-set role mcp_delegation_runtime;
+select verify(mcp_identity.apply_guarded('link',pg_temp.owner_payload())='true','guarded OAuth');
 do $$
 declare
     p jsonb := pg_temp.owner_payload();
@@ -30,8 +26,7 @@ declare
     ids jsonb;
 begin
     select jsonb_build_object('ids',jsonb_build_array('current','sealed-fixture','fixture')) into ids;
-    perform verify(mcp_identity.apply('keys',ids) is null and mcp_identity.apply('session',p) is null,
-                   'old replicas fail closed');
+    perform verify(to_regprocedure('mcp_identity.apply(text,jsonb)') is null,'no alternate ingress');
     perform verify(mcp_identity.apply_guarded('keys',ids)='true','guarded readiness');
     perform verify(mcp_identity.apply_guarded('authorize',p)='true','create');
     perform verify(mcp_identity.apply_guarded('authorize',p)='false','duplicate');
@@ -43,6 +38,7 @@ begin
     perform verify(mcp_identity.apply_guarded('authorization',p) is null,'dead consent');
     perform verify(mcp_identity.apply_guarded('authorize',p||'{"until":1}') is null,'expiry');
     perform verify(mcp_identity.apply_guarded('authorize',p)='true','new consent');
+    p := p || jsonb_build_object('environment','fixture','policy',repeat('3',64),'epoch',6);
     if mcp_identity.apply_guarded('issue',p) is distinct from 'true'::jsonb then
         raise exception 'issue failed';
     end if;
@@ -51,7 +47,7 @@ begin
     perform verify(mcp_identity.apply_guarded('observe',changed) is null,'duplicate');
     perform verify(mcp_identity.apply_guarded('observe',p||jsonb_build_object('eventMs',event_ms-500)) is null,'out of order');
     perform verify(mcp_identity.apply_guarded('rotate',p) is null and
-        mcp_identity.apply_guarded('consume',p) is null and mcp_identity.apply_guarded('live',p)='false',
+        mcp_identity.apply_guarded('consume',p) is null and mcp_identity.apply_guarded('live',p) is null,
         'no late refresh or redemption');
     perform verify(mcp_identity.apply_guarded('link',p||'{"reverify":true}') is null,'old proof');
     p := p || jsonb_build_object('authTime',event_ms/1000+1);

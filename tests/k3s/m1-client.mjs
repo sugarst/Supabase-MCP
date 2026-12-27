@@ -1,4 +1,4 @@
-// Loaded after the shared synthetic client helpers by m1.py. Never emit a token or response.
+// Loaded after the shared synthetic client helpers. Never emit a token or response.
 async function execute() {
     const result = {};
     const fresh = async () => {

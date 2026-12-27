@@ -105,8 +105,8 @@ internal static class Trial
             if (live==null)
             {
                 live=initial;
-                Run("migrate",ObjOf(new {approval="offline-only"}));
-                history.Add(ObjOf(new {revision,action="migrate",sequence=1}));
+                Run("initialize",ObjOf(new {approval="offline-only"}));
+                history.Add(ObjOf(new {revision,action="initialize",sequence=1}));
             }
             else Apply(Run("platform",ObjOf(new {candidate=new {candidate=initial["state"],evidence=row.Obj("plan").Text("planSha256")},
                 candidateObjects=initial["objects"]})));

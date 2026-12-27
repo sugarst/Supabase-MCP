@@ -11,11 +11,11 @@ namespace BusinessMcp;
 public static partial class WorkloadHost
 {
     public static void Run(WebApplicationBuilder builder, Workload workload,
-        Action<IServiceCollection> register, string? legacyKey = null)
-        => Start(builder, workload, register, legacyKey, null);
+        Action<IServiceCollection> register)
+        => Start(builder, workload, register, null);
 
     private static void Start(WebApplicationBuilder builder, Workload workload,
-        Action<IServiceCollection> register, string? legacyKey, ReadSuite? suite)
+        Action<IServiceCollection> register, ReadSuite? suite)
     {
         if (builder.Configuration["SecretsDirectory"] is { } directory)
             builder.Configuration.AddKeyPerFile(directory, optional: false, reloadOnChange: false);
@@ -41,11 +41,9 @@ public static partial class WorkloadHost
         builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(auth));
         builder.Services.AddSingleton<IAuthProvider, SupabaseAuthProvider>();
         builder.Services.AddHttpContextAccessor();
-        var legacy = legacyKey == null ? null : config[legacyKey];
-        var scoped = config[$"Audit:Tools:{workload.Tool}:Key"];
-        if (legacy != null && scoped != null)
-            throw new InvalidOperationException("Configure exactly one audit path.");
-        var auditKey = scoped ?? legacy;
+        if (config["Audit:OrderIngressKey"] != null || config["Audit:Key"] != null)
+            throw new InvalidOperationException("Only per-tool audit credentials are accepted.");
+        var auditKey = config[$"Audit:Tools:{workload.Tool}:Key"];
         if (suite == null && (auditKey is not { Length: 64 } || !auditKey.All(char.IsAsciiHexDigit)))
             throw new InvalidOperationException("An independent audit workload key is required.");
         builder.Services.AddSingleton<LoggingAuditSink>();
@@ -82,7 +80,7 @@ public static partial class WorkloadHost
         if (suite is null)
         {
             builder.Services.AddSingleton<IAuditSink>(sp => new WorkloadAuditSink(sp.GetRequiredService<IHttpClientFactory>(),
-                sp.GetRequiredService<LoggingAuditSink>(), workload, auditKey!, legacy != null));
+                sp.GetRequiredService<LoggingAuditSink>(), workload, auditKey!));
             builder.Services.AddSingleton(workload);
             builder.Services.AddHttpClient<SingleReadClient>(ConfigureRead).ConfigurePrimaryHttpMessageHandler(WorkloadHandler);
         }

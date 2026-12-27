@@ -91,7 +91,7 @@ public sealed class PersonalTokenTests
         var release = new ReleasePolicy("r","generic.read",
             [new("generic__get_items","row.get","public.items",["generic.read"],"id")],
             [new("review","review-mcp","review__check","review.read","item","get_items",
-                To:"id", WorkloadKeyRef:"REVIEW_WORKLOAD_KEY")]);
+                To:"id", WorkloadKeyRef:"REVIEW_WORKLOAD_KEY")], 1);
         release.Validate();
         var right = Assert.Single(TokenRight.Available(release,Live), t => t.Name == "review__check");
         Assert.Equal(["public.items"],right.Resources);

@@ -45,41 +45,18 @@ internal static class ContainerLab
         var stage=new JsonArray();
         void Step(string action,string target,string? sha256=null)=>stage.Add(ObjOf(new {action,target,sha256}));
         void Input(string kind,string file)=>Step(kind,file,Sha(Source(file)));
-        void Migrate(string migration)=>Input("sql","docs/migrations/"+migration+".sql");
-
         Step("network","internal");
         foreach (var name in new[]{"client","kc","db"}) Step("start",name);
         Step("wait","postgres-tcp");
-        foreach (var file in new[]{"000_local_seed","001_exposed_tables","002_readonly_role","003_rls_policies",
-            "004_run_sql_function","005_read_only_launch"}) Migrate(file);
-        Input("sql","tests/GenericMcp.Tests/read_only_migration_regression.sql");
-        Migrate("optional/006_select_rows");
-        Migrate("optional/007_order_writes");
-        Input("sql","tests/phase1/regression.sql");
-        Step("fixture","gateway-storage");
-        foreach (var file in new[]{"009_tool_rbac","010_audit_events","optional/016_atomic_order_writes","optional/019_order_receipt"}) Migrate(file);
-        Step("fixture","audit-login");
-        Input("sql","tests/phase1/rbac.sql");
-        Step("start","auth");
-        Input("start","tests/phase1/edge/index.ts");
-        Step("generate","orders");
-        Step("wait","auth-and-keycloak");
-        Step("assert","four-distinct-subjects");
-        Step("start","rest");
-        Step("start","storage");
-        Step("wait","storage-http");
-        Migrate("optional/008_storage_example");
-        Step("fixture","rbac-and-tls");
-        Input("start","tests/phase1/nginx.conf");
-        foreach (var mode in new[]{"Supabase","Keycloak"})
+        Input("sql","tests/DatabaseChecks/provider.sql");
+        foreach (var line in File.ReadLines("docs/migrations/platform/install.sql").Where(l=>l.StartsWith(@"\ir ", StringComparison.Ordinal)))
         {
-            Step("replicas",mode);
-            Input("client","tests/phase1/client.mjs");
-            Step("assert","confirmed-delete-and-sql-outcomes");
-            Step("inspect",mode);
+            Require(Regex.IsMatch(line[4..],@"\A[0-9]{3}_[a-z_]+\.sql\z"),"unexpected platform module");
+            Input("sql","docs/migrations/platform/"+line[4..]);
         }
-        Step("assert","lock-timeout-57014");
-        Input("replay","tests/phase1/replay.mjs");
+        Input("sql","tests/DatabaseChecks/empty.sql");
+        Step("fixture","audit-login");
+        Step("assert","guarded-only");
         Step("cleanup","owned-containers-network-volume");
         return ObjOf(new {offlineOnly=true,p0=new {pins=Digest(pins),cacheVerified=root!=null,route=Digest(routes),relay=Sha(relay)},phase1=stage});
     }

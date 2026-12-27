@@ -37,10 +37,6 @@ try {
     if (!$preflight.offlineOnly -or $preflight.p0.cacheVerified -or $preflight.phase1[-1].action -ne 'cleanup') {
         throw 'Invalid container preflight'
     }
-    $null=dotnet $cat check $out
-    dotnet $cat release "$out/read-only"
-    dotnet $cat baseline
-    dotnet $cat check-overlays
     dotnet $cat business
     dotnet $cat business --inventory-only
     dotnet $cat business --partners

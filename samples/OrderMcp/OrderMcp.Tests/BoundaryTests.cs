@@ -76,10 +76,9 @@ public class BoundaryTests
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    public async Task AuditSendsOnlyAllowlistedFields(bool success, bool legacy)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AuditSendsOnlyAllowlistedFields(bool success)
     {
         var key = RandomKey();
         var record = new AuditRecord("check_order", "private-actor", "private-tenant",
@@ -87,7 +86,7 @@ public class BoundaryTests
             { TraceId = new string('a', 32), SpanId = new string('b', 16) };
         using var handler = new Handler(async (request, ct) =>
         {
-            Assert.Equal(legacy ? "/internal/order-audit" : "/internal/order-audit/check_order", request.RequestUri!.AbsolutePath);
+            Assert.Equal("/internal/order-audit/check_order", request.RequestUri!.AbsolutePath);
             Assert.Equal(key, request.Headers.Authorization!.Parameter);
             var body = await request.Content!.ReadAsStringAsync(ct);
             Assert.DoesNotContain("private-", body);
@@ -98,7 +97,7 @@ public class BoundaryTests
             Assert.Matches("^[a-f0-9]{64}$", sent.ActorRef);
             return new HttpResponseMessage(HttpStatusCode.NoContent);
         });
-        var sink = new WorkloadAuditSink(handler, new LoggingAuditSink(NullLogger<LoggingAuditSink>.Instance), OrderCatalog.Policy, key, legacy);
+        var sink = new WorkloadAuditSink(handler, new LoggingAuditSink(NullLogger<LoggingAuditSink>.Instance), OrderCatalog.Policy, key);
         await sink.WriteAsync(record, Token);
         await Assert.ThrowsAsync<InvalidOperationException>(() => sink.WriteAsync(record with { ToolName = "other" }, Token));
         Assert.Equal(1, handler.Calls);

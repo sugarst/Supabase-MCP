@@ -1,5 +1,7 @@
 # Generic MCP 统一授权与列投影
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
 这是[业务解耦方案](Generic-MCP-业务解耦与统一工具登记授权技术方案.md)的第 2 步。**目录展示、直接调用、表权限和内部能力查询都使用 Generic Host 的同一套判定。** 用户重新调用缓存的工具名时，服务会重新验证权限。实际数据仍由持有用户令牌的 PostgREST 和数据库 RLS 决定。
 
 ## 1. 两种配置的边界
@@ -9,7 +11,7 @@
 | 沿用现有配置，不设 `Catalog:File` | 发现工具按实时白名单返回对象。已生成表的列受编译时投影限制，行工具按生成方法、功能开关和白名单登记。扩展工具继续检查角色 | 保持现有订单版本的兼容性 |
 | 设置 `Catalog:File` | 只允许清单中的资源、列和读取操作。所有所需 scope 都要满足。只读清单关闭 SQL、写入、回执及其他扩展入口 | 新增表的受控读取环境，可选内部能力查询 |
 
-[8 个工具的冻结登记](../catalog/phase2-readonly.json)用于跨组件差异检查。[库存只读资源清单](../catalog/stock-items.example.json)供生成器和 Generic Host 使用。两个文件用途不同。库存示例仅含库存表，不能直接拿它替换现有订单环境的配置。当前 k3s 模板、委托名单和 WorkBuddy 目录均未切换。
+[8 个工具的冻结登记](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/phase2-readonly.json)用于跨组件差异检查。[库存只读资源清单](../catalog/stock-items.example.json)供生成器和 Generic Host 使用。两个文件用途不同。库存示例仅含库存表，不能直接拿它替换现有订单环境的配置。当前 k3s 模板、委托名单和 WorkBuddy 目录均未切换。
 
 ## 2. 新表接入
 

@@ -8,7 +8,7 @@ try {
     $sdk = dotnet --version
     if ($sdk -notmatch '^10\.0\.\d+$') { throw 'Expected a stable .NET 10 SDK' }
     $groups = Import-Csv "$PSScriptRoot/Inventory.csv"
-    $expected = foreach ($group in $groups) {
+    $expected = foreach ($group in $groups | Where-Object Stage -eq Keep) {
         foreach ($field in 'Stage','Owner','Directory','Files','Caller','Target','Effect','Success','Failure') {
             if ([string]::IsNullOrWhiteSpace($group.$field)) { throw "Missing $field in inventory" }
         }
@@ -21,7 +21,7 @@ try {
     $projects = git ls-files -- '*.csproj' | Where-Object { $_ -match '^(src|sdk|tests|samples|tools)/' }
     $required = foreach ($project in $projects) { $project -replace '[^/]+$','packages.lock.json' }
     $locks = git ls-files -- '*/packages.lock.json' '*/package-lock.json'
-    $expectedLocks = $required + @('templates/packages.lock.json','site/package-lock.json','tools/GenericMcp.Catalog/package-lock.json')
+    $expectedLocks = $required + @('templates/packages.lock.json','site/package-lock.json')
     if (Compare-Object -CaseSensitive $expectedLocks $locks) { throw 'Check lock file coverage in Licenses.cs' }
     $template = Get-Content -Raw templates/packages.lock.json | ConvertFrom-Json -AsHashtable
     foreach ($framework in $template.dependencies.Values) {

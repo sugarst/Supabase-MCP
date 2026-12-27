@@ -5,8 +5,7 @@ using static Candidate;
 
 internal sealed record LabStep(string Phase,string Action,string Target,JsonObject? Data=null,int Seconds=100);
 
-// The planner has no Kubernetes or database client. The offline executor models ownership,
-// sequencing and cleanup and exposes only digests of payloads.
+// Shared plan for simulated and explicitly approved disposable namespaces.
 internal static class LabPlan
 {
     internal static JsonObject Edge(string direction,string service,int port) => new()
@@ -22,23 +21,17 @@ internal static class LabPlan
 
     internal static string[] Migrations(string profile,string sourceRoot=".")
     {
-        if (profile is "m3" or "m4")
+        Require(profile is "m0" or "m1" or "m2" or "m3" or "m4","unknown profile");
         {
             var platform=Path.GetFullPath(Path.Combine(sourceRoot,"docs/migrations/platform"));
             var root=Path.GetDirectoryName(platform)!;
             var entries=File.ReadLines(Path.Combine(platform,"install.sql")).Where(l=>l.StartsWith("\\ir ",StringComparison.Ordinal))
                 .Select(l=>Path.GetRelativePath(root,Path.GetFullPath(l[4..],platform)).Replace('\\','/')).ToArray();
             Require(entries.Length>0 && entries.Distinct().Count()==entries.Length &&
-                entries.All(p=>Regex.IsMatch(p,@"\A(?:(?:platform|optional)/)?[0-9]{3}_[a-z_]+\.sql\z") && !p.Contains("order_writes")),
+                entries.All(p=>Regex.IsMatch(p,@"\Aplatform/[0-9]{3}_[a-z_]+\.sql\z") && !p.Contains("order_writes")),
                 "unexpected platform migration");
-            return entries.Select(p=>"docs/migrations/"+p).Append("samples/OrderExtension/database/order-read.sql").ToArray();
+            return entries.Select(p=>"docs/migrations/"+p).Append("tests/fixtures/orders/database/order-read.sql").ToArray();
         }
-        string[] historical=["000_local_seed","001_exposed_tables","002_readonly_role","003_rls_policies","005_read_only_launch",
-            "optional/006_select_rows","optional/007_order_writes","009_tool_rbac","010_audit_events","011_audit_lifecycle",
-            "012_identity_bindings","013_delegation_sessions","014_delegation_grants","015_delegation_lifecycle",
-            "017_binding_recovery","018_workload_audit","020_identity_upgrade","021_workload_tools","022_platform_upgrade",
-            "023_catalog_governance","024_identity_guard","025_personal_tokens","026_portal_sessions","027_delegation_reservations"];
-        return historical.Select(m=>"docs/migrations/"+m+".sql").ToArray();
     }
 
     internal static List<LabStep> Build(string profile,string ns,JsonObject images,JsonArray workloads,string sourceRoot=".")
@@ -90,26 +83,24 @@ internal static class LabPlan
         phase="database";
         foreach (var app in new[]{"db","client","kc"}) Rollout(app);
         Add("wait","pg_isready",null,45);
-        if (profile is "m3" or "m4")
         {
             Add("assert","empty-database");
             Add("provider","tests/DatabaseChecks/provider.sql",ObjOf(new {sha256=Sha(ReadSource("tests/DatabaseChecks/provider.sql").Split("create function public.verify")[0])}));
         }
         foreach (var path in Migrations(profile,sourceRoot))
         {
-            if (path.EndsWith("/017_binding_recovery.sql") && profile is "m0" or "m1" or "m2") Add("fixture","upgrade-bindings");
             Add("migrate",path,ObjOf(new {sha256=Sha(ReadSource(path))}));
         }
-        Add("assert",profile is "m3" or "m4"?"read-only-orders":"upgrade-preserves-healthy-sessions");
-        Add("guard",profile,ObjOf(new {required=profile!="m0",patEnabled=profile is "m2" or "m3" or "m4"}));
+        Add("assert","read-only-orders");
+        Add("guard",profile,ObjOf(new {required=true,patEnabled=profile is "m2" or "m3" or "m4"}));
         Add("foundation","api",ObjOf(new {auth=digests["auth"],relay=digests["adapter"],edge=digests["edge"],expiry=80,
-            rotation=true,events=profile!="m0",portal=profile is "m3" or "m4"}));
+            rotation=true,events=true,portal=profile is "m3" or "m4"}));
         Rollout("api");
         Add("wait","identity-and-auth",null,150);
         if (profile!="m0")
         {
             phase="checks";
-            foreach (var check in new[]{"empty","upgrade","governed"}) Add("database-check",check,null,300);
+            foreach (var check in new[]{"inventory","extension","nonempty","governed"}) Add("database-check",check,null,300);
         }
         phase="deploy";
         var names=new HashSet<string>();

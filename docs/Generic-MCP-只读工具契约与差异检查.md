@@ -1,8 +1,10 @@
 # Generic MCP 只读工具契约与差异检查
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
 本页对应[业务解耦技术方案](Generic-MCP-业务解耦与统一工具登记授权技术方案.md)的第一个实施步骤。基线来自 [PR #7 合并提交](https://github.com/sugarst/Supabase-MCP/commit/b740e5be8741182807e1ee5c8f98fc08d927ce8e)。冻结版本为 `phase2-readonly-v1`，适用于第二阶段开发环境的只读入口。
 
-**变更工具前先检查 [统一登记清单](../catalog/phase2-readonly.json)。** 清单给开发者和 CI 提供可审查的预期值。线上仍由各服务和网关独立执行原有授权。修改清单不会注册工具、授予角色或重新部署。
+**变更工具前先检查 [统一登记清单](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/phase2-readonly.json)。** 清单给开发者和 CI 提供可审查的预期值。线上仍由各服务和网关独立执行原有授权。修改清单不会注册工具、授予角色或重新部署。
 
 [第三步的候选发布编译器](Generic-MCP-委托服务与网关联动.md)复用这份登记和同一组证据。普通检查还会比较所有生成文件并阻止未批准的手工漂移。
 
@@ -43,7 +45,7 @@ npm --prefix tools/GenericMcp.Catalog ci --ignore-scripts --no-audit --no-fund
 npm --prefix tools/GenericMcp.Catalog run verify
 ```
 
-[本地验收程序](../tools/GenericMcp.Catalog/capture.mjs) 为每次运行新建 `artifacts/catalog/run-*` 目录，打印完整路径，执行三套解决方案中名称包含 `CatalogSnapshot` 的测试，再运行比对、反例和[业务接入与退出](Generic-MCP-独立业务接入与退出.md)的离线模板检查。它适合开发时复核，完整回归由 [CI](../.github/workflows/ci.yml) 中的全部测试承担。
+[本地验收程序](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/GenericMcp.Catalog/capture.mjs) 为每次运行新建 `artifacts/catalog/run-*` 目录，打印完整路径，执行三套解决方案中名称包含 `CatalogSnapshot` 的测试，再运行比对、反例和[业务接入与退出](Generic-MCP-独立业务接入与退出.md)的离线模板检查。它适合开发时复核，完整回归由 [CI](../.github/workflows/ci.yml) 中的全部测试承担。
 
 | 文件 | 数据来源和用途 |
 | --- | --- |
@@ -57,7 +59,7 @@ CI 设置绝对路径 `MCP_CATALOG_OUTPUT`，让两套完整测试在同一作�
 
 ## 3. 自动检查什么
 
-[结构定义](../tools/GenericMcp.Catalog/schema.mjs) 与[登记 JSON Schema](../catalog/registry.schema.json) 必须一致。[比对程序](../tools/GenericMcp.Catalog/verify.mjs) 使用登记的服务名和 SDK 本地名复核对外名称，按名称匹配，不依赖上游返回顺序。
+[结构定义](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/GenericMcp.Catalog/schema.mjs) 与[登记 JSON Schema](../catalog/registry.schema.json) 必须一致。[比对程序](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/GenericMcp.Catalog/verify.mjs) 使用登记的服务名和 SDK 本地名复核对外名称，按名称匹配，不依赖上游返回顺序。
 
 | 检查范围 | 拦截示例 |
 | --- | --- |
@@ -68,7 +70,7 @@ CI 设置绝对路径 `MCP_CATALOG_OUTPUT`，让两套完整测试在同一作�
 | 部署及审计 | 规则挂载错误、写入开关变化、旧版业务审计入口的路径或证书名称与登记不一致、018 初始化登记缺失 |
 | WorkBuddy | 允许集增减、请求的 scope 改变。另用本机转发测试对八项工具逐个模拟一次会话丢失 |
 
-例如删除 CSV 路由时，报告会指出 `gateway.backends.generic.toolSelector.include.export_orders_csv: missing`。将列表默认页长从 20 改为 99 时，会指出 `sdk.generic.tools.list_orders.inputSchema.properties.limit.default` 的预期值和实际值。[反例测试](../tools/GenericMcp.Catalog/catalog.test.mjs) 使用内存副本和临时目录，不改动登记或部署文件。
+例如删除 CSV 路由时，报告会指出 `gateway.backends.generic.toolSelector.include.export_orders_csv: missing`。将列表默认页长从 20 改为 99 时，会指出 `sdk.generic.tools.list_orders.inputSchema.properties.limit.default` 的预期值和实际值。[反例测试](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/GenericMcp.Catalog/catalog.test.mjs) 使用内存副本和临时目录，不改动登记或部署文件。
 
 ## 4. 如何处理差异
 

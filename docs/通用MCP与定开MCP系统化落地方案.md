@@ -1,5 +1,7 @@
 # 通用 MCP 与定开 MCP 系统化落地方案
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
 | 项 | 内容 |
 | --- | --- |
 | 文档基线 | 以当前源代码为准 |
@@ -61,7 +63,7 @@ flowchart TB
 
 ## 3. 通用工具与权限
 
-[默认配置](../src/GenericMcp.Host/appsettings.json) 开启 `Crud.Read` 与 `ExportCsv`，关闭 `Extended`。第一阶段 [工作负载](../deploy/k3s/workload.yaml) 显式开启扩展。下表的开关均位于 `Features` 下。所有 MCP 请求都需要有效身份，扩展能力还要求 `Extended=true`。
+[默认配置](../src/GenericMcp.Host/appsettings.json) 开启 `Crud.Read` 与 `ExportCsv`，关闭 `Extended`。第一阶段 [工作负载](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/workload.yaml) 显式开启扩展。下表的开关均位于 `Features` 下。所有 MCP 请求都需要有效身份，扩展能力还要求 `Extended=true`。
 
 | 能力 | 实际工具 | 额外要求 |
 | --- | --- | --- |
@@ -116,7 +118,7 @@ flowchart TB
 当前隔离基线为 Gateway API Standard 1.6.3、Traefik 3.7.19、Envoy Gateway 1.10.0、Agent Router 1.3.0 和 Envoy 1.40.2。外层 HTTPRoute 归 Traefik，内层 Gateway 使用独立 GatewayClass。`MCPRoute` 使用 `aigateway.envoyproxy.io/v1beta1`，授权放在 `spec.securityPolicy`，不另建 `MCPRouteSecurityPolicy` 资源。
 
 - [基础模板](../deploy/k3s/phase2/route.yaml) 使用后端原名精确筛选。generic 指向 `/generic`，order 指向 `/mcp`。对客户端再加 `generic__`、`order__` 前缀。模板中的测试 JWKS 不可直接用于部署。
-- [集群路由](../tests/p0/routes.py) 注入当前公钥、签发方和中继 Service 的 ClusterIP。[网络边界](../tests/p0/boundary.py) 将集群内访问限制到特定来源。
+- [集群路由](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/p0/routes.py) 注入当前公钥、签发方和中继 Service 的 ClusterIP。[网络边界](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/p0/boundary.py) 将集群内访问限制到特定来源。
 - 仅有基础读权限时可见 7 项，订单试点为 8 项。显式开启 `-Mrtr` 后还需 `generic.write`、pilot 和 writer 声明以及实际数据库授权。包含订单核对时，writer 可见 10 项，临时 admin 可见 11 项。通用 SQL、集成与用户目录不在聚合白名单内。
 - 网关写验收使用带会话请求。无会话请求实测返回 400。第二阶段尚未完成桌面客户端验证。
 
@@ -135,8 +137,8 @@ flowchart TB
 | 使用场景 | 脚本与边界 |
 | --- | --- |
 | 新建默认只读环境 | 先准备业务表与 Supabase 身份函数，审查后执行 001、002、003、005。000 仅用于临时库，004 仅用于旧版撤权回归 |
-| 目标环境第一阶段统一部署 | 见[部署指南](../deploy/k3s/README.md#数据库)。受控 bootstrap 与 005 后使用 provision.py 展开 006、007、009。009 依赖专用 mcp_gateway 登录。升级不可重放。008 仅为 Storage 示例 |
-| 第二阶段审计 | 009 后另行安装 [010](migrations/010_audit_events.sql)，只授予专用登录追加权限。[011](migrations/011_audit_lifecycle.sql) 分离读取与归档权限。归档需显式调用，保留未闭合或结果不确定的写入 |
+| 目标环境第一阶段统一部署 | 见[部署指南](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/README.md#数据库)。受控 bootstrap 与 005 后使用 provision.py 展开 006、007、009。009 依赖专用 mcp_gateway 登录。升级不可重放。008 仅为 Storage 示例 |
+| 第二阶段审计 | 009 后另行安装 [010](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/010_audit_events.sql)，只授予专用登录追加权限。[011](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/011_audit_lifecycle.sql) 分离读取与归档权限。归档需显式调用，保留未闭合或结果不确定的写入 |
 
 默认使用脱敏日志。启用数据库审计、跟踪与指标的条件分别配置。隔离环境验证了 Secret 加密、换票密钥轮换、边界 mTLS、策略拒绝、双服务 trace 与停采恢复。仍需评审代理内部明文段、长期凭据托管、告警送达和共享集群策略。具体配置、数据及限制见 [P1 工程治理与隔离验收](第二阶段-P1工程治理与隔离验收.md)。
 

@@ -1,383 +1,249 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
-  "properties": {
-    "$schema": {
-      "type": "string",
-      "const": "./registry.schema.json"
-    },
-    "profile": {
-      "type": "string",
-      "const": "phase2-readonly-v1"
-    },
-    "entryScope": {
-      "$ref": "#/$defs/__schema0"
-    },
-    "services": {
-      "type": "object",
-      "properties": {
-        "generic": {
-          "$ref": "#/$defs/__schema1"
-        },
-        "order": {
-          "$ref": "#/$defs/__schema1"
-        }
-      },
-      "required": [
-        "generic",
-        "order"
-      ],
-      "additionalProperties": false
-    },
-    "tools": {
-      "minItems": 8,
-      "maxItems": 8,
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/__schema4"
-      }
-    }
-  },
   "required": [
-    "$schema",
-    "profile",
-    "entryScope",
-    "services",
-    "tools"
+    "snapshots",
+    "isolation",
+    "registration"
   ],
   "additionalProperties": false,
-  "$defs": {
-    "__schema0": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9]*\\.[a-z]+$"
-    },
-    "__schema1": {
-      "type": "object",
-      "properties": {
-        "path": {
-          "type": "string",
-          "pattern": "^\\/[a-z]+$"
-        },
-        "forwardHeaders": {
-          "minItems": 1,
-          "maxItems": 1,
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/__schema2"
-          }
-        },
-        "gatewayScope": {
-          "$ref": "#/$defs/__schema0"
-        },
-        "requiredClaims": {
-          "type": "object",
-          "propertyNames": {
-            "$ref": "#/$defs/__schema3"
-          },
-          "additionalProperties": {
-            "type": "string"
-          }
-        },
-        "audience": {
-          "type": "string"
-        },
-        "auditPath": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "path",
-        "forwardHeaders",
-        "gatewayScope",
-        "requiredClaims"
-      ],
-      "additionalProperties": false
-    },
-    "__schema2": {
-      "type": "object",
-      "properties": {
-        "name": {
-          "type": "string"
-        },
-        "backendHeader": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "name"
-      ],
-      "additionalProperties": false
-    },
-    "__schema3": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9_]{0,63}$"
-    },
-    "__schema4": {
-      "type": "object",
-      "properties": {
-        "publicName": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9]*__[a-z][a-z0-9_]{0,63}$"
-        },
-        "service": {
-          "type": "string",
-          "enum": [
-            "generic",
-            "order"
-          ]
-        },
-        "sdk": {
-          "type": "object",
-          "properties": {
-            "name": {
-              "$ref": "#/$defs/__schema3"
-            },
-            "description": {
-              "type": "string",
-              "minLength": 1
-            },
-            "inputSchema": {
-              "type": "object",
-              "properties": {
-                "type": {
-                  "type": "string",
-                  "const": "object"
-                },
-                "properties": {
-                  "type": "object",
-                  "propertyNames": {
-                    "$ref": "#/$defs/__schema5"
-                  },
-                  "additionalProperties": {
-                    "type": "object",
-                    "properties": {
-                      "type": {
-                        "anyOf": [
-                          {
-                            "$ref": "#/$defs/__schema6"
-                          },
-                          {
-                            "type": "array",
-                            "prefixItems": [
-                              {
-                                "$ref": "#/$defs/__schema6"
-                              },
-                              {
-                                "type": "string",
-                                "const": "null"
-                              }
-                            ],
-                            "items": false,
-                            "minItems": 2,
-                            "maxItems": 2
-                          }
-                        ]
-                      },
-                      "description": {
-                        "type": "string"
-                      },
-                      "format": {
-                        "type": "string",
-                        "enum": [
-                          "uuid",
-                          "date-time"
-                        ]
-                      },
-                      "default": {
-                        "type": [
-                          "null",
-                          "number"
-                        ]
-                      }
-                    },
-                    "required": [
-                      "type"
-                    ],
-                    "additionalProperties": false
-                  }
-                },
-                "required": {
-                  "minItems": 1,
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/$defs/__schema5"
-                  }
-                }
-              },
-              "required": [
-                "type",
-                "properties"
-              ],
-              "additionalProperties": false
-            },
-            "annotations": {
-              "type": "object",
-              "properties": {
-                "readOnlyHint": {
-                  "type": "boolean",
-                  "const": true
-                }
-              },
-              "required": [
-                "readOnlyHint"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "required": [
-            "name",
-            "description",
-            "inputSchema",
-            "annotations"
-          ],
-          "additionalProperties": false
-        },
-        "operation": {
-          "type": "string",
-          "enum": [
-            "metadata",
-            "row.list",
-            "row.get",
-            "row.count",
-            "row.export",
-            "business.read"
-          ]
-        },
-        "resource": {
-          "type": "string",
-          "minLength": 1
-        },
-        "contractVersion": {
-          "type": "number",
-          "const": 1
-        },
-        "retryOnSession404": {
-          "type": "boolean",
-          "const": true
-        },
-        "delegation": {
-          "type": "object",
-          "properties": {
-            "target": {
-              "$ref": "#/$defs/__schema3"
-            },
-            "from": {
-              "$ref": "#/$defs/__schema5"
-            },
-            "to": {
-              "$ref": "#/$defs/__schema5"
-            },
-            "maxUses": {
-              "type": "number",
-              "const": 1
-            }
-          },
-          "required": [
-            "target",
-            "from",
-            "to",
-            "maxUses"
-          ],
-          "additionalProperties": false
-        },
-        "resultEncoding": {
-          "type": "string",
-          "enum": [
-            "json-text",
-            "csv-text"
-          ]
-        },
-        "sample": {
-          "type": "object",
-          "properties": {
-            "arguments": {
-              "$ref": "#/$defs/__schema7"
-            },
-            "result": {
-              "$ref": "#/$defs/__schema8"
-            }
-          },
-          "required": [
-            "arguments",
-            "result"
-          ],
-          "additionalProperties": false
-        },
-        "rejectedArguments": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/__schema7"
-          }
-        }
-      },
-      "required": [
-        "publicName",
-        "service",
-        "sdk",
-        "operation",
-        "resource",
-        "contractVersion",
-        "retryOnSession404",
-        "resultEncoding",
-        "sample",
-        "rejectedArguments"
-      ],
-      "additionalProperties": false
-    },
-    "__schema5": {
-      "type": "string",
-      "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
-    },
-    "__schema6": {
-      "type": "string",
-      "enum": [
-        "string",
-        "integer",
-        "number"
-      ]
-    },
-    "__schema7": {
+  "properties": {
+    "snapshots": {
       "type": "object",
       "propertyNames": {
-        "$ref": "#/$defs/__schema5"
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_]{0,62}\\.json$"
       },
       "additionalProperties": {
-        "type": [
-          "string",
-          "number"
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "isolation": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9]{0,23}$"
+      },
+      "additionalProperties": {
+        "enum": [
+          "read-v1",
+          "tool-v1"
         ]
       }
     },
-    "__schema8": {
-      "anyOf": [
-        {
-          "type": "string"
+    "registration": {
+      "type": "object",
+      "required": [
+        "data",
+        "contracts",
+        "releases"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "data": {
+          "type": "object",
+          "required": [
+            "profile",
+            "resources"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "profile": {
+              "type": "object",
+              "required": [
+                "releaseId",
+                "tables",
+                "views"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "releaseId": {
+                  "type": "string",
+                  "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}$"
+                },
+                "tables": {
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                  },
+                  "additionalProperties": {
+                    "type": "object",
+                    "required": [
+                      "columns",
+                      "metadataScopes",
+                      "operations"
+                    ],
+                    "additionalProperties": false,
+                    "properties": {
+                      "columns": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                        },
+                        "minItems": 1,
+                        "maxItems": 128
+                      },
+                      "metadataScopes": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "pattern": "^[a-z][a-z0-9]{0,23}\\.[a-z]+$"
+                        },
+                        "minItems": 1,
+                        "maxItems": 128
+                      },
+                      "operations": {
+                        "type": "object",
+                        "propertyNames": {
+                          "enum": [
+                            "row.get",
+                            "row.list",
+                            "row.count",
+                            "row.export"
+                          ]
+                        },
+                        "additionalProperties": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9]{0,23}\\.[a-z]+$"
+                          },
+                          "minItems": 1,
+                          "maxItems": 128
+                        }
+                      }
+                    }
+                  }
+                },
+                "views": {
+                  "type": "object",
+                  "required": [],
+                  "additionalProperties": false,
+                  "properties": {}
+                }
+              }
+            },
+            "resources": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "table",
+                  "snapshot",
+                  "read",
+                  "export"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "table": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                  },
+                  "snapshot": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                  },
+                  "read": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9]{0,23}\\.[a-z]+$"
+                  },
+                  "export": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9]{0,23}\\.[a-z]+$"
+                  }
+                }
+              },
+              "minItems": 0,
+              "maxItems": 128
+            }
+          }
         },
-        {
-          "type": "number"
-        },
-        {
-          "type": "boolean"
-        },
-        {
-          "type": "null"
-        },
-        {
+        "contracts": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema8"
-          }
-        },
-        {
-          "type": "object",
-          "propertyNames": {
-            "type": "string"
+            "type": "object",
+            "required": [
+              "service",
+              "scope",
+              "tools"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "service": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]{0,23}$"
+              },
+              "scope": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9]{0,23}\\.[a-z]+$"
+              },
+              "tools": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "from",
+                    "target"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                    },
+                    "from": {
+                      "type": "string",
+                      "pattern": "^[a-zA-Z][a-zA-Z0-9_]{0,63}$"
+                    },
+                    "target": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                    },
+                    "table": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                    }
+                  }
+                },
+                "minItems": 1,
+                "maxItems": 128
+              }
+            }
           },
-          "additionalProperties": {
-            "$ref": "#/$defs/__schema8"
-          }
+          "minItems": 0,
+          "maxItems": 128
+        },
+        "releases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "revision",
+              "services"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "revision": {
+                "type": "number"
+              },
+              "services": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9]{0,23}$"
+                },
+                "minItems": 0,
+                "maxItems": 128
+              }
+            }
+          },
+          "minItems": 1,
+          "maxItems": 128
         }
-      ]
+      }
     }
   }
 }

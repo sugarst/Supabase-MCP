@@ -19,7 +19,7 @@ internal static class Fields
             ? value.Field("aud").EnumerateArray().Select(a => a.GetString() ?? "").ToArray() : [value.Need("aud")];
 }
 
-internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimeProvider clock, IdentityGuard? guard = null)
+internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimeProvider clock, IIdentityGuard guard)
 {
     internal long Now => clock.GetUtcNow().ToUnixTimeSeconds();
 
@@ -27,7 +27,7 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
         bool auth = false, string? token = null)
     {
         using var req = new HttpRequestMessage(content == null ? HttpMethod.Get : HttpMethod.Post, url) { Content = content };
-        if (auth) req.Headers.Add("apikey", cfg.Required("ANON_KEY"));
+        if (auth) req.Headers.Add("apikey", cfg.Required("PUBLISHABLE_KEY"));
         if (token != null) req.Headers.Authorization = new("Bearer", token);
         using var timing = new Instrumentation.Timing(auth
             ? token == null ? "auth.login_or_refresh" : "auth.user"
@@ -126,22 +126,19 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
         Require(!cfg.Discovery || c.Field("aud").ValueKind == JsonValueKind.Array, invalid);
         var aud = c.Audiences();
         Require(aud.Contains(cfg.Resource) && aud.Contains(cfg.Exchange) && !cfg.Rules.Any(r => aud.Contains(r.Audience)) &&
-            (!cfg.SignGateway || !aud.Contains(cfg.Required("GATEWAY_TOKEN_AUDIENCE"))), invalid);
+            !aud.Contains(cfg.Required("GATEWAY_TOKEN_AUDIENCE")), invalid);
         var sub = c.Need("sub");
         var principal = Vault.Key(cfg.Issuer, sub, cfg.Auth);
         var authTime = c.Field("mcp_auth_time");
-        if (authTime.ValueKind == JsonValueKind.Undefined) authTime = c.Field("auth_time");
         long timestamp = 0;
-        if (cfg.Guarded)
-            Require(authTime.ValueKind == JsonValueKind.Number && authTime.TryGetInt64(out timestamp) &&
+        Require(authTime.ValueKind == JsonValueKind.Number && authTime.TryGetInt64(out timestamp) &&
                     timestamp > 0 && timestamp <= Now + 5);
         var user = new Login(principal, Vault.Key(principal, c.Need("sid"), client, cfg.Resource,
             cfg.Renew ? "" : Vault.Hash(token)), sub, c.Field("exp").GetInt64(), c.Text("scope") ?? "",
             c.Text("pilot") == "enabled", c.Text("writer") == "enabled" && source == AuthenticationSource.OAuth, timestamp, source);
         Require(user.Exp > Now, invalid);
         if (!user.Has("generic.read")) throw new Rejected(403, discover ? cfg.Candidate!.EntryScope : null);
-        if (cfg.Guarded)
-            await (guard ?? throw new Rejected(503)).Check(user, ct);
+        await guard.Check(user, ct);
         return user;
     }
 

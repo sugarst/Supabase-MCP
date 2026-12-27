@@ -1,6 +1,5 @@
-param([Parameter(Mandatory)][string]$Origin, [switch]$AutoDiscover)
+param([Parameter(Mandatory)][string]$Origin)
 $ErrorActionPreference = 'Stop'
 $options = @('-Origin', $Origin)
-if ($AutoDiscover) { $options += '-AutoDiscover' }
 & "$PSScriptRoot/GenericMcp.WorkBuddy.exe" @options
 exit $LASTEXITCODE

@@ -2,7 +2,19 @@ using System.Diagnostics;
 using System.Text.Json.Nodes;
 using static Canonical;
 
-// Only use synthetic review data. No operation accepts an operator database or deploys a resource.
+// Only use synthetic review data. No operation accepts an operator database.
+if (args is ["database-container",var pinnedImage])
+{
+    using var stop=new CancellationTokenSource();
+    Console.CancelKeyPress+=(_,e)=>{e.Cancel=true;stop.Cancel();};
+    try
+    {
+        await DatabaseContainer.Run(pinnedImage,LabProcess.Bind("docker"),stop.Token);
+        Console.WriteLine("PASS isolated database container and cleanup");
+        return 0;
+    }
+    catch (Exception) { Console.Error.WriteLine("Database check failed. Verify owned container cleanup."); return 1; }
+}
 if (args is ["interrupt-fixture"])
 {
     // Child of CheckCompetition only. Never accept a database path or open an existing journal.
@@ -14,7 +26,7 @@ if (args is ["interrupt-fixture"])
     using var isolated=new Ledger(db);
     isolated.Run(new()
     {
-        ["action"]="migrate", ["approval"]="offline-rehearsal",
+        ["action"]="initialize", ["approval"]="offline-rehearsal",
         ["observed"]=begin["observed"]!.DeepClone(), ["objects"]=begin["objects"]!.DeepClone()
     });
     isolated.Run(begin);
@@ -44,9 +56,9 @@ if (args is ["verify", _, _, _] or ["verify", _, _, _, "--b15-only"])
         return 1;
     }
 }
-if (args is not (["rehearse", _] or ["rehearse", _, "--compare-node"] or ["rehearse", _, "--compare-node", "--compare-python", _]))
+if (args is not ["rehearse", _])
 {
-    Console.Error.WriteLine("Usage: GenericMcp.Integration.Runner containers [ARTIFACTS] | phase1 DIR | rehearse review.json [--compare-node [--compare-python PYTHON]] | verify ROOT BUILDS FEED [--b15-only]");
+    Console.Error.WriteLine("Usage: GenericMcp.Integration.Runner database-container IMAGE@sha256:DIGEST | containers [ARTIFACTS] | phase1 DIR | rehearse review.json | verify ROOT BUILDS FEED [--b15-only]");
     return 2;
 }
 var file = Path.GetFullPath(args[1]);
@@ -56,7 +68,6 @@ var temp = Directory.CreateTempSubdirectory("mcp-rehearsal-");
 try
 {
     var db = Path.Combine(temp.FullName,"trial.db");
-    var old = Path.Combine(temp.FullName,"legacy.db");
     using var ledger = new Ledger(db);
     var images = new[]{"a","b"}.Select(k => "registry.example.invalid/mcp/order@sha256:" + Digest(k)).ToArray();
     JsonObject? live = null;
@@ -77,7 +88,7 @@ try
             ["manifest"]=record.Text("manifestSha256"), ["environment"]=record.Text("environment"),
             ["epoch"]=revision, ["sdk"]=sdk
         };
-        var initial = await Render(request);
+        var initial = Render(request);
         var archive = initial.Obj("state");
         Require(archive.Text("active") == record.Text("policySha256"),"policy digest drift");
         JsonObject Run(string action, JsonObject input)
@@ -86,17 +97,9 @@ try
             input.Add("observed",live!["state"]!.DeepClone());
             input.Add("objects",live["objects"]!.DeepClone());
             var result = ledger.Run(input);
-            // Exercise the public protocols on separate journals. Cross-read the committed
-            // states after every transition, including the unresolved pending interval.
-            if (args.Length == 5)
-            {
-                Require(JsonNode.DeepEquals(result,Legacy(old,input)),action+" disagrees with Python");
-                var status = new JsonObject { ["action"]="status" };
-                var head = ledger.Run(status);
-                using var reader = new Ledger(old);
-                Require(JsonNode.DeepEquals(head,reader.Run(status)) && JsonNode.DeepEquals(head,Legacy(db,status)),
-                    "journal read-back disagreement");
-            }
+            using var reader = new Ledger(db);
+            var status = new JsonObject { ["action"]="status" };
+            Require(JsonNode.DeepEquals(ledger.Run(status), reader.Run(status)), "journal read-back disagreement");
             return result;
         }
         async Task Apply(JsonObject proposed)
@@ -127,14 +130,14 @@ try
             var approved = Run("begin",begin);
             Require((approved["patch"] == null) == (plan.Text("kind")=="platform"),"unexpected patch");
             Require(Run("reconcile",new() { ["id"]=approved.Text("id") }).Text("status")=="not-applied","pending state");
-            live = await Render(request,approved.Obj("after"));
+            live = Render(request,approved.Obj("after"));
             Require(Run("reconcile",new(){ ["id"]=approved.Text("id"), ["receipt"]=live.Text("renderedSha256") }).Text("status")=="active","receipt");
         }
 
         if (revision == 1)
         {
             live = initial;
-            Run("migrate",new() { ["approval"]="offline-rehearsal" });
+            Run("initialize",new() { ["approval"]="offline-rehearsal" });
             foreach (int index in new[]{0,1,0})
             {
                 var candidate = new JsonObject { ["service"]="order", ["image"]=images[index], ["commit"]=report.Text("sourceBase"),
@@ -157,7 +160,7 @@ try
         Require(state.Obj("services").Obj("order").Text("image")==images[0] &&
             state.Obj("services").Select(x=>x.Key).ToHashSet().SetEquals(sdk.Select(x=>x.Key)) &&
             state.Text("manifest")==request.Text("manifest"),"composition mismatch");
-        Require(JsonNode.DeepEquals(await Render(request),initial),"archived bundle mutated");
+        Require(JsonNode.DeepEquals(Render(request),initial),"archived bundle mutated");
         Console.WriteLine($"PASS revision {revision} sequence {ledger.Run(new(){["action"]="status"}).Obj("active").Number("seq")}");
     }
     Require(live != null, "missing review stages");
@@ -231,53 +234,9 @@ static async Task CheckCompetition(string source,string path,JsonObject begin,Js
     catch (InvalidDataException e) when (e.Message=="pending or stale observation") { }
 }
 
-JsonObject Legacy(string path, JsonObject input)
-{
-    var info = new ProcessStartInfo(args[4])
-    {
-        RedirectStandardInput=true, RedirectStandardOutput=true, UseShellExecute=false,
-        StandardInputEncoding=new System.Text.UTF8Encoding(false)
-    };
-    info.ArgumentList.Add("-X");
-    info.ArgumentList.Add("utf8");
-    info.ArgumentList.Add(Path.GetFullPath("tools/business_release.py"));
-    info.ArgumentList.Add(path);
-    using var process = Process.Start(info)!;
-    var output = process.StandardOutput.ReadToEndAsync();
-    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-    try
-    {
-        process.StandardInput.WriteAsync(Encode(input).AsMemory(),timeout.Token).GetAwaiter().GetResult();
-        process.StandardInput.Close();
-        process.WaitForExitAsync(timeout.Token).GetAwaiter().GetResult();
-    }
-    catch (OperationCanceledException) { process.Kill(true); throw; }
-    Require(process.ExitCode==0,"legacy journal comparison failed");
-    return Parse(output.GetAwaiter().GetResult());
-}
-
-async Task<JsonObject> Render(JsonObject input, JsonObject? approved=null)
+static JsonObject Render(JsonObject input, JsonObject? approved=null)
 {
     var rendered = Catalog.Implementation(input,approved);
-    if (args.Length == 2) return rendered;
-    // During transition the existing offline renderer remains the independent comparison source.
-    var info = new ProcessStartInfo("node") { RedirectStandardOutput=true, UseShellExecute=false };
-    info.ArgumentList.Add(Path.GetFullPath("tools/GenericMcp.Catalog/implementation.mjs"));
-    foreach (var (name, data) in new[] { ("request.json",input), ("approved.json",approved) })
-    {
-        if (data == null) continue;
-        var path = Path.Combine(temp.FullName,name);
-        File.WriteAllText(path,Encode(data));
-        info.ArgumentList.Add(path);
-    }
-    using var process = Process.Start(info)!;
-    var stdout = process.StandardOutput.ReadToEndAsync();
-    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-    try { await process.WaitForExitAsync(timeout.Token); }
-    catch (OperationCanceledException) { process.Kill(true); throw; }
-    Require(process.ExitCode==0,"renderer failed");
-    var result = Parse(await stdout);
-    Observation.Live(result.Obj("state"),result["objects"]!.AsArray());
-    Require(JsonNode.DeepEquals(rendered,result),"C# and Node renderers disagree");
+    Observation.Live(rendered.Obj("state"),rendered["objects"]!.AsArray());
     return rendered;
 }

@@ -114,13 +114,10 @@ public sealed class OAuthDiscoveryTests
     {
         var disabled = Create("OAUTH_DISCOVERY_ENABLED", "false");
         Assert.False(disabled.Discovery);
-        Assert.True(disabled.SignGateway);
         OAuthDiscovery.Validate(disabled);
         var partial = new Settings(new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string,string?> { ["GATEWAY_SIGNING_KID"] = "one" }).Build());
-        Assert.True(partial.SignGateway);
         Assert.Throws<InvalidOperationException>(() => OAuthDiscovery.Validate(partial));
-        Assert.False(new Settings(new ConfigurationBuilder().Build()).SignGateway);
     }
 
     [Fact]

@@ -39,7 +39,7 @@ try
         }
     }
 
-    foreach (var manifest in new[] { "site/package-lock.json", "tools/GenericMcp.Catalog/package-lock.json" })
+    foreach (var manifest in new[] { "site/package-lock.json" })
     {
         foreach (var package in Read(Path.Combine(root, manifest)).GetProperty("packages").EnumerateObject())
         {

@@ -25,7 +25,7 @@ spec:
             fsGroup: 1654
             seccompProfile: {type: RuntimeDefault}
           containers:
-            - name: maintenance
+            - name: psql
               image: registry.example.invalid/mcp/psql:candidate
               securityContext:
                 allowPrivilegeEscalation: false

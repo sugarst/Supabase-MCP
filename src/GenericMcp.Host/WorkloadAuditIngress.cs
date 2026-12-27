@@ -18,25 +18,25 @@ internal static class WorkloadAuditIngress
         var registry = new Dictionary<string, (string Service, string Tool, byte[] Proof)>(StringComparer.Ordinal);
         var identities = new HashSet<(string, string)>();
         var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        void Register(string service, string? tool, string? key, bool scoped = false)
+        void Register(string service, string? tool, string? key)
         {
             if (service is "generic" || !System.Text.RegularExpressions.Regex.IsMatch(service, @"^[a-z][a-z0-9]{0,23}\z")
                 || !System.Text.RegularExpressions.Regex.IsMatch(tool ?? "", @"^[a-z][a-z0-9_]{0,63}\z")
                 || key is not { Length: 64 } || !key.All(char.IsAsciiHexDigit) || !keys.Add(key) || !identities.Add((service, tool!)))
                 throw new InvalidOperationException("Invalid audit workload or reused key.");
-            var path = "/internal/" + service + "-audit" + (scoped ? "/" + tool : "");
+            var path = "/internal/" + service + "-audit" + "/" + tool;
             registry.Add(path, (service, tool!, Encoding.ASCII.GetBytes("Bearer " + key)));
         }
-        BuildProfile.AddLegacyAudit(app.Configuration, (service, tool, key) => Register(service, tool, key));
+        if (app.Configuration["Audit:OrderIngressKey"] != null) throw new InvalidOperationException("Invalid audit workload.");
         foreach (var item in app.Configuration.GetSection("Audit:Workloads").GetChildren())
         {
             if (item["Tool"] != null || item["Key"] != null)
-                Register(item.Key, item["Tool"], item["Key"]);
+                throw new InvalidOperationException("Invalid audit workload.");
             var tools = item.GetSection("Tools").GetChildren().ToArray();
-            if (tools.Length == 0 && item["Tool"] == null)
+            if (tools.Length == 0)
                 throw new InvalidOperationException("Missing audit workload tool.");
             foreach (var tool in tools)
-                Register(item.Key, tool.Key, tool["Key"], scoped: true);
+                Register(item.Key, tool.Key, tool["Key"]);
         }
         if (registry.Count == 0) return;
         if (audit is not IWorkloadAuditSink sink)

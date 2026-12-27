@@ -22,12 +22,11 @@ internal sealed record Rule(string Service, string Audience, string Tool, string
         // Write tools, operation receipts and arbitrary MCP method mappings are never targets.
         var allowed = Target == "describe_table"
             ? Regex.IsMatch(Table ?? "", @"^[a-z][a-z0-9_]{0,62}\z")
-            : Table == null && !Compatibility.Receipts.Contains(Target!) &&
+            : Table == null &&
                 Regex.IsMatch(Target ?? "", @"^get_[a-z][a-z0-9_]{0,62}\z");
         if (!allowed || (To != null && !Regex.IsMatch(To, @"^[a-zA-Z][a-zA-Z0-9_]{0,63}\z")) ||
             !Regex.IsMatch(Service ?? "", @"^[a-z][a-z0-9]{0,23}\z") ||
-            (WorkloadKeyRef != null && WorkloadKeyRef != Service!.ToUpperInvariant() + "_WORKLOAD_KEY" &&
-                WorkloadKeyRef != Compatibility.DefaultKey(Service!)) ||
+            (WorkloadKeyRef != null && WorkloadKeyRef != Service!.ToUpperInvariant() + "_WORKLOAD_KEY") ||
             Service is "generic" or "gateway" or "delegation" ||
             !Regex.IsMatch(Tool ?? "", "^" + Service + @"__[a-z][a-z0-9_]{0,63}\z") ||
             !Regex.IsMatch(From ?? "", @"^[a-zA-Z][a-zA-Z0-9_]{0,63}\z") ||
@@ -64,10 +63,6 @@ internal sealed class Settings(IConfiguration config)
     internal string Web => Required("WEB_CLIENT");
     internal string Exchange => Required("EXCHANGE_CLIENT");
     internal bool Discovery => config.GetValue<bool>("OAUTH_DISCOVERY_ENABLED");
-    // Turning off public discovery must not silently switch the gateway back to external credentials.
-    internal bool SignGateway => Discovery || config["GATEWAY_SIGNING_PEM"] != null ||
-        config["GATEWAY_TOKEN_ISSUER"] != null || config["GATEWAY_TOKEN_AUDIENCE"] != null ||
-        config["GATEWAY_SIGNING_KID"] != null;
     internal string[] AdditionalClients { get; } = config["OAUTH_ADDITIONAL_CLIENTS"]?.Split(',') ?? [];
     internal bool Writes => config.GetValue<bool>("ENABLE_MRTR");
     internal bool AcceptPat => config.GetValue<bool>("PAT_ACCEPT_ENABLED");
@@ -85,26 +80,26 @@ internal sealed class Settings(IConfiguration config)
     internal ReleasePolicy? Candidate { get; } = ReleasePolicy.Load(config);
     internal bool Enforce { get; } = config["CATALOG_MODE"] == "enforce";
     internal bool Governed => Enforce && Candidate?.Revision > 0;
-    internal string? EnvironmentName => Governed ? Required("CATALOG_ENVIRONMENT") : null;
-    internal string? Projection => Governed ? Required("CATALOG_GENERIC_SHA256") : null;
+    internal string EnvironmentName => Required("CATALOG_ENVIRONMENT");
+    internal string Projection => Required("CATALOG_GENERIC_SHA256");
     internal string? ActiveDigest { get; } = config["CATALOG_MODE"] == "enforce" ? config["CATALOG_SHA256"] : null;
     internal string? Capabilities { get; } = config["CAPABILITIES"];
-    private readonly Rule[] legacy = JsonSerializer.Deserialize<Rule[]>(config["RULES"] ?? "[]", JsonSerializerOptions.Web)!;
-    internal Rule[] Rules => Enforce ? Candidate!.Rules : legacy;
-
-    internal string Workload(Rule rule) => Required(rule.WorkloadKeyRef ?? Compatibility.DefaultKey(rule.Service));
+    internal Rule[] Rules => Candidate?.Rules ?? [];
+    internal string Workload(Rule rule) => Required(rule.WorkloadKeyRef ?? throw new InvalidOperationException("Missing credential binding."));
 
     internal void Validate()
     {
+        if (config["ANON_KEY"] != null || !Regex.IsMatch(Required("PUBLISHABLE_KEY"), @"\Asb_publishable_[a-zA-Z0-9_-]+\z") ||
+            !Guarded || !Renew || !Governed || config["RULES"] != null || config["WORKLOAD_KEY"] != null || Writes)
+            throw new InvalidOperationException("A governed read-only release with explicit workload keys is required.");
         foreach (var value in new[] { Issuer, Resource, Auth, Required("GATEWAY"), Required("GENERIC") })
             if (!Uri.TryCreate(value, UriKind.Absolute, out var url) || url.Scheme != "https" ||
                 url.UserInfo + url.Query + url.Fragment != "")
                 throw new InvalidOperationException("Only fixed HTTPS endpoints are allowed");
         if (Limit is < 1 or > 10000 || Web == Exchange) throw new InvalidOperationException("Invalid limits or client");
-        var keys = new HashSet<string> { Required("EXCHANGE_SECRET"), Required("ANON_KEY"), Required("SEAL_KEY") };
+        var keys = new HashSet<string> { Required("EXCHANGE_SECRET"), Required("PUBLISHABLE_KEY"), Required("SEAL_KEY") };
         if (keys.Count != 3) throw new InvalidOperationException("Reuse of secrets");
-        if (SignGateway) OAuthDiscovery.Validate(this);
-        else if (AdditionalClients.Length != 0) throw new InvalidOperationException("Additional clients require discovery.");
+        OAuthDiscovery.Validate(this);
         if (Personal)
         {
             if (!Guarded || !Enforce || Writes || !Renew || Agent == null ||
@@ -138,15 +133,10 @@ internal sealed class Settings(IConfiguration config)
             throw new InvalidOperationException("Use a separate portal client and fixed HTTPS origin.");
         var tools = new HashSet<string>(StringComparer.Ordinal);
         var services = new HashSet<string>(StringComparer.Ordinal);
-        Compatibility.Check(config, Enforce);
         if (Governed && (!Regex.IsMatch(EnvironmentName!, @"^[a-z][a-z0-9-]{0,47}\z") ||
             !Regex.IsMatch(Projection!, @"^[a-f0-9]{64}\z")) ||
             !Governed && (config["CATALOG_ENVIRONMENT"] != null || config["CATALOG_GENERIC_SHA256"] != null))
             throw new InvalidOperationException("Invalid catalog environment or projection.");
-        if (Compatibility.Reads.Count == 0 && legacy.Length != 0)
-            throw new InvalidOperationException("Legacy rules are disabled in this build.");
-        if (legacy.Any(r => r.To != null || r.WorkloadKeyRef != null))
-            throw new InvalidOperationException("Compiled fields require a release policy.");
         foreach (var rule in Rules)
         {
             rule.Validate();

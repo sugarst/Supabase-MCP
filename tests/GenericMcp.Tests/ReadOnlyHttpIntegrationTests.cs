@@ -46,7 +46,8 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         builder.Services.AddSingleton<IAuditSink, LoggingAuditSink>();
         builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
         builder.Services.AddSingleton<ToolGuard>();
-        builder.Services.AddToolCatalog(features);
+        builder.Services.AddToolCatalog(features, generatedTypes: [typeof(GenericMcp.Tools.Generated.OrdersTools)],
+            adapter: features.Extended && features.Crud.Write ? new OrderWriteAdapter() : null);
         await using var app = builder.Build();
         app.MapAuthenticatedMcp();
         await app.StartAsync(ct);
@@ -110,7 +111,7 @@ public sealed partial class ReadOnlyHttpIntegrationTests
     {
         var builder = WebApplication.CreateBuilder();
         var key = new string('a', 64);
-        builder.Configuration["Audit:OrderIngressKey"] = key;
+        builder.Configuration["Audit:Workloads:order:Tools:check_order:Key"] = key;
         builder.Configuration[$"Audit:Workloads:{service}:Tools:{tool}:Key"] =
             reuse ? key.ToUpperInvariant() : new string('b', 64);
         await using var app = builder.Build();
@@ -154,7 +155,8 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         builder.Services.AddSingleton<IAuditSink, LoggingAuditSink>();
         builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
         builder.Services.AddSingleton<ToolGuard>();
-        builder.Services.AddToolCatalog(features);
+        builder.Services.AddToolCatalog(features, generatedTypes: [typeof(GenericMcp.Tools.Generated.OrdersTools)],
+            adapter: features.Extended && features.Crud.Write ? new OrderWriteAdapter() : null);
         await using var app = builder.Build();
         app.MapAuthenticatedMcp("/extended/mcp");
         await app.StartAsync(ct);
@@ -225,7 +227,8 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         builder.Services.AddSingleton<IAuditSink, LoggingAuditSink>();
         builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
         builder.Services.AddSingleton<ToolGuard>();
-        builder.Services.AddToolCatalog(features);
+        builder.Services.AddToolCatalog(features, generatedTypes: [typeof(GenericMcp.Tools.Generated.OrdersTools)],
+            adapter: features.Extended && features.Crud.Write ? new OrderWriteAdapter() : null);
 
         await using var app = builder.Build();
         app.MapAuthenticatedMcp();

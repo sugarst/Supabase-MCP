@@ -10,8 +10,6 @@ COPY src/GenericMcp.Tools/GenericMcp.Tools.csproj src/GenericMcp.Tools/packages.
 RUN dotnet restore src/GenericMcp.Host/GenericMcp.Host.csproj --locked-mode
 
 COPY LICENSE NOTICE Directory.Build.targets ./
-COPY samples/OrderExtension/OrderExtension.targets samples/OrderExtension/
-COPY samples/OrderExtension/Host/ samples/OrderExtension/Host/
 COPY src/ src/
 RUN dotnet publish src/GenericMcp.Host/GenericMcp.Host.csproj \
     -c Release \

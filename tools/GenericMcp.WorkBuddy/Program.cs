@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.WebUtilities;
 
 if (args is ["--help"] or ["-h"])
 {
-    Console.WriteLine("GenericMcp.WorkBuddy -Origin https://host[:port] [-AutoDiscover]");
+    Console.WriteLine("GenericMcp.WorkBuddy -Origin https://host[:port]");
     return 0;
 }
 
@@ -17,7 +17,7 @@ try
         Console.WriteLine($"Policy verified: {policy.ReleaseId} ({policy.Tools.Length} tools)");
         return 0;
     }
-    if (args is not (["-Origin", _] or ["-Origin", _, "-AutoDiscover"]) ||
+    if (args is not ["-Origin", _] ||
         !Uri.TryCreate(args[1], UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
         "https://" + uri.Authority != args[1] || uri.UserInfo != "" || !uri.IsWellFormedOriginalString())
         throw new Rejected(400);
@@ -28,7 +28,7 @@ try
     {
         AllowAutoRedirect = false, UseCookies = false, UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(10)
     }) { BaseAddress = uri, Timeout = TimeSpan.FromSeconds(25), MaxResponseContentBufferSize = 131072 };
-    var auth = new Login(http, policy, args.Length == 3);
+    var auth = new Login(http, policy);
     await using var local = Loopback.Listen(18764);
     using var quit = new CancellationTokenSource();
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; quit.Cancel(); };
@@ -92,12 +92,17 @@ internal sealed record ClientPolicy(string ReleaseId, string[] Scopes, string[] 
     public static ClientPolicy Load(string directory)
     {
         var bytes = File.ReadAllBytes(Path.Combine(directory, "workbuddy.json"));
-        var manifest = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(Path.Combine(directory, "manifest.json")));
+        var document = File.ReadAllBytes(Path.Combine(directory, "manifest.json"));
+        var pin = typeof(ClientPolicy).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+            .Cast<System.Reflection.AssemblyMetadataAttribute>().Single(a => a.Key == "ApprovedManifest").Value;
+        if (!string.Equals(pin, Convert.ToHexString(SHA256.HashData(document)), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Unapproved desktop release.");
+        var manifest = JsonSerializer.Deserialize<JsonElement>(document, new JsonSerializerOptions { AllowDuplicateProperties = false });
         var hash = manifest.GetProperty("sha256").GetProperty("workbuddy.json").GetString();
         var policy = JsonSerializer.Deserialize<ClientPolicy>(bytes, JsonSerializerOptions.Web)!;
-        // The standalone package is approved for this frozen policy only. Replacing both JSON files must not expand it.
-        if (hash != "68184bfb0a95978dedfb10a08a1bf8c6061a3d1510969364345c3cbac51904ed" ||
-            hash != Convert.ToHexStringLower(SHA256.HashData(bytes)) || policy.ReleaseId != "phase2-readonly-v1" ||
+        if (hash != Convert.ToHexStringLower(SHA256.HashData(bytes)) || string.IsNullOrWhiteSpace(policy.ReleaseId) ||
+            policy.Scopes.Distinct().Count() != policy.Scopes.Length ||
+            policy.RetryOnSession404.Distinct().Count() != policy.RetryOnSession404.Length ||
             manifest.GetProperty("releaseId").GetString() != policy.ReleaseId ||
             !policy.Scopes.Contains("openid") || policy.Tools.Length == 0 || policy.Tools.Any(string.IsNullOrWhiteSpace) ||
             policy.Tools.Distinct().Count() != policy.Tools.Length || policy.RetryOnSession404.Except(policy.Tools).Any())

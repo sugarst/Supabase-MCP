@@ -4,7 +4,6 @@ using OpenTelemetry.Trace;
 using GenericMcp.Core;
 using GenericMcp.Core.Auditing;
 using GenericMcp.Core.Auth;
-using GenericMcp.Core.Confirmation;
 using GenericMcp.Core.RateLimiting;
 using GenericMcp.Host;
 using GenericMcp.Tools;
@@ -31,7 +30,9 @@ var supabase = builder.Configuration.GetSection(SupabaseOptions.SectionName).Get
 var database = builder.Configuration.GetSection(DatabaseOptions.SectionName).Get<DatabaseOptions>() ?? new();
 var features = builder.Configuration.GetSection(FeatureOptions.SectionName).Get<FeatureOptions>() ?? new();
 var rateLimit = builder.Configuration.GetSection(RateLimitOptions.SectionName).Get<RateLimitOptions>() ?? new();
-BuildProfile.Configure(builder.Configuration, features);
+if (builder.Configuration["Supabase:AnonKey"] != null || features.Extended || features.Crud.Write || features.WriteAdapter != null ||
+    builder.Configuration["Features:AtomicOrderWrites"] != null)
+    throw new InvalidOperationException("Only approved read projections are supported.");
 builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(features));
 auth.Validate();
 supabase.Validate();
@@ -60,17 +61,6 @@ if (!rateLimit.Enabled)
 
 switch (auth.Mode)
 {
-    case AuthMode.Supabase when auth.Supabase.TokenValidation == SupabaseTokenValidation.AuthServer:
-        builder.Services.AddHttpClient<IAuthProvider, SupabaseServerAuthProvider>(client =>
-        {
-            client.Timeout = TimeSpan.FromSeconds(5);
-            client.MaxResponseContentBufferSize = 128 * 1024;
-        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
-        {
-            AllowAutoRedirect = false,
-            UseCookies = false
-        });
-        break;
     case AuthMode.Supabase:
         builder.Services.AddSingleton<IAuthProvider, SupabaseAuthProvider>();
         break;
@@ -96,54 +86,32 @@ if (auditConnection is not null || auditKey is not null || builder.Configuration
 }
 else
     builder.Services.AddSingleton<IAuditSink>(sp => sp.GetRequiredService<LoggingAuditSink>());
-if (BuildProfile.Select(features) != null && string.IsNullOrWhiteSpace(auditConnection))
-    throw new InvalidOperationException("原子写入需要持久化审计。");
 builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
 builder.Services.AddSingleton<ToolGuard>();
 builder.Services.AddSingleton<ISchemaIntrospector, SchemaIntrospector>();
 builder.Services.AddScoped<ICurrentPrincipalAccessor, HttpCurrentPrincipalAccessor>();
-if (features.Extended)
-{
-    features.ValidateExtended(auth);
-    builder.Services.AddSingleton<IToolRoleStore, PostgresToolRoleStore>();
-    builder.Services.AddSingleton<IPostgrestGateway, SupabasePostgrestGateway>();
-    builder.Services.AddSingleton<ISqlExecutor, PostgrestRpcSqlExecutor>();
-    builder.Services.AddSingleton<IStorageGateway, SupabaseStorageGateway>();
-    builder.Services.AddSingleton<IFunctionsGateway, SupabaseFunctionsGateway>();
-    builder.Services.AddHttpClient(UserDirectory.HttpClientName)
-        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false });
-    builder.Services.AddSingleton<IUserDirectory, UserDirectory>();
-    if (features.Crud.Write)
-    {
-        var confirmation = builder.Configuration.GetSection(ConfirmationOptions.SectionName).Get<ConfirmationOptions>() ?? new();
-        confirmation.Validate();
-        builder.Services.AddSingleton<IConfirmationService>(new ConfirmationService(confirmation));
-        builder.Services.AddSingleton<WriteToolExecutor>();
-    }
-}
-if (builder.Configuration.GetValue<bool>("Catalog:DelegatedOnly") && builder.Configuration["Catalog:Sha256"] == null)
-    throw new InvalidOperationException("Delegated MCP requires a pinned read catalog.");
+if (!builder.Configuration.GetValue<bool>("Catalog:DelegatedOnly") ||
+    builder.Configuration["Catalog:ComparisonOnly"] != null || builder.Configuration["Catalog:Sha256"] == null ||
+    !string.IsNullOrEmpty(builder.Configuration["Mcp:PathBase"]))
+    throw new InvalidOperationException("A pinned delegated catalog on /mcp is required.");
 var catalogText = builder.Configuration["Catalog:File"] is { } file ? File.ReadAllText(file) : null;
 if (builder.Configuration["Catalog:Sha256"] is { } digest && (catalogText == null ||
     Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(catalogText))) != digest))
     throw new InvalidOperationException("Generic catalog digest mismatch.");
-var catalog = catalogText == null ? null : ReadCatalog.Parse(catalogText);
-if (builder.Configuration.GetValue<bool>("Catalog:ComparisonOnly"))
-    builder.Services.AddToolCatalog(features, comparison: catalog ?? throw new InvalidOperationException("Missing comparison catalog."));
-else
-    builder.Services.AddToolCatalog(features, catalog);
+var catalog = ReadCatalog.Parse(catalogText ?? throw new InvalidOperationException("Missing catalog."));
+var projection = typeof(ToolCatalog).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+    .Cast<System.Reflection.AssemblyMetadataAttribute>().SingleOrDefault(a => a.Key == "Projection")?.Value;
+if (catalog.Tables.Count > 0 ? projection != builder.Configuration["Catalog:Sha256"] : projection != null)
+    throw new InvalidOperationException("The compiled projection and the approved catalog must match.");
+builder.Services.AddToolCatalog(features, catalog);
 
 CatalogGate.Register(builder.Services, builder.Configuration, database.ReadOnlyConnectionString);
 var app = builder.Build();
 app.UseCapabilities();
 var audit = app.Services.GetRequiredService<IAuditSink>();
 app.UseWorkloadAudit(audit);
-var pathBase = builder.Configuration["Mcp:PathBase"]?.TrimEnd('/') ?? "";
-if (pathBase.Length > 0 && (!pathBase.StartsWith('/') || pathBase.Length == 1 ||
-    !pathBase.Skip(1).All(c => char.IsAsciiLetterOrDigit(c) || c == '-')))
-    throw new InvalidOperationException("Mcp:PathBase 必须是单段路径，例如 /extended。");
 var registered = app.Services.GetRequiredService<ToolCatalog>().Entries.Select(t => t.Operation).ToHashSet();
-app.MapGet(pathBase + "/healthz", () => Results.Ok(new
+app.MapGet("/healthz", () => Results.Ok(new
 {
     status = "ok",
     authMode = auth.Mode.ToString(),
@@ -160,5 +128,5 @@ app.MapGet(pathBase + "/healthz", () => Results.Ok(new
         adminTools = registered.Contains("directory.read")
     }
 }));
-app.MapAuthenticatedMcp(pathBase + "/mcp");
+app.MapAuthenticatedMcp("/mcp");
 app.Run();

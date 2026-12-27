@@ -10,7 +10,7 @@ internal sealed class Lifecycle(string directory)
     private const string Hex = "[a-f0-9]{64}";
     private const string Id = "[a-z][a-z0-9_]{0,63}";
     private static readonly HashSet<string> Reserved = new(("generic gateway delegation entry cleanup routes nginx route policies kustomization " +
-        "postgrest edge constructor order inventory client db auth api adapter kc router relay").Split(' '));
+        "postgrest psql edge constructor order inventory client db auth api adapter kc router relay").Split(' '));
     private readonly JsonObject hashes = new();
     internal Dictionary<string,byte[]> Members { get; } = new(StringComparer.Ordinal);
     private static bool Match(string text,string pattern) => Regex.IsMatch(text,@"\A(?:"+pattern+@")\z");

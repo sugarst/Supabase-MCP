@@ -1,11 +1,15 @@
 #requires -Version 7.4
 # Creates a local, versioned candidate. Approval and distribution are external.
+param([Parameter(Mandatory)][string]$Bundle,
+      [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ManifestSha256)
+$Bundle = (Resolve-Path -LiteralPath $Bundle).Path
+if ((Get-FileHash -LiteralPath "$Bundle/manifest.json").Hash -ne $ManifestSha256) { throw 'Manifest approval mismatch' }
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $output = Join-Path $root "artifacts/workbuddy/$([guid]::NewGuid().ToString('N'))"
 $dist = Join-Path $output 'win-x64'
-dotnet publish "$PSScriptRoot/GenericMcp.WorkBuddy.csproj" -c Release -r win-x64 --self-contained true -p:NuGetLockFilePath=obj/win-x64.lock.json -p:DebugType=None -o $dist
+dotnet publish "$PSScriptRoot/GenericMcp.WorkBuddy.csproj" -c Release -r win-x64 --self-contained true -p:NuGetLockFilePath=obj/win-x64.lock.json "-p:ApprovedBundle=$Bundle" "-p:ApprovedManifest=$ManifestSha256" -p:DebugType=None -o $dist
 $files = [ordered]@{}
 foreach ($file in (Get-ChildItem $dist -File -Recurse | Sort-Object FullName)) {
     $name = [IO.Path]::GetRelativePath($dist,$file.FullName).Replace('\','/')
@@ -34,12 +38,19 @@ if ($IsWindows) {
         $env:PATH = "$env:SystemRoot\System32"
         & $exe --check-policy
         $original = [IO.File]::ReadAllBytes("$test/workbuddy.json")
+        $recordBytes = [IO.File]::ReadAllBytes("$test/manifest.json")
         try {
             [IO.File]::AppendAllText("$test/workbuddy.json", " ")
             $PSNativeCommandUseErrorActionPreference = $false
             & $exe --check-policy 2>$null
             if ($LASTEXITCODE -ne 1) { throw 'Expected changed policy to be rejected' }
+            $altered = Get-Content "$test/manifest.json" -Raw | ConvertFrom-Json
+            $altered.sha256.'workbuddy.json' = (Get-FileHash "$test/workbuddy.json").Hash.ToLowerInvariant()
+            $altered | ConvertTo-Json -Depth 12 | Set-Content "$test/manifest.json"
+            & $exe --check-policy 2>$null
+            if ($LASTEXITCODE -ne 1) { throw 'Expected simultaneous manifest and policy substitution to fail' }
         } finally {
+            [IO.File]::WriteAllBytes("$test/manifest.json", $recordBytes)
             $PSNativeCommandUseErrorActionPreference = $true
             [IO.File]::WriteAllBytes("$test/workbuddy.json", $original)
         }

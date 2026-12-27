@@ -15,7 +15,6 @@ internal sealed class CatalogGate(string connection, string environment, string 
     {
         var environment = config["Catalog:Environment"];
         var policy = config["Catalog:DelegationSha256"];
-        if (environment == null && policy == null) return; // unversioned compatibility profile
         if (!config.GetValue<bool>("Catalog:DelegatedOnly") || config.GetValue<bool>("Catalog:ComparisonOnly") ||
             !Regex.IsMatch(environment ?? "", @"^[a-z][a-z0-9-]{0,47}\z") ||
             !Regex.IsMatch(policy ?? "", @"^[a-f0-9]{64}\z") ||

@@ -41,25 +41,16 @@
 
 管理员已开启 [M4 自动发现](MCP-统一认证-M4-OAuth自动发现与客户端接入.md)时，支持原生 OAuth 的客户端可填写同一 `/mcp` 地址，使用管理员预登记的客户端编号和回调地址。发现地址来自匿名请求返回的 401。核对授权域与 HTTPS 站点后再登录。客户端还需支持下文的 Supabase 绑定流程。只会打开 OAuth 登录页、无法用同次登录完成绑定的客户端，请使用门户 PAT 或本机代理。
 
-WorkBuddy 通过本机代理使用该模式时，在仓库根目录运行以下命令。默认登录脚本仍适用于尚未开启 M4 的环境。
-
-```powershell
-pwsh -NoProfile -File .\tools\workbuddy\Start-WorkBuddy.ps1 -Origin https://mcp.example.invalid:30443 -AutoDiscover
-```
-
-浏览器跳转到 `127.0.0.1:18763` 时保持终端打开。取消、超时或回调失败后，请从脚本发起全新登录。不要复制回调链接。看到 `insufficient_scope` 时核对所申请的工具权限，普通 403 需检查数据绑定与授权。PAT 直连无需启动代理。
-
 ## WorkBuddy 本机代理自动续期
 
-**Windows x64 验收候选**。由维护人员运行 `./tools/GenericMcp.WorkBuddy/Publish.ps1` 构建自包含 ZIP。核对可信渠道给出的 ZIP 摘要后，解压到新目录，执行 `.\GenericMcp.WorkBuddy.exe --check-policy`。当前仅覆盖 `phase2-readonly-v1`，不混用其他发布包的清单。经批准的测试环境可执行 `.\GenericMcp.WorkBuddy.exe -Origin https://mcp.example.invalid:30443`，自动发现追加 `-AutoDiscover`。直接启动无需 Node、PowerShell 或共享 .NET 运行时。两个代理使用同一组端口，切换前先退出旧进程。常规用户继续使用下方已批准版本。
-
-使用同一可信版本的本机脚本与[客户端清单](../catalog/releases/phase2-readonly-v1/workbuddy.json)，保留仓库目录结构及同目录下的 `manifest.json`。脚本按 `manifest.json` 中的 SHA-256 记录校验 `workbuddy.json`，请从可信发布包一并取得两个文件。
-
-使用只支持固定 Bearer 的客户端时，可在同一台 Windows 电脑上运行本机连接工具。需要 PowerShell 7.4+、Node.js 24+ 和受信任的网关证书。先确认登录源站与当前部署一致。在仓库根目录执行以下命令，将示例源站替换为本页顶部 MCP 地址去掉 `/mcp` 后的部分。
+Windows x64 使用与当前发布关联的自包含 ZIP。由发行方用审批记录中的清单摘要执行 `./tools/GenericMcp.WorkBuddy/Publish.ps1 -Bundle <候选目录> -ManifestSha256 <批准值>`，用户核对可信渠道的 ZIP 摘要后解压到新目录。禁止混用不同版本的程序和策略。客户端只支持自动发现，服务端必须开启该功能。无需 Node 或共享 .NET 运行时。
 
 ```powershell
-pwsh -NoProfile -File .\tools\workbuddy\Start-WorkBuddy.ps1 -Origin https://mcp.example.invalid:30443
+.\GenericMcp.WorkBuddy.exe --check-policy
+.\GenericMcp.WorkBuddy.exe -Origin https://mcp.example.invalid:30443
 ```
+
+回调失败后重新发起登录。不要复制回调链接。看到 `insufficient_scope` 时核对申请的工具权限，普通 403 需检查数据绑定与授权。PAT 直连无需启动代理。
 
 1. 保持终端打开。在新浏览器窗口用业务用户登录。回到终端，按提示输入自己的 Supabase 邮箱和密码。已有同一登录会话时会复用绑定。
 2. 在 WorkBuddy 选择 Streamable HTTP，地址填 `http://127.0.0.1:18764/mcp`，Bearer Token 栏粘贴终端显示的**本机令牌**，然后连接并刷新工具。它只适用于这台电脑的这个进程，不能填到远程 HTTPS 地址。远程直连使用 PAT 或有效的 Keycloak 访问令牌。
@@ -185,7 +176,7 @@ if ($metadata.issuer -cne "$origin/realms/master") { throw '请核对集群和�
 
 开发 k3s 的接入记录以 [48fdc81](https://github.com/sugarst/Supabase-MCP/commit/48fdc81eec51cd62ee6c36ab614efef7ba8cb4c7) 应用镜像为基准，在 `supabase-mcp` 中启用 PAT 和 OAuth。业务登录域为 `mcp-pilot`，业务数据、身份状态及审计仍在 `supabase` 底座。图中为该只读环境的接入路径。实际镜像、开关和令牌寿命以目标环境为准。
 
-当前主线已增加 [027 在途读取协调](migrations/027_delegation_reservations.sql)。管理员升级时按 [M4 切换顺序](MCP-统一认证-M4-OAuth自动发现与客户端接入.md)核对数据库和副本。仅更新客户端不需要执行数据库操作。
+[在途读取协调](migrations/platform/027_delegation_reservations.sql)随[空库安装清单](migrations/platform/install.sql)交付。仅更新客户端无需执行数据库操作。
 
 ```mermaid
 flowchart TB
@@ -205,4 +196,4 @@ flowchart TB
 
 业务审计按登记的服务、工作负载身份和工具白名单校验。排查时按本次 `traceId`、`callId` 和适用的 `operationId` 关联事件。请勿在工单、截图、聊天或配置仓库中粘贴令牌、授权码或密码。
 
-参阅[入口实现](../src/GenericMcp.Delegation.Host/DelegationEndpoint.cs)、[会话与绑定](../src/GenericMcp.Delegation.Host/Delegation.cs)、[租户恢复迁移](migrations/017_binding_recovery.sql)、[隔离验收证据](第二阶段增强-功能闭环验收.md)和[旧版部署记录](第二阶段-k3s灰度验收.md)。旧单 Pod 的部署、遥测与回退命令不适用于当前集群。
+参阅[入口实现](../src/GenericMcp.Delegation.Host/DelegationEndpoint.cs)、[会话与绑定](../src/GenericMcp.Delegation.Host/Delegation.cs)、[租户恢复模块](migrations/platform/017_binding_recovery.sql)、[隔离验收证据](第二阶段增强-功能闭环验收.md)和[旧版部署记录](第二阶段-k3s灰度验收.md)。旧单 Pod 的部署、遥测与回退命令不适用于当前集群。

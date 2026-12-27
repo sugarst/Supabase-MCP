@@ -1,5 +1,7 @@
 # Generic MCP 数据库基线与写入扩展
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
 第五阶段把新库初始化、业务表和确认写入分开。**只读环境无需安装订单表或写入 RPC。** 旧环境可以保留原有数据和工具名。写入需要独立审批，重启服务、授予角色或修改表白名单都不能单独开启写入。
 
 ## 1. 选择安装路径
@@ -8,8 +10,8 @@
 | --- | --- | --- |
 | 具备 Supabase 身份函数的新库 | [平台安装入口](migrations/platform/install.sql) | 表白名单和业务审计登记为空，无订单表、订单操作流水或订单 RPC |
 | 新库增加库存 | [库存表与列权限](../samples/InventoryMcp/database/stock-read.sql)，审批通过后再启用曝光 | 只读，缺少租户时无可见行，仅投影 `id,sku,available` |
-| 新库增加订单 | [订单读取](../samples/OrderExtension/database/order-read.sql)，按需申请写扩展 | 默认关闭曝光与写入，业务核对还需独立服务授权 |
-| 已完成 020 和 021 的旧库 | 按顺序补齐 [022](migrations/022_platform_upgrade.sql)、[023](migrations/023_catalog_governance.sql)、[024](migrations/024_identity_guard.sql)、[025](migrations/025_personal_tokens.sql)、[026](migrations/026_portal_sessions.sql) 和 [027](migrations/027_delegation_reservations.sql)，各一次 | 保留原有数据、登记、会话、凭据、票据、撤销记录、在线与归档审计 |
+| 新库增加订单 | [订单读取](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/samples/OrderExtension/database/order-read.sql)，按需申请写扩展 | 默认关闭曝光与写入，业务核对还需独立服务授权 |
+| 已完成 020 和 021 的旧库 | 按顺序补齐 [022](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/022_platform_upgrade.sql)、[023](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/023_catalog_governance.sql)、[024](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/024_identity_guard.sql)、[025](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/025_personal_tokens.sql)、[026](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/026_portal_sessions.sql) 和 [027](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/027_delegation_reservations.sql)，各一次 | 保留原有数据、登记、会话、凭据、票据、撤销记录、在线与归档审计 |
 
 旧安装请先备份并在副本演练，核对已执行的迁移和当前授权。落后版本按[原升级顺序](第二阶段增强-k3s隔离验证与交付.md)补齐到 021。不要在旧库执行新装入口，也不要在新基线上重放历史 001～021。平台安装入口按相对路径逐个执行事务，失败后先确认已提交的步骤。空库可以从干净副本重建。
 
@@ -41,7 +43,7 @@ where schema_name='public' and table_name='stock_items' and not exposed and not 
 
 ## 3. 只构建平台和库存
 
-[构建入口](../Directory.Build.targets)默认选择 `Compatibility` 以兼容旧命令。显式选择 `Platform` 可以排除[订单扩展](../samples/OrderExtension/OrderExtension.targets)的表模型、工具、回执、写适配器和旧委托规则。只发布平台时省略 `IncludeStockExample`。对 Host 和委托服务都指定相同的构建模式，使用独立输出目录。
+[构建入口](../Directory.Build.targets)默认选择 `Compatibility` 以兼容旧命令。显式选择 `Platform` 可以排除[订单扩展](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/samples/OrderExtension/OrderExtension.targets)的表模型、工具、回执、写适配器和旧委托规则。只发布平台时省略 `IncludeStockExample`。对 Host 和委托服务都指定相同的构建模式，使用独立输出目录。
 
 ```sh
 dotnet publish src/GenericMcp.Host -c Release -p:McpProfile=Platform -p:IncludeStockExample=true -o artifacts/platform/generic
@@ -82,10 +84,10 @@ Core 的公开配置属性已调整。本地候选包版本为 `0.4.0`。直接�
 
 ## 5. 独立放行订单写入
 
-1. 新基线先安装订单读取脚本，再安装[写权限与限制性策略](../samples/OrderExtension/database/order-permissions.sql)。已应用旧版 007、009 的库不要重装该扩展。两条路径都需要先核对用户、租户、专用网关和写角色。
-2. 仅对尚未安装的步骤依次应用 [016 原子写入](migrations/optional/016_atomic_order_writes.sql)、[019 本人回执](migrations/optional/019_order_receipt.sql)和[订单对账视图](../samples/OrderExtension/database/order-reconciliation.sql)。确认可用性后单独审批表的 `exposed`、`allow_write` 和身份角色。删除需要 admin。
+1. 新基线先安装订单读取脚本，再安装[写权限与限制性策略](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/samples/OrderExtension/database/order-permissions.sql)。已应用旧版 007、009 的库不要重装该扩展。两条路径都需要先核对用户、租户、专用网关和写角色。
+2. 仅对尚未安装的步骤依次应用 [016 原子写入](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/optional/016_atomic_order_writes.sql)、[019 本人回执](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/optional/019_order_receipt.sql)和[订单对账视图](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/samples/OrderExtension/database/order-reconciliation.sql)。确认可用性后单独审批表的 `exposed`、`allow_write` 和身份角色。删除需要 admin。
 3. 在兼容构建上配置 `Features__Extended=true`、`Features__Crud__Write=true`、适配器标识和版本，配置共享确认密钥、持久审计连接和独立关联密钥。经网关调用还需写入试点、MRTR 客户端和委托授权。请勿将写工具混入只读清单。
-4. [写入执行器](../src/GenericMcp.Tools/WriteToolExecutor.cs)在两轮检查权限，绑定身份、租户、工具、参数、表、适配器、策略版本和可选行版本。[订单适配器](../samples/OrderExtension/Host/OrderWriteAdapter.cs)只调用编译时批准的 RPC。确认消费、订单变更和回执在同一事务内提交。持久化意图失败会阻止执行。异常不回退到普通 DML，不自动重试。
+4. [写入执行器](../src/GenericMcp.Tools/WriteToolExecutor.cs)在两轮检查权限，绑定身份、租户、工具、参数、表、适配器、策略版本和可选行版本。[订单适配器](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/samples/OrderExtension/Host/OrderWriteAdapter.cs)只调用编译时批准的 RPC。确认消费、订单变更和回执在同一事务内提交。持久化意图失败会阻止执行。异常不回退到普通 DML，不自动重试。
 5. 新业务写入须提供独立的 [IWriteAdapter](../src/GenericMcp.Tools/IWriteAdapter.cs) 实现、注册与专用数据库事务，另行验证行版本、幂等、权限和回执。生成方法本身不能获得写权限。重新生成订单样例请定向使用 `--table orders --output samples/OrderExtension/Host/Generated`，避免重复注册。
 
 ## 6. 丢失响应、对账与回退

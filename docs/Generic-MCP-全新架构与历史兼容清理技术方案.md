@@ -1,6 +1,19 @@
 # Generic MCP 全新架构与历史兼容清理技术方案
 
-**状态**　C0、C1 进入实施，C2～C7 为后续计划。基线为 [main 的 0020a08](https://github.com/sugarst/Supabase-MCP/commit/0020a08621229d6687fc116809a7e40421748a86)，已包含 .NET 10 工具迁移 PR #14。下文的现状描述以该提交为准。执行记录单独列出，未取得证据的验收项均保持待确认。
+**状态**　C0 仓内盘点和 C1 已提交，C2～C5 已推进至离线验证。C6 真实环境暂跳过，C7 禁止发布。基线为 [main 的 0020a08](https://github.com/sugarst/Supabase-MCP/commit/0020a08621229d6687fc116809a7e40421748a86)，已包含 .NET 10 工具迁移 PR #14。下文的现状描述以该提交为准。执行记录单独列出，未取得证据的验收项均保持待确认。
+
+## 本轮执行记录
+
+| 阶段 | 已核验内容 | 未闭合事项 |
+| --- | --- | --- |
+| C0、C1 | [09ec4fa](https://github.com/sugarst/Supabase-MCP/commit/09ec4fa79c352092597bdab890809e96d0561cb3) 覆盖仓内处置清单、单一 SDK 和模板契约。31 个项目核验 MCP 三包精确版本，覆盖重复包名、缺包及多目标框架错版反例。 | 外部消费仓、存量发布和数据清单仍需责任人签收。 |
+| C2 | 空平台仅有三个发现工具。独立登记测试在无订单输入时生成八个工具并生成发布计划。纯平台和带批准投影的 Host 均已发布到本地临时目录。拒绝旧构建属性、额外文件、摘要错配、重复登记及快照漂移。 | 正式镜像需按目标库重新生成投影并复核最终镜像内容。 |
+| C3 | 只读宿主、内部独立签发、受保护的状态入口、逐工具审计和空库模块已接入。断网 PostgreSQL 18 临时容器已运行空平台、库存和订单扩展的 SQL 回归，包括租户隔离、撤权、令牌、门户和审计。 | 本机只构建了完整 DatabaseChecks 项目，含 .NET 并发与端到端断言的进程级回归仍需在 CI 运行。 |
+| C4 | 规范化候选重放、镜像与副本漂移拒绝、全新账本、Windows 自包含包及清单与策略同时替换的拒绝测试。移除固定订单部署和影子覆盖。 | 桌面端真实登录、证书及自动续期待 C6。 |
+| C5 | 限制 PATH 的离线流程、清单退役门禁、M0～M4 实际归档渲染模拟、F4 合成场景、账本竞争与中断恢复。断网容器执行及清理通过，集群命令以替身核对目标、命名空间所有权和失败清理。 | 集群运行还依赖环境侧预审的基础资源和探针镜像。缺少这些输入时不得宣告真实编排通过。 |
+| C6、C7 | 保留验收门禁及发布核对清单。 | 本轮不操作外部环境、不切流、不发布包或镜像。 |
+
+历史章节中的文件名、示例版本和风险描述用于说明原始基线。旧报告链接固定到清理前提交，仅供追溯。当前命令与审批输入见第 5.2 节。
 
 ## 1. 决策摘要
 
@@ -103,9 +116,9 @@ if (!$rows -or @($rows | Where-Object { $_.Version -cne '2.5.0' -or !$_.Hash }).
 | 位置与现状 | 处置 | 目标及依赖 |
 | --- | --- | --- |
 | [Directory.Build.targets](../Directory.Build.targets) 默认 `Compatibility`，`Platform` 需显式指定 | 删除双模式 | 以纯平台为唯一构建语义，移除 `McpProfile` 分支、导入和脚本参数。旧属性不能悄悄产生不同制品。提交的构建与发布命令只接受受审参数。 |
-| [OrderExtension](../samples/OrderExtension/OrderExtension.targets) 将代码编进两个宿主 | 拆分后删除整个目录 | 订单读模型和投影转为显式登记的样例输入，业务规则留在 `samples/OrderMcp`。将写适配器、回执、订单专用 SQL 和对账用例拆到独立测试扩展。不得把数据库权限交给 OrderMcp。 |
+| [OrderExtension](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/samples/OrderExtension/OrderExtension.targets) 将代码编进两个宿主 | 拆分后删除整个目录 | 订单读模型和投影转为显式登记的样例输入，业务规则留在 `samples/OrderMcp`。将写适配器、回执、订单专用 SQL 和对账用例拆到独立测试扩展。不得把数据库权限交给 OrderMcp。 |
 | 根 [Dockerfile](../Dockerfile)、[委托镜像](../src/GenericMcp.Delegation.Host/Dockerfile)、`.dockerignore` | 重构 | 去除对 OrderExtension 的 COPY 和例外。检查 `deploy/k3s/Runtime.Dockerfile` 的发布目录、缓存及镜像内容。干净上下文中无 samples 也能构建平台。 |
-| [BuildProfile.cs](../src/GenericMcp.Host/BuildProfile.cs)、`Host/Registration.cs`、`Delegation/Registration.cs` | 删除 | 移除静态订单工具表、`Features:AtomicOrderWrites` 映射、旧凭据注册、`Migrate`、`AddLegacyAudit`。如仍需扩展注册，只允许编译期受审清单，不从请求或自由配置加载代码。 |
+| [BuildProfile.cs](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/src/GenericMcp.Host/BuildProfile.cs)、`Host/Registration.cs`、`Delegation/Registration.cs` | 删除 | 移除静态订单工具表、`Features:AtomicOrderWrites` 映射、旧凭据注册、`Migrate`、`AddLegacyAudit`。如仍需扩展注册，只允许编译期受审清单，不从请求或自由配置加载代码。 |
 | `IncludeStockExample`、`McpGeneratedDir`、`tools/GenericMcp.Generator`、`src/GenericMcp.Tools/Generated` | 重构 | 取消示例注入捷径和默认把业务生成物写入公共源码的工作流。保留生成器，显式指定隔离输出和受审输入清单，校验发布标识、列投影、主键、操作和摘要，拒绝额外文件。 |
 | [ToolCatalog.cs](../src/GenericMcp.Host/ToolCatalog.cs)、`Program.cs`、`CapabilityEndpoint.cs`、[CatalogGate.cs](../src/GenericMcp.Host/CatalogGate.cs) | 重构 | 移除无目录时的生产注册回退、`ComparisonOnly`、可不注册 Gate 的分支、普通监听器直达业务和旧 `/extended` 暴露方式。固定生产 `/mcp`、受信委托证书及独立内部审计端口。缺少批准目录、环境、证书绑定或活动策略时启动失败或保持未就绪。 |
 | `Core/ToolGuard.cs`、`Core/Auditing/AuditSink.cs` | 删除兼容 API | 去掉两个 `RunAsync` 的闲置 `parameters`、`AuditRecord.Parameters`、仅供旧摘要的 `Summarize` 及长度常量。同步改所有手写调用、生成器、测试和包。保留关联 ID、脱敏主体、耗时、结果、确认摘要及持久审计语义。 |
@@ -116,7 +129,7 @@ if (!$rows -or @($rows | Where-Object { $_.Version -cne '2.5.0' -or !$_.Hash }).
 
 | 现有入口 | 删除或重构 | 必须保留的行为 |
 | --- | --- | --- |
-| [Compatibility.cs](../src/GenericMcp.Delegation.Host/Compatibility.cs)、[Settings.cs](../src/GenericMcp.Delegation.Host/Settings.cs)、`Delegation.cs` | 删除 `RULES`、固定读写/回执集合、`DefaultKey` 和旧 `WORKLOAD_KEY`。批准规则显式给出服务、受众、来源、目标、参数和 `<SERVICE>_WORKLOAD_KEY`。对旧配置报错，不能与新配置混用。 | 目标必须属于当前登记的只读操作。保留来源、作用域、字段映射、参数类型及次数限制。不能仅凭名称以 `get_` 开头即允许回执或写工具。 |
+| [Compatibility.cs](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/src/GenericMcp.Delegation.Host/Compatibility.cs)、[Settings.cs](../src/GenericMcp.Delegation.Host/Settings.cs)、`Delegation.cs` | 删除 `RULES`、固定读写/回执集合、`DefaultKey` 和旧 `WORKLOAD_KEY`。批准规则显式给出服务、受众、来源、目标、参数和 `<SERVICE>_WORKLOAD_KEY`。对旧配置报错，不能与新配置混用。 | 目标必须属于当前登记的只读操作。保留来源、作用域、字段映射、参数类型及次数限制。不能仅凭名称以 `get_` 开头即允许回执或写工具。 |
 | `ReleasePolicy.Load`、`Settings.Enforce/Governed`、`DelegationEndpoint.cs` | 删除无策略、`shadow`、`revision=0` 和空 epoch 的运行路径。当前 `enforce` 与 `Governed` 仍有差别。目标要求已批准策略、正 revision、有效环境和当前 epoch，离线差异分析移到工具端。 | 请求、枚举、签发、兑换、嵌套调用都取同一授权交集。策略、投影、身份、环境或 epoch 不符即拒绝。保留撤权、退役工具拒绝及并发一致性。 |
 | `Identity.cs`、`IdentityGuard.cs`、`State.cs`、`Program.cs` | 移除生产可绕过 `IDENTITY_GUARD` 的路径和 `apply` 降级。绑定、撤权及读取状态使用唯一受保护入口。 | 事件陈旧、身份不可验证或数据库不可用时拒绝授权。保留绑定恢复、会话续期、一次性票据和委托预留及释放。 |
 | `SignGateway`、`GatewayTokens`、`OAuthDiscovery` | 删除 `signer == null` 时将外部令牌用作内部网关凭据的分支。将内部签发配置与是否公开 OAuth 发现分开，关闭发现也不能回退。 | 保留 M4 发现、OAuth、PAT、门户、明确的签发与接受开关、独立受众、资源绑定、内部证书及令牌轮换。验证关掉发现、门户或 PAT 后其他边界依然成立。 |
@@ -127,7 +140,7 @@ if (!$rows -or @($rows | Where-Object { $_.Version -cne '2.5.0' -or !$_.Hash }).
 
 ### 3.3 空库安装和状态
 
-现有 [platform/install.sql](migrations/platform/install.sql) 已声明只面向空库，但仍串联 `optional/006`、`011～015`、`017`、`020`、`022～027` 等脚本。[027](migrations/027_delegation_reservations.sql) 同时保留 `guarded_before_reservations` 和 `legacy_before_reservations` 的调用链。只删名为 upgrade 的文件会破坏新安装。
+现有 [platform/install.sql](migrations/platform/install.sql) 已声明只面向空库，但仍串联 `optional/006`、`011～015`、`017`、`020`、`022～027` 等脚本。[027](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/027_delegation_reservations.sql) 同时保留 `guarded_before_reservations` 和 `legacy_before_reservations` 的调用链。只删名为 upgrade 的文件会破坏新安装。
 
 | 分组 | 处置和验收重点 |
 | --- | --- |
@@ -217,6 +230,16 @@ if (!$rows -or @($rows | Where-Object { $_.Version -cne '2.5.0' -or !$_.Hash }).
 - 数据库状态、委托、业务 SDK 和审计接收端以整组版本验证。切换前新旧环境禁止共用写账本或向同一数据库并发执行升级。历史脚本若仍用于原环境，只能留在其原发行档案。
 - 发布前失败直接丢弃候选并保留原环境。首次切换失败时停止新流量和写入，先对账再根据事先批准的恢复方案处置。不得在新库启动旧二进制。若首次发布没有可回退的同代制品，应停止服务并恢复经验证的整套快照或修复前进。
 - 后续同代回退只选已批准、满足当前数据和工具契约的制品。策略回退使用新 revision、当前审批和新 epoch，不重放旧令牌、旧批准或旧账本。产品代码不实现回退到历史架构的分支。
+
+### 5.2 当前候选与演练入口
+
+1. 以 [registry.schema.json](../catalog/registry.schema.json) 为准。登记文件包含 `snapshots`、`isolation`、`registration`。快照键为文件名，值为原始文件字节的小写 SHA-256。发现快照必填，业务快照、隔离配置和资源输入必须与本次登记一一对应。表清单内联在 `registration.data.profile` 下，当前仅允许只读操作。示例配置与当前登记输入分开，现有示例的 `business` 命令只用于演练。
+2. 登记文件的批准摘要从独立审批记录取得。运行 `dotnet run --project tools/GenericMcp.Catalog -c Release -- compile REGISTRY SHA256 EVIDENCE NEW_DIR`。空平台使用空表、空视图、空资源、空业务契约和正 revision 的空服务列表。生成目录不得事先存在。[投影与登记回归](../tests/architecture/Test-Projection.ps1) 展示了空平台、新服务登记、计划生成及负例。
+3. 要生成可审计划，先将 `MCP_CATALOG_IMAGES` 指向镜像锁 JSON，各项值为 `sha256:` 加 64 位小写十六进制摘要，覆盖 generic、delegation、gateway、postgrest、edge、psql 和已选服务。编译、计划、激活使用同一份锁与快照。设置 `MCP_CATALOG_OUTPUT` 为证据目录。计划请求使用 `profile=registered`、`registry`、`registrySha256`、`directory`、`revision`、`previous`、`environment` 与 `visibility`。调用 `plan REQUEST` 复算归档及前序版本。未锁镜像的候选只供检查。工作树有修改、业务与数据审批不独立、计划摘要不匹配时不得激活。
+4. 根据候选的 `generic.json` 生成投影。按[投影发布说明](../src/GenericMcp.Tools/Generated/README.md)复核列、主键和操作，再使用独立批准的 `projection.json` 摘要。表投影只编入隔离发布副本。通用数据调用和能力检查均走 8445 的双向 TLS，逐工具审计经 8444。桌面端用 `Publish.ps1 -Bundle <目录> -ManifestSha256 <审批摘要>` 打包并执行 `--check-policy`。
+5. 断网数据库回归可用 `dotnet run --project tests/GenericMcp.Integration.Runner -c Release -- database-container <本机镜像名@sha256:摘要>`。要求 Docker 本地已有镜像，仅使用新建临时容器，禁用网络和主机挂载。完整 .NET 进程级回归仍使用 `MCP_PG_BIN` 与 [DatabaseChecks](../tests/DatabaseChecks/Program.cs)。
+6. [集群 Runner](../tests/GenericMcp.K3s.Runner/Program.cs) 的 `simulate PROFILE INPUTS ARCHIVE --approved SHA256` 仅做本地渲染与状态机检查。五个场景均从经过批准的镜像启动设计，不再装载本地 DLL 覆盖镜像。真实执行使用独立的 `execute` 子命令，额外要求 `--lab`、`--lab-sha256` 和 `--kubeconfig`。只允许在 C6 隔离目标运行。
+7. [集群执行器](../tests/GenericMcp.K3s.Runner/ClusterTarget.cs) 的环境输入绑定 profile、archive、images、server、configSha256、publicJwks 和 resources。资源按 `动作/目标` 分组，每组有计划输入的规范化摘要 input 和 objects 数组，覆盖测试证书、realm、基础服务、保护策略及合成数据。含合成密钥的文件留在仓外。受控客户端镜像需提供 `/lab/check`，从标准输入读取运行命名空间、UID、步骤和前序摘要，返回请求摘要、通过状态与收集结果。此镜像由隔离环境提供，未随仓库交付。缺少探针、返回错误、命名空间 UID 变化或清理未确认均不得签收。集群端完整回执、浏览器和回退行为仍须独立核验。
 
 ## 6. 最终验收与证据
 

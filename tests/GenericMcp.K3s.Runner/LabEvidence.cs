@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using static Canonical;
@@ -113,14 +112,7 @@ internal static class LabEvidence
         Owner(profile,ns);
         var expected=Digests(Read(Path.Combine(directory,"images.json")));
         var record=new JsonObject {["namespace"]=ns};
-        var overlay=profile is "m1" or "m2" or "m4";
-        if (overlay)
-        {
-            using var binary=File.OpenRead(Path.Combine(directory,"adapter","GenericMcp.Delegation.Host.dll"));
-            record["assemblySha256"]=Convert.ToHexStringLower(SHA256.HashData(binary));
-        }
         record["runtimeImages"]=expected;
-        if (profile=="m4") record["mode"]="lightweight";
         JsonObject Receipt(string key,bool runtime)
         {
             var value=Read(Path.Combine(directory,key+".json"));
@@ -130,15 +122,14 @@ internal static class LabEvidence
             {
                 var field=profile=="m0"?"images":"runtimeImages";
                 Require(JsonNode.DeepEquals(value[field],expected) &&
-                    JsonNode.DeepEquals(value["assemblySha256"],record["assemblySha256"]),"image or assembly mismatch");
+                    !value.ContainsKey("assemblySha256"),"image mismatch or retired assembly override");
                 value.Remove(field);
-                value.Remove("assemblySha256");
             }
             record[key]=value;
             return value;
         }
         if (profile!="m0")
-            Require(Candidate.Strings(Receipt("checks",false)["passed"]!).SequenceEqual(["empty","upgrade","governed"]),"database checks missing");
+            Require(Candidate.Strings(Receipt("checks",false)["passed"]!).SequenceEqual(["inventory","extension","nonempty","governed"]),"database checks missing");
         var portal=profile is "m3" or "m4";
         Metrics(profile,Receipt(portal?"regression":"result",true));
         if (profile=="m4")

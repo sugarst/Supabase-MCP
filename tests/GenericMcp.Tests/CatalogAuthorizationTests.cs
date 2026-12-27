@@ -143,7 +143,7 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         var builder = WebApplication.CreateBuilder();
         var features = new FeatureOptions { Extended = extended, RunSql = true, Crud = new() { Write = true } };
         var provider = new SupabaseClientProvider(Options.Create(new SupabaseOptions
-            { Url = "https://project.example.com", AnonKey = "sb_publishable_test-key" }), transport);
+            { Url = "https://project.example.com", PublishableKey = "sb_publishable_test-key" }), transport);
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddScoped<ICurrentPrincipalAccessor, HttpCurrentPrincipalAccessor>();
         builder.Services.AddSingleton<IAuthProvider>(auth);
@@ -173,7 +173,6 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         var builder = StockHost(schema, auth, transport, extended, profile);
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         await using var app = builder.Build();
-        app.UseCapabilities();
         app.MapAuthenticatedMcp();
         await app.StartAsync(ct);
         using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
@@ -322,7 +321,7 @@ public sealed partial class ReadOnlyHttpIntegrationTests
     }
 
     [Fact]
-    public async Task ShadowCatalogCanNarrowCandidatesWithoutAffectingTheLiveReader()
+    public async Task IndependentRegistrationsCanNarrowProjections()
     {
         var ct = TestContext.Current.CancellationToken;
         var profile = ReadCatalog.Parse(await File.ReadAllTextAsync(
@@ -334,14 +333,16 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         var features = new FeatureOptions();
         var original = new ToolCatalog(features, profile, [typeof(GenericMcp.Tools.Generated.OrdersTools)]);
         Assert.Equal(7, original.Tools.Count);
+        profile = ReadCatalog.Parse(JsonSerializer.Serialize(profile, JsonSerializerOptions.Web));
         profile.Tables["orders"].Operations.Remove("row.export");
-        services.AddToolCatalog(features, comparison: profile);
+        services.AddSingleton(original);
+        services.AddScoped<CatalogAuthorization>();
         await using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
         var access = scope.ServiceProvider.GetRequiredService<CatalogAuthorization>();
         var live = await access.VisibleAsync(user, ct);
         Assert.Equal(7, live.Count);
-        var preview = new CatalogAuthorization(provider.GetRequiredKeyedService<ToolCatalog>("comparison"),
+        var preview = new CatalogAuthorization(new ToolCatalog(features, profile, [typeof(GenericMcp.Tools.Generated.OrdersTools)]),
             schema, scope.ServiceProvider);
         var candidate = await preview.VisibleAsync(user, ct);
         Assert.Equal(6, candidate.Count);

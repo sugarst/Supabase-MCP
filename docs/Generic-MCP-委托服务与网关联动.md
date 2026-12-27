@@ -1,30 +1,32 @@
 # Generic MCP 委托服务与网关联动
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
 本文对应[通用化技术方案](Generic-MCP-业务解耦与统一工具登记授权技术方案.md)的第 3 步。首个候选包沿用 `phase2-readonly-v1` 的七个 Generic 读取工具和一个独立订单核对工具。**本地已验证候选配置及授权逻辑。现有 k3s 基础模板继续使用原规则，切换需要隔离环境的比对记录与独立审批。**
 
 ## 一、三个运行状态
 
 | 模式 | 实际执行的决定 | 能力查询失败时 | 模板 |
 | --- | --- | --- | --- |
-| 兼容模式 | 原委托名单、既有业务规则和 Generic 运行时授权 | 不发起查询 | [基础模板](../deploy/k3s/phase2/kustomization.yaml) |
-| `shadow` | 原规则。委托额外计算候选结果，记录放宽、收紧和不可用 | 记录不可用，保留原规则的判定 | [影子比对](../catalog/releases/phase2-readonly-v1/kustomization.yaml) |
-| `enforce` | 只使用已批准的候选规则，按当前身份和 Generic 能力取交集 | 停止转发，返回不可用 | [强制执行](../deploy/k3s/phase2-enforce/kustomization.yaml) |
+| 兼容模式 | 原委托名单、既有业务规则和 Generic 运行时授权 | 不发起查询 | [基础模板](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/phase2/kustomization.yaml) |
+| `shadow` | 原规则。委托额外计算候选结果，记录放宽、收紧和不可用 | 记录不可用，保留原规则的判定 | [影子比对](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/releases/phase2-readonly-v1/kustomization.yaml) |
+| `enforce` | 只使用已批准的候选规则，按当前身份和 Generic 能力取交集 | 停止转发，返回不可用 | [强制执行](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/phase2-enforce/kustomization.yaml) |
 
 未配置候选参数时保持兼容模式。部分配置、非法模式、清单摘要不符、强制模式缺少审批或开启写入都会阻止候选服务启动。影子模式下，Generic 为候选查询建立独立的工具登记和限流器。候选规则即使收紧，也不会改变原目录、票据和数据请求。比对仍会产生额外的身份校验和内省请求。
 
 ## 二、如何生成候选包
 
-[发布编译器](../tools/GenericMcp.Catalog/release.mjs)以[冻结登记](../catalog/phase2-readonly.json)为输入。先按[契约核对指南](Generic-MCP-只读工具契约与差异检查.md)采集两套 Generic 配置、委托和 Order 的最新证据。确认 SDK、授权操作、资源、映射及网关基线一致后，再生成候选包。
+[发布编译器](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/GenericMcp.Catalog/release.mjs)以[冻结登记](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/phase2-readonly.json)为输入。先按[契约核对指南](Generic-MCP-只读工具契约与差异检查.md)采集两套 Generic 配置、委托和 Order 的最新证据。确认 SDK、授权操作、资源、映射及网关基线一致后，再生成候选包。
 
 | 文件 | 用途 |
 | --- | --- |
-| [delegation.json](../catalog/releases/phase2-readonly-v1/delegation.json) | 直接读取索引，业务源工具、目标读取、字段映射、受众、scope 及工作负载凭据引用 |
-| [generic.json](../catalog/releases/phase2-readonly-v1/generic.json) | 基于已审查的订单结构生成六列投影及四项行读取操作 |
-| [route.yaml](../catalog/releases/phase2-readonly-v1/route.yaml) | 路由器独立配置，默认拒绝，按后端生成工具、专属请求头、授权目标与声明条件 |
-| [gateway.conf](../catalog/releases/phase2-readonly-v1/gateway.conf) 与 [policies.yaml](../catalog/releases/phase2-readonly-v1/policies.yaml) | 生成回环代理、mTLS 上游和工作负载网络边界 |
-| [identity-plan.json](../catalog/releases/phase2-readonly-v1/identity-plan.json) | Keycloak 客户端、默认和可选 scope、换票受众及声明条件的核对计划，不自动修改身份系统 |
-| [workbuddy.json](../catalog/releases/phase2-readonly-v1/workbuddy.json) | 登录 scope、可转发工具和会话丢失后允许重试的子集 |
-| [manifest.json](../catalog/releases/phase2-readonly-v1/manifest.json) | 发布版本、冻结登记摘要和每份生成文件的 SHA-256 |
+| [delegation.json](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/releases/phase2-readonly-v1/delegation.json) | 直接读取索引，业务源工具、目标读取、字段映射、受众、scope 及工作负载凭据引用 |
+| [generic.json](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/releases/phase2-readonly-v1/generic.json) | 基于已审查的订单结构生成六列投影及四项行读取操作 |
+| [route.yaml](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/releases/phase2-readonly-v1/route.yaml) | 路由器独立配置，默认拒绝，按后端生成工具、专属请求头、授权目标与声明条件 |
+| [gateway.conf](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/releases/phase2-readonly-v1/gateway.conf) 与 [policies.yaml](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/releases/phase2-readonly-v1/policies.yaml) | 生成回环代理、mTLS 上游和工作负载网络边界 |
+| [identity-plan.json](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/releases/phase2-readonly-v1/identity-plan.json) | Keycloak 客户端、默认和可选 scope、换票受众及声明条件的核对计划，不自动修改身份系统 |
+| [workbuddy.json](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/releases/phase2-readonly-v1/workbuddy.json) | 登录 scope、可转发工具和会话丢失后允许重试的子集 |
+| [manifest.json](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/releases/phase2-readonly-v1/manifest.json) | 发布版本、冻结登记摘要和每份生成文件的 SHA-256 |
 
 在仓库根目录使用 .NET 10、PowerShell 7、Node.js 24 和带 Kustomize 的 kubectl。已按契约指南准备依赖后，可执行以下离线检查。
 

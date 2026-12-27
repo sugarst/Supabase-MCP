@@ -1,5 +1,7 @@
 # MCP 统一认证 M2 · 个人访问令牌
 
+> 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
+
 > **使用范围**　M2 的内网管理 API 面向受控客户端。开发 k3s 的浏览器门户及 WorkBuddy 操作见[登录与接入指南](access.md)。下文的实测数据来自隔离副本。
 
 > [专项技术方案](MCP-统一认证与开发者接入体验改造技术方案.md) · [M1 身份状态与撤权](MCP-统一认证-M1-身份状态与撤权.md) · 实施基线 `42606fb`
@@ -53,9 +55,9 @@ PAT 的 `ttlDays` 默认为 7，可选 1～30 的整数，截止时间不超过�
 
 - [校验密钥](../src/GenericMcp.Delegation.Host/PersonalKeys.cs)独立于密封密钥。校验值用 HMAC-SHA-256 绑定版本、环境、资源和完整令牌，固定时间比较。未知编号也执行校验。过期、被替换或撤销返回 401。保留前缀错误、关闭或校验失败都不会降级到 OAuth。
 - [运行时](../src/GenericMcp.Delegation.Host/PersonalRuntime.cs)在访问时校验绑定、策略摘要、授权、PAT、上游用户和租户。Keycloak 剩余 35 秒、GoTrue 剩余 20 秒时触发各自的按需续期。密封上下文绑定授权、主体、租户、资源、提供方及代次。仅在请求到来时刷新，空闲超过提供方期限仍需重新授权。参见 [Keycloak 离线访问](https://www.keycloak.org/docs/latest/server_admin/index.html)和 [Supabase 刷新令牌轮换](https://supabase.com/docs/guides/auth/sessions)。
-- [025 数据库迁移](migrations/025_personal_tokens.sql)使用 PostgreSQL 主体事务锁、每个提供方独立的代次与刷新租约。同一份授权同时最多有一个刷新持有者，两端都接近过期时先刷新 Keycloak，再重新读取并判断 GoTrue。取得租约后在事务外调用提供方，凭原租约及代次提交。任一端轮换都会清理旧短会话和未用票据，保留同一 PAT 的传输映射。响应丢失时标记中断。持有者退出后，下次读取发现租约超过 30 秒同样中断。不得重放旧刷新令牌。仅使用 M2 内网接口时可撤销整份授权后重新建立并补发。已启用 [M3 门户](MCP-统一认证-M3-开发者门户.md)时，先核对原授权能否重新授权。撤销整份授权会永久删除其下的全部 PAT。
+- [025 数据库迁移](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/025_personal_tokens.sql)使用 PostgreSQL 主体事务锁、每个提供方独立的代次与刷新租约。同一份授权同时最多有一个刷新持有者，两端都接近过期时先刷新 Keycloak，再重新读取并判断 GoTrue。取得租约后在事务外调用提供方，凭原租约及代次提交。任一端轮换都会清理旧短会话和未用票据，保留同一 PAT 的传输映射。响应丢失时标记中断。持有者退出后，下次读取发现租约超过 30 秒同样中断。不得重放旧刷新令牌。仅使用 M2 内网接口时可撤销整份授权后重新建立并补发。已启用 [M3 门户](MCP-统一认证-M3-开发者门户.md)时，先核对原授权能否重新授权。撤销整份授权会永久删除其下的全部 PAT。
 
-- [027 在途读取协调](migrations/027_delegation_reservations.sql)让同一长期授权下的所有 PAT 共用刷新边界。`POST /mcp` 在 `pat_open` 时登记会话与凭据代次，任一关联会话尚有有效记录时，两端 `pat_claim` 都要等待重试。正常结束通过 `finish` 释放，异常退出最多阻塞刷新 25 秒。它与 30 秒的刷新租约用途不同，不授予读取权限，也不延迟撤权。
+- [027 在途读取协调](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/027_delegation_reservations.sql)让同一长期授权下的所有 PAT 共用刷新边界。`POST /mcp` 在 `pat_open` 时登记会话与凭据代次，任一关联会话尚有有效记录时，两端 `pat_claim` 都要等待重试。正常结束通过 `finish` 释放，异常退出最多阻塞刷新 25 秒。它与 30 秒的刷新租约用途不同，不授予读取权限，也不延迟撤权。
 - [权限计算](../src/GenericMcp.Delegation.Host/ReleasePolicy.cs)按受控发布、当前企业身份、Generic 实时能力、长期授权和 PAT 快照取交集，Generic 最终仍使用真实用户受 RLS 约束的身份。策略摘要变化时拒绝原令牌。只允许核对时，`generic__get_orders` 仅能出现在绑定参数、业务工具、工作负载和受众的内部票据中。直接调用仍返回 403。只允许元数据时，`CanRead` 为假，仍可查看获批结构。
 - [传输入口](../src/GenericMcp.Delegation.Host/DelegationEndpoint.cs)为 PAT 生成随机 `mcp_s1_` 句柄。数据库只存句柄摘要和绑定到该 PAT 的密封上游会话。两个副本可互换。无有效映射、换 PAT 或混用 OAuth 返回 404，按 [Streamable HTTP 会话规则](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)重新握手。DELETE 仅结束该客户端映射。PAT 初始化不带 `Mcp-Session-Id`，后续请求携带唯一句柄。传入 `Last-Event-ID` 或重复会话头返回 400。长响应按 M1 周期复核，断开后重新握手，不自动重放调用。
 - 管理端撤销在本地数据库事务提交后阻止新的授权、兑换和刷新写回。已交给后端的请求可能完成。Keycloak 外部操作仍依赖 M1 的事件完整性。避免仅依靠禁用再启用上游账号执行永久撤权。
@@ -64,7 +66,7 @@ PAT 的 `ttlDays` 默认为 7，可选 1～30 的整数，截止时间不超过�
 
 ## 4. 部署、紧急停止和回退
 
-1. 按 [M1](MCP-统一认证-M1-身份状态与撤权.md) 完成事件读取和主体保护。025 是 PAT 功能的历史增量。部署当前版本时，已有 024 的库还须按顺序补齐 [025](migrations/025_personal_tokens.sql)、[026](migrations/026_portal_sessions.sql)、[027](migrations/027_delegation_reservations.sql)，每项只执行一次。空库用[平台安装脚本](migrations/platform/install.sql)。先完成迁移并排空旧签发实例和在途请求，再让新版接流。
+1. 按 [M1](MCP-统一认证-M1-身份状态与撤权.md) 完成事件读取和主体保护。025 是 PAT 功能的历史增量。部署当前版本时，已有 024 的库还须按顺序补齐 [025](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/025_personal_tokens.sql)、[026](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/026_portal_sessions.sql)、[027](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/027_delegation_reservations.sql)，每项只执行一次。空库用[平台安装脚本](migrations/platform/install.sql)。先完成迁移并排空旧签发实例和在途请求，再让新版接流。
 2. 在 Keycloak 为受托机密客户端配置固定 HTTPS 回调、标准授权码流程、PKCE S256、所需受众、`offline_access` 及获批的只读 scope。保留 `mcp_auth_time` 映射，启用刷新轮换，禁止复用旧刷新凭据。确认 GoTrue 允许独立会话并启用轮换。离线会话绝对时限、空闲时限和个人令牌期限分开核对。上游配置需由本环境所有者批准。
 3. 先完成数据库 `guard_policy.required=true` 的切换，再在各副本配置相同的清单、密钥和参数。任一 PAT 开关或门户开启都会执行 `pat_keys` 检查，要求数据库强制保护已开启，且全部未过期令牌的校验密钥可用。委托 `GET /healthz` 返回 204 不代表数据库已允许 PAT 使用。
 4. 已启用强制保护后，由 DBA 在目标库首次执行 `UPDATE mcp_identity.guard_policy SET pat_enabled=true WHERE singleton AND required;` 并核对更新一行。通过受控客户端验证签发、真实读取、越权拒绝和撤销，再开放试点。不要向网关、Generic 或业务服务分发校验密钥。
@@ -83,7 +85,7 @@ PAT 的 `ttlDays` 默认为 7，可选 1～30 的整数，截止时间不超过�
 
 ## 5. 复跑
 
-[集群编排](../tests/k3s/m2.py)复用 [M0 准备步骤](MCP-统一认证-M0-隔离验证.md)的独立 `KUBECONFIG`、获批归档 `M0_RELEASE` 及十项镜像摘要清单。将镜像清单放入 Git 忽略的 `artifacts/m2/images.json`。仅允许新建 `mcp-verify-m2-` 前缀的命名空间，并校验 `owner.json` 中的 UID。所有真实写入、用户和订单均在临时副本内。不得对共享域或业务数据库运行验证脚本。
+[集群编排](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tests/k3s/m2.py)复用 [M0 准备步骤](MCP-统一认证-M0-隔离验证.md)的独立 `KUBECONFIG`、获批归档 `M0_RELEASE` 及十项镜像摘要清单。将镜像清单放入 Git 忽略的 `artifacts/m2/images.json`。仅允许新建 `mcp-verify-m2-` 前缀的命名空间，并校验 `owner.json` 中的 UID。所有真实写入、用户和订单均在临时副本内。不得对共享域或业务数据库运行验证脚本。
 
 ```powershell
 dotnet publish src/GenericMcp.Delegation.Host -c Release -p:McpProfile=Platform -p:UseAppHost=false -o artifacts/m2/adapter

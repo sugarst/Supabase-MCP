@@ -28,7 +28,7 @@ try {
             $row.Action -notin 'Remove','Refactor','Keep') { throw "Invalid disposition $($row.Path)" }
         if (!(Test-Path -LiteralPath $row.Caller -PathType Leaf)) { throw "Review caller $($row.Caller)" }
         $seen[$row.Path] = $true
-        $removed = $row.Stage -eq 'C1' -and $row.Action -eq 'Remove'
+        $removed = $row.Action -eq 'Remove'
         if ($removed) {
             if (Test-Path -LiteralPath $row.Path) {
                 if ((Test-Path -LiteralPath $row.Path -PathType Leaf) -or
@@ -48,6 +48,15 @@ try {
         foreach ($hit in (Select-String -LiteralPath $file -Pattern 'MultiReadPreview|legacy-inventory|Test-PreviewCompatibility|genericmcp-business')) {
             if ($file -eq 'templates/tests/Test-Templates.ps1' -and $hit.Line -match 'genericmcp-business .*--dry-run') { continue }
             throw "Retired C1 entry point in $file line $($hit.LineNumber)"
+        }
+    }
+    foreach ($path in 'deploy/k3s/phase2','src/GenericMcp.Host','src/GenericMcp.Delegation.Host','tools/GenericMcp.Catalog') {
+        foreach ($file in $sources | Where-Object { $_.StartsWith("$path/") -and (Test-Path -LiteralPath $_) }) {
+            $pattern='phase2-readonly-v1|OrderExtension|\.apply_v[0-9]|SupabaseServerAuthProvider'
+            if ($file -match '\.ya?ml$') { $pattern+='|Features__Extended' }
+            if (Select-String -LiteralPath $file -Pattern $pattern) {
+                throw "Retired platform input in $file"
+            }
         }
     }
     Write-Output "C0: $($rows.Count) repository decisions. External inventory still required before cutover."

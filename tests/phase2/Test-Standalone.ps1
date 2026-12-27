@@ -31,7 +31,7 @@ try {
     }
     Push-Location $root
     try {
-        dotnet run --project tools/GenericMcp.Catalog -c Release --no-restore -- baseline --business-only $env:MCP_CATALOG_OUTPUT
+        dotnet run --project tools/GenericMcp.Catalog -c Release --no-restore -- check-consumers $env:MCP_CATALOG_OUTPUT
     } finally { Pop-Location }
     Write-Output "Independent consumer evidence: $box"
 } finally {

@@ -41,9 +41,8 @@ internal static class Capture
             catch (OperationCanceledException) { child.Kill(true); throw; }
             Require(child.ExitCode==0,"snapshot capture failed");
         }
-        var report=FrozenProfile.Check(directory);
-        File.WriteAllText(Path.Combine(directory,"report-dotnet.json"),Encode(report)+"\n");
-        Console.WriteLine("PASS SDK evidence and frozen catalog");
+        var revisions=new Business("business",directory).Generate(null).Count();
+        Console.WriteLine($"PASS SDK evidence and {revisions} candidate revisions");
     }
 
     internal static void Import(string source,string directory,string name,string? approved)

@@ -185,7 +185,10 @@ public static class Delivery
             .SequenceEqual(workloads.Concat(["delegation","gateway","generic"]).Order(StringComparer.Ordinal)),"workload drift");
         Observation.CheckResources(rendered,workloads.Select(name=>(name,name)));
         Catalog.CheckWorkloadBindings(rendered,workloads);
-        var containers = deployments.SelectMany(d=>d.Obj("spec").Obj("template").Obj("spec").Items("containers")).ToArray();
+        var maintenance=rendered.Single(o=>o!.Text("kind")=="CronJob")!.Obj("spec").Obj("jobTemplate").Obj("spec")
+            .Obj("template").Obj("spec").Items("containers").Single();
+        Require(maintenance.Text("name")=="psql","unexpected maintenance container");
+        var containers = deployments.SelectMany(d=>d.Obj("spec").Obj("template").Obj("spec").Items("containers")).Append(maintenance).ToArray();
         Require(containers.Select(c=>c.Text("name")).ToHashSet().SetEquals(images.Select(p=>p.Key)) &&
             containers.All(c=>c.Text("image")=="registry.example.invalid/mcp/"+c.Text("name")+"@"+images.Text(c.Text("name"))),
             "rehearsal image drift");
@@ -195,7 +198,7 @@ public static class Delivery
         Require(JsonNode.DeepEquals(Sorted(identity.Items("retired").Select(p=>p.Text("path"))),
             Except(Paths(previous),Paths(current))),"unexpected retirement");
         if (previous!=null && JsonNode.DeepEquals(previous["generic.json"],generic) && !Paths(previous).SequenceEqual(Paths(current)))
-            foreach (var name in new[] { "generic","delegation","gateway","edge","postgrest" })
+            foreach (var name in new[] { "generic","delegation","gateway","edge","postgrest","psql" })
                 Require(images.Text(name)==priorImages.Text(name),"unexpected shared image change");
         if (previous!=null) Require(previous.Obj("delegation.json").Number("revision")<revision,"non-monotonic transition");
         foreach (var (table,enabled) in visibility)

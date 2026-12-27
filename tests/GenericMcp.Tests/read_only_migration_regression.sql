@@ -1,4 +1,4 @@
--- Run with psql -v ON_ERROR_STOP=1 against an isolated database after 000–005.
+-- Run with psql -v ON_ERROR_STOP=1 against an isolated database after the read-only orders fixture.
 begin;
 
 do $$
@@ -15,6 +15,7 @@ begin
 end
 $$;
 
+update public.mcp_exposed_tables set exposed=true where table_name='orders';
 insert into public.orders (id, user_id, tenant_id, status)
 values
     ('90000000-0000-0000-0000-000000000001', '90000000-0000-0000-0000-000000000010', 'test-a', 'paid'),

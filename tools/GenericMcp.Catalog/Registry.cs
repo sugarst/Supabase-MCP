@@ -3,16 +3,25 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using static Canonical;
 
-// Only the published registry v1 schema is supported. Revisit the keyword set on a schema change.
+// Only the published registration schema is supported. Revisit the keyword set on a schema change.
 internal static class Registry
 {
-    internal static void Validate(JsonObject registry)
+    internal static Business Load(string path,string approval,string inputs)
+    {
+        var bytes=File.ReadAllBytes(path);
+        Require(Catalog.Hash(bytes)==approval,"registration approval mismatch");
+        var document=Parse(new System.Text.UTF8Encoding(false,true).GetString(bytes));
+        Validate(document);
+        return new Business("registered",inputs,document);
+    }
+
+    private static void Validate(JsonObject registry)
     {
         const string file="catalog/registry.schema.json";
         var bytes=File.ReadAllBytes(file);
-        Require(Catalog.Hash(bytes)=="0a1a65c01ed71840258ac2bc39779616a1e63609040884bcdca1d0e4a6d3f735","unexpected registry schema");
+        Require(Catalog.Hash(bytes)=="0174b6ed622c7131584390653054b2727e8ea81d013c4109b1baea934afd30ea","unexpected registry schema");
         var root=Parse(System.Text.Encoding.UTF8.GetString(bytes));
-        Require(Accepts(root,root,registry),"invalid frozen registry");
+        Require(Accepts(root,root,registry),"invalid approved registration");
     }
 
     internal static bool Accepts(JsonObject root,JsonNode schema,JsonNode? value)

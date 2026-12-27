@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.WebUtilities;
 
 internal sealed record Ticket(string Access, string Refresh, DateTimeOffset Until);
 
-internal sealed class Login(HttpClient http, ClientPolicy policy, bool discovery)
+internal sealed class Login(HttpClient http, ClientPolicy policy)
 {
     private const string Realm = "/realms/mcp-pilot";
     private const string Endpoint = Realm + "/protocol/openid-connect";
@@ -32,7 +32,6 @@ internal sealed class Login(HttpClient http, ClientPolicy policy, bool discovery
 
         var issuer = origin + Realm;
         var scopes = policy.Scopes.AsEnumerable();
-        if (discovery)
         {
             const string path = "/.well-known/oauth-protected-resource/mcp";
             using var request = new HttpRequestMessage(HttpMethod.Get, "/mcp");
@@ -54,9 +53,8 @@ internal sealed class Login(HttpClient http, ClientPolicy policy, bool discovery
                 scopes.Any(s => s != "openid" && !Has(doc, "scopes_supported", s))) throw new Rejected(502);
         }
 
-        string[] paths = discovery ? ["/.well-known/oauth-authorization-server" + Realm,
-            "/.well-known/openid-configuration" + Realm, Realm + "/.well-known/openid-configuration"]
-            : [Realm + "/.well-known/openid-configuration"];
+        string[] paths = ["/.well-known/oauth-authorization-server" + Realm,
+            "/.well-known/openid-configuration" + Realm, Realm + "/.well-known/openid-configuration"];
         foreach (var path in paths)
         {
             if (await Metadata(path, cancel) is not { } doc) continue;
@@ -64,7 +62,7 @@ internal sealed class Login(HttpClient http, ClientPolicy policy, bool discovery
                 doc.GetProperty("authorization_endpoint").GetString() != origin + Endpoint + "/auth" ||
                 doc.GetProperty("token_endpoint").GetString() != origin + Endpoint + "/token" ||
                 !Has(doc, "code_challenge_methods_supported", "S256") ||
-                discovery && !Has(doc, "response_types_supported", "code")) throw new Rejected(502);
+                !Has(doc, "response_types_supported", "code")) throw new Rejected(502);
             return string.Join(' ', scopes);
         }
         throw new Rejected(502);
@@ -81,7 +79,7 @@ internal sealed class Login(HttpClient http, ClientPolicy policy, bool discovery
             ["scope"]=scopes, ["state"]=state, ["code_challenge_method"]="S256",
             ["code_challenge"]=WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)))
         };
-        if (discovery) query["resource"] = origin + "/mcp";
+        query["resource"] = origin + "/mcp";
         var result = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var callback = Loopback.Listen(launch == null ? 18763 : 0);
         callback.Run(async context =>
@@ -92,7 +90,7 @@ internal sealed class Login(HttpClient http, ClientPolicy policy, bool discovery
             context.Response.Headers["Referrer-Policy"] = "no-referrer";
             if (req.Method != "GET" || req.Host.Value != $"127.0.0.1:{context.Connection.LocalPort}" || req.Path.Value != "/callback" ||
                 q["state"].Count != 1 || q["state"] != state ||
-                ((discovery || q.ContainsKey("iss")) && q["iss"] != origin + Realm))
+                q["iss"] != origin + Realm)
             {
                 context.Response.StatusCode = 400;
                 return;
@@ -121,7 +119,7 @@ internal sealed class Login(HttpClient http, ClientPolicy policy, bool discovery
     public async Task<Ticket> Exchange(Dictionary<string,string> fields, CancellationToken cancel)
     {
         fields["client_id"] = "desktop";
-        if (discovery) fields["resource"] = origin + "/mcp";
+        fields["resource"] = origin + "/mcp";
         using var response = await http.PostAsync(Endpoint + "/token", new FormUrlEncodedContent(fields), cancel);
         response.EnsureSuccessStatusCode();
         var doc = await response.Content.ReadFromJsonAsync<JsonElement>(cancel);

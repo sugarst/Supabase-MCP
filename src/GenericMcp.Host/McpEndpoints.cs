@@ -11,19 +11,12 @@ namespace GenericMcp.Host;
 internal static class McpEndpoints
 {
     internal static void AddToolCatalog(this IServiceCollection services, FeatureOptions features,
-        ReadCatalog? profile = null, IEnumerable<Type>? generatedTypes = null, ReadCatalog? comparison = null)
+        ReadCatalog? profile = null, IEnumerable<Type>? generatedTypes = null, IWriteAdapter? adapter = null)
     {
-        var types = generatedTypes?.ToArray() ??
-            [.. typeof(DiscoveryTools).Assembly.GetTypes(), .. typeof(BuildProfile).Assembly.GetTypes()];
-        var catalog = new ToolCatalog(features, profile, types);
-        if (comparison != null)
-        {
-            if (profile != null) throw new InvalidOperationException("Only one active catalog is supported.");
-            services.AddKeyedSingleton("comparison", new ToolCatalog(features, comparison, types));
-        }
+        var catalog = new ToolCatalog(features, profile, generatedTypes ?? typeof(ToolCatalog).Assembly.GetTypes(), adapter);
         services.AddSingleton(catalog);
         if (catalog.Adapter != null) services.AddSingleton(catalog.Adapter);
-        // Capability lookups must not consume an end user's MCP permits during comparison.
+        // Capability lookups must not consume an end user's MCP permits.
         services.AddKeyedSingleton<ToolRateLimiter>("capabilities");
         services.AddKeyedSingleton<ToolGuard>("capabilities", (sp, _) => new ToolGuard(
             sp.GetRequiredService<IAuditSink>(),

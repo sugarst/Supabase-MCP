@@ -8,13 +8,12 @@ using Microsoft.AspNetCore.Builder;
 
 public sealed class BridgeTests
 {
-    private static readonly ClientPolicy Policy = new("phase2-readonly-v1", ["openid", "order.check"], ["read", "once"], ["read"]);
+    private static readonly ClientPolicy Policy = new("synthetic-r1", ["openid", "order.check"], ["read", "once"], ["read"]);
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(true, true)]
-    public async Task BrowserCallback(bool discovery, bool denied)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BrowserCallback(bool denied)
     {
         var gateway = new Gateway();
         using var upstream = new HttpClient(gateway) { BaseAddress = Gateway.Origin };
@@ -27,7 +26,7 @@ public sealed class BridgeTests
             var q = QueryHelpers.ParseQuery(request.Query);
             Assert.Equal("S256", q["code_challenge_method"].ToString());
             Assert.Equal("http://127.0.0.1:18763/callback", q["redirect_uri"].ToString());
-            Assert.Equal(discovery, q.ContainsKey("resource"));
+            Assert.True(q.ContainsKey("resource"));
             challenge = q["code_challenge"];
             var state = q["state"].ToString();
             var issuer = "https://example.invalid/realms/mcp-pilot";
@@ -39,11 +38,11 @@ public sealed class BridgeTests
             }
             await Send($"state=other&iss={issuer}&code=ignored", HttpStatusCode.BadRequest);
             await Send($"state={state}&iss=https://other.invalid&code=ignored", HttpStatusCode.BadRequest);
-            if (discovery) await Send($"state={state}&code=ignored", HttpStatusCode.BadRequest);
+            await Send($"state={state}&code=ignored", HttpStatusCode.BadRequest);
             var result = denied ? "error=access_denied" : "code=accepted";
             await Send($"state={state}&iss={issuer}&{result}", HttpStatusCode.OK);
         }
-        var task = new Login(upstream, Policy, discovery).Browser(stop.Token, Launch);
+        var task = new Login(upstream, Policy).Browser(stop.Token, Launch);
         if (denied)
         {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
@@ -54,7 +53,7 @@ public sealed class BridgeTests
         Assert.Equal("new", (await task).Access);
         var form = QueryHelpers.ParseQuery(gateway.Refresh);
         Assert.Equal("accepted", form["code"].ToString());
-        Assert.Equal(discovery, form.ContainsKey("resource"));
+        Assert.True(form.ContainsKey("resource"));
         Assert.Equal(challenge, WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(form["code_verifier"].ToString()))));
     }
 
@@ -107,7 +106,7 @@ public sealed class BridgeTests
     public async Task Metadata(bool foreign)
     {
         using var upstream = new HttpClient(new Gateway { Foreign = foreign }) { BaseAddress=Gateway.Origin };
-        var login = new Login(upstream, Policy, true);
+        var login = new Login(upstream, Policy);
         if (foreign) await Assert.ThrowsAsync<Rejected>(() => login.Discover(TestContext.Current.CancellationToken));
         else Assert.Equal("generic.read openid order.check", await login.Discover(TestContext.Current.CancellationToken));
     }
@@ -120,7 +119,7 @@ public sealed class BridgeTests
         var cancel = TestContext.Current.CancellationToken;
         var gateway = new Gateway { RejectRefresh=refreshFailure };
         using var upstream = new HttpClient(gateway) { BaseAddress=Gateway.Origin };
-        var relay = new Bridge(new Login(upstream, Policy, true), new("first", "initial", DateTimeOffset.UtcNow), TimeProvider.System);
+        var relay = new Bridge(new Login(upstream, Policy), new("first", "initial", DateTimeOffset.UtcNow), TimeProvider.System);
         await using var app = Loopback.Listen(0);
         app.Run(relay.Handle);
         await app.StartAsync(cancel);

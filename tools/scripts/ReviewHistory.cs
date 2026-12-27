@@ -1,7 +1,7 @@
 #:property PublishAot=false
 #:property RestorePackagesWithLockFile=false
 
-// Read-only counterpart to tools/review-history.py. Never print input bytes or file names.
+// Read-only Git review. Never print input bytes or file names.
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -28,7 +28,7 @@ for (var i = 0; i < args.Length; i++)
 
 try
 {
-    // Latin1 maps each byte to one character. Fold only ASCII, as Python bytes re.I does.
+    // Latin1 maps each byte to one character. Fold only ASCII.
     var rules = new Dictionary<string, Regex>
     {
         ["key"] = Rule(@"-----begin (?:openssh |ec |rsa |dsa |encrypted )?private key-----"),

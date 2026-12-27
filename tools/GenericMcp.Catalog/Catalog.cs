@@ -12,22 +12,6 @@ public static class Catalog
 {
     internal static string Hash(byte[] data) => Convert.ToHexStringLower(SHA256.HashData(data));
 
-    public static void Baseline(string directory, bool businessOnly)
-    {
-        var expected = Read("catalog/business/baseline.v1.json");
-        foreach (var (file,digest) in expected.Obj("snapshots"))
-        {
-            if (businessOnly && file is not ("inventory.json" or "order.json")) continue;
-            Require(Digest(Decode(File.ReadAllText(Path.Combine(directory,file)))) == digest!.ToString(),file + " SDK drift");
-        }
-        foreach (var (file,digest) in expected.Obj("contracts"))
-            Require(Digest(Decode(File.ReadAllText(file))) == digest!.ToString(),file + " policy drift");
-        var stock = Read(Path.Combine(directory,"inventory.json")).Obj("samples").Obj("check_stock");
-        var lookup = new JsonObject { ["name"]="get_stock_items", ["arguments"]=new JsonObject { ["id"]=stock.Obj("arguments")["itemId"]!.DeepClone() } };
-        Require(JsonNode.DeepEquals(lookup,stock["lookup"]) && JsonNode.DeepEquals(Parse(stock.Text("text")),
-            new JsonObject { ["result"]="sufficient", ["traceId"]="<traceId>" }),"stock sample mismatch");
-    }
-
     internal static JsonArray Documents(string source)
     {
         var yaml = new YamlStream();
@@ -120,6 +104,17 @@ public static class Catalog
 
     internal static void CheckWorkloadBindings(JsonArray objects, IEnumerable<string> names)
     {
+        var deployments=objects.OfType<JsonObject>().Where(o=>o.Text("kind")=="Deployment");
+        Dictionary<string,JsonObject> EnvironmentOf(string app)=>deployments.Single(o=>o.Obj("metadata").Text("name")==app)
+            .Obj("spec").Obj("template").Obj("spec").Items("containers").Single(c=>c.Text("name")==app)
+            .Items("env").ToDictionary(e=>e.Text("name"));
+        var host=EnvironmentOf("generic");
+        var delegation=EnvironmentOf("delegation");
+        Require(!host.ContainsKey("Features__Extended") && host["Features__Crud__Write"].Text("value")=="false" &&
+            host["Catalog__DelegatedOnly"].Text("value")=="true" && host["Audit__Required"].Text("value")=="true" &&
+            delegation["CATALOG_MODE"].Text("value")=="enforce" && !delegation.ContainsKey("RULES") &&
+            delegation["GATEWAY_TOKEN_ISSUER"].Text("value")=="https://delegation.internal" &&
+            delegation["GATEWAY_TOKEN_AUDIENCE"].Text("value")=="https://gateway.internal/mcp","invalid governed settings");
         foreach (var name in names)
         {
             var spec = objects.Single(o=>o!.Text("kind")=="Deployment" && o!.Obj("metadata").Text("name")==name)!.Obj("spec");

@@ -6,7 +6,7 @@ using GenericMcp.Core.Auditing;
 namespace BusinessMcp;
 
 public sealed class WorkloadAuditSink(IHttpClientFactory clients, LoggingAuditSink log, Workload workload,
-    string key, bool legacy = false) : IAuditSink
+    string key) : IAuditSink
 {
     public async Task WriteAsync(AuditRecord record, CancellationToken ct = default)
     {
@@ -19,8 +19,7 @@ public sealed class WorkloadAuditSink(IHttpClientFactory clients, LoggingAuditSi
         var result = new ReadAuditResult(record.CallId, record.TraceId, record.SpanId,
             Convert.ToHexStringLower(actor), record.DurationMs, record.Success ? "ok" : record.Error ?? "failed");
         using var http = clients.CreateClient("audit");
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"/internal/{workload.Service}-audit" +
-            (legacy ? "" : "/" + workload.Tool));
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/internal/{workload.Service}-audit/{workload.Tool}");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(result));
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");

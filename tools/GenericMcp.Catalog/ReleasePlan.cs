@@ -26,7 +26,7 @@ internal static class ReleasePlan
         var commit=Git("rev-parse","HEAD");
         var profiles=new JsonObject();
         var images=new JsonObject();
-        foreach (var name in new[]{"generic","delegation","gateway","postgrest","edge","inventory","order"})
+        foreach (var name in new[]{"generic","delegation","gateway","postgrest","psql","edge","inventory","order"})
             images[name]="sha256:"+Sha("offline-rehearsal/"+name);
         foreach (var profile in new[]{"inventory-only","business"})
         {
@@ -71,11 +71,15 @@ internal static class ReleasePlan
 
     internal static JsonObject Build(JsonObject request,JsonObject images,string commit,bool dirty)
     {
-        Fields(request,"profile revision directory previous environment visibility");
         var profile=request.Text("profile");
+        Fields(request,"profile revision directory previous environment visibility"+
+            (profile=="registered"?" registry registrySha256":""));
         var revision=request.Number("revision");
         var directory=request.Text("directory");
-        var builds=new Business(profile,Evidence).Generate(images).ToArray();
+        var compiler=profile=="registered"
+            ? Registry.Load(request.Text("registry"),request.Text("registrySha256"),Evidence)
+            : new Business(profile,Evidence);
+        var builds=compiler.Generate(images).ToArray();
         var index=Array.FindIndex(builds,b=>b.Number==revision);
         Require(index>=0,"unregistered revision");
         var hash=Sha(builds[index].Files["manifest.json"]);
@@ -89,6 +93,8 @@ internal static class ReleasePlan
             prior=predecessor.Text("manifestSha256");
             previous=Catalog.Verify(predecessor.Text("directory"),prior);
         }
+        if (profile=="registered" && index>0)
+            Require(prior==Sha(builds[index-1].Files["manifest.json"]),"unexpected registration predecessor");
         var stage=Delivery.Build(directory,current,hash,previous,prior,profile,revision,commit,request.Text("environment"),dirty,
             request.Obj("visibility"));
         var plan=stage.Obj("plan");

@@ -25,13 +25,12 @@ internal sealed record ReleasePolicy(string ReleaseId, string EntryScope, Direct
         var approved = config["CATALOG_APPROVED_SHA256"];
         var endpoint = config["CAPABILITIES"];
         if (mode == null && file == null && digest == null && approved == null && endpoint == null) return null;
-        if (mode is not ("shadow" or "enforce") || string.IsNullOrWhiteSpace(file) || digest == null ||
-            config.GetValue<bool>("ENABLE_MRTR") || (mode == "enforce" && digest != approved) ||
-            (mode == "shadow" && approved != null) ||
+        if (mode != "enforce" || string.IsNullOrWhiteSpace(file) || digest == null ||
+            config.GetValue<bool>("ENABLE_MRTR") || digest != approved ||
             !Uri.TryCreate(endpoint, UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
             uri.UserInfo + uri.Query + uri.Fragment != "" || uri.AbsolutePath != "/internal/capabilities" ||
             !Uri.TryCreate(config["GENERIC"], UriKind.Absolute, out var backend) || uri.Host != backend.Host ||
-            (mode == "enforce" && (uri.Authority != backend.Authority || backend.AbsolutePath != "/mcp")))
+            uri.Authority != backend.Authority || backend.AbsolutePath != "/mcp")
             throw new InvalidOperationException("Invalid catalog activation or capability endpoint.");
         var text = File.ReadAllText(file);
         if (Vault.Hash(text) != digest) throw new InvalidOperationException("Catalog digest mismatch.");
@@ -55,7 +54,7 @@ internal sealed record ReleasePolicy(string ReleaseId, string EntryScope, Direct
             Direct.Select(t => t.Tool).Distinct().Count() != Direct.Length ||
             Rules.Any(r => r == null) || Rules.Select(r => r.Tool).Distinct().Count() != Rules.Length)
             throw new InvalidOperationException("Invalid or duplicate release entry.");
-        if (Revision < 0 || (Revision > 0 && Rules.Any(r => r.WorkloadKeyRef != r.Service.ToUpperInvariant() + "_WORKLOAD_KEY")) ||
+        if (Revision <= 0 || Rules.Any(r => r.WorkloadKeyRef != r.Service.ToUpperInvariant() + "_WORKLOAD_KEY") ||
             Metadata?.Any(m => !Regex.IsMatch(m.Key, @"^[a-z][a-z0-9_]{0,62}\z") ||
                 m.Value == null || !m.Value.Contains(EntryScope) ||
                 m.Value.Any(s => s == null || !Regex.IsMatch(s, @"^[a-z][a-z0-9]*\.[a-z]+\z")) ||
@@ -95,14 +94,10 @@ internal sealed record Decision(HashSet<string> Tools, string[] Resources, long?
 }
 
 // The candidate sees the verified Supabase subject, never the Keycloak token or browser-supplied claims.
-internal sealed class ReleaseAuthorization(Settings cfg, State state, IHttpClientFactory clients, ILogger<ReleaseAuthorization> logger)
+internal sealed class ReleaseAuthorization(Settings cfg, State state, IHttpClientFactory clients)
 {
-    private static readonly System.Diagnostics.Metrics.Counter<long> Comparisons =
-        Instrumentation.Metrics.CreateCounter<long>("mcp.delegation.policy.comparisons");
-
-    internal async Task<CatalogStatus?> CurrentStatus(string subject, CancellationToken ct)
+    internal async Task<CatalogStatus> CurrentStatus(string subject, CancellationToken ct)
     {
-        if (!cfg.Governed) return null;
         var status = await state.Execute<CatalogStatus>("catalog", new
         {
             environment = cfg.EnvironmentName, policy = cfg.ActiveDigest, projection = cfg.Projection,
@@ -117,16 +112,15 @@ internal sealed class ReleaseAuthorization(Settings cfg, State state, IHttpClien
     internal async Task<Decision?> Evaluate(Login user, string subject, string access, string stage,
         string? requested, Rule? nested, CancellationToken ct)
     {
-        var policy = cfg.Candidate;
-        if (policy == null) return null;
+        var policy = cfg.Candidate ?? throw new Rejected(503);
         try
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(TimeSpan.FromSeconds(cfg.Enforce ? 3 : 1));
+            deadline.CancelAfter(TimeSpan.FromSeconds(3));
             var status = await CurrentStatus(subject, deadline.Token);
-            bool Visible(string resource) => status?.Denied.Contains("resource:" + resource) != true;
+            bool Visible(string resource) => status.Denied.Contains("resource:" + resource) != true;
             var candidates = policy.Direct.Where(t => t.Scopes.All(user.Has) &&
-                Visible(t.Resource) && status?.Allows(t.Tool) != false &&
+                Visible(t.Resource) && status.Allows(t.Tool) != false &&
                 (nested == null || t.Tool == "generic__" + nested.Target)).ToArray();
             var tools = candidates.Select(t => t.Tool).ToArray();
             var metadata = (policy.Metadata ?? []).Where(m => m.Value.All(user.Has) && Visible("public." + m.Key) &&
@@ -134,48 +128,20 @@ internal sealed class ReleaseAuthorization(Settings cfg, State state, IHttpClien
             var resources = candidates.Select(t => t.Resource).Where(r => r != "public")
                 .Union(metadata, StringComparer.Ordinal).ToArray();
             var query = new CapabilityQuery(policy.ReleaseId, subject, nested == null ? "direct" : "nested", true, tools, resources,
-                status?.Epoch, cfg.Governed ? cfg.ActiveDigest : null, cfg.Governed ? nested?.Tool : null, cfg.EnvironmentName);
+                status.Epoch, cfg.ActiveDigest, nested?.Tool, cfg.EnvironmentName);
             var result = nested != null && (tools.Length == 0 || resources.Length != 1)
                 ? new Decision([], []) : await Query(query, access, deadline.Token);
             foreach (var rule in policy.Rules)
-                if (status?.Allows(rule.Tool) != false && rule.Allows(user) && result.Tools.Contains("generic__" + rule.Target) &&
+                if (status.Allows(rule.Tool) != false && rule.Allows(user) && result.Tools.Contains("generic__" + rule.Target) &&
                     (rule.Table == null || result.Resources.Contains("public." + rule.Table)))
                     result.Tools.Add(rule.Tool);
 
             if (cfg.Discovery && stage == "issue" && requested != null)
                 OAuthDiscovery.CheckScope(policy, user, requested, status, result);
-            if (cfg.Enforce) return result with { Epoch = status?.Epoch };
-            var previous = Delegation.Reads.Select(t => "generic__" + t)
-                .Concat(cfg.Rules.Where(r => r.Allows(user)).Select(r => r.Tool)).ToHashSet(StringComparer.Ordinal);
-            if (requested != null)
-            {
-                Compare(stage, requested, previous.Contains(requested), result.Tools.Contains(requested));
-            }
-            else
-                foreach (var name in previous.Union(result.Tools))
-                    Compare(stage, name, previous.Contains(name), result.Tools.Contains(name));
+            return result with { Epoch = status.Epoch };
         }
-        catch (Rejected) when (cfg.Enforce) { throw; }
-        catch (Exception) when (!ct.IsCancellationRequested)
-        {
-            if (cfg.Enforce) throw new Rejected(503);
-            Record(stage, "unavailable", "unknown");
-        }
-        // Shadow decisions must never authorize, deny or enlarge a legacy grant.
-        return null;
-    }
-
-    private void Compare(string stage, string name, bool legacy, bool candidate)
-    {
-        var outcome = legacy == candidate ? "same" : legacy ? "narrower" : "broader";
-        Record(stage, outcome, legacy || candidate ? name : "unknown");
-    }
-
-    private void Record(string stage, string outcome, string name)
-    {
-        Comparisons.Add(1, new("stage", stage), new("outcome", outcome));
-        if (outcome != "same")
-            logger.LogWarning("Catalog {Release} {Stage} {Outcome} {Tool}", cfg.Candidate!.ReleaseId, stage, outcome, name);
+        catch (Rejected) { throw; }
+        catch (Exception) when (!ct.IsCancellationRequested) { throw new Rejected(503); }
     }
 
     private async Task<Decision> Query(CapabilityQuery query, string access, CancellationToken ct)
