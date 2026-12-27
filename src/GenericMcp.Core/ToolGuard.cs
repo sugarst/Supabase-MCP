@@ -19,7 +19,6 @@ public sealed class ToolGuard(IAuditSink audit, IRateLimiter rateLimiter)
     /// </summary>
     /// <param name="toolName">工具名，写入审计记录。</param>
     /// <param name="principal">调用者身份，可为 null（未认证场景）。</param>
-    /// <param name="parameters">保留接口兼容，默认不记录。</param>
     /// <param name="rateLimited">是否对该工具启用限流（run_sql 等重操作应启用）。</param>
     /// <param name="action">实际业务逻辑。</param>
     /// <param name="ct">取消令牌。</param>
@@ -28,17 +27,15 @@ public sealed class ToolGuard(IAuditSink audit, IRateLimiter rateLimiter)
     public Task<string> RunAsync(
         string toolName,
         AuthenticatedPrincipal? principal,
-        string? parameters,
         bool rateLimited,
         Func<CancellationToken, Task<string>> action,
         CancellationToken ct = default,
         string? confirmationId = null) =>
-        RunAsync<string>(toolName, principal, parameters, rateLimited, action, ct, confirmationId);
+        RunAsync<string>(toolName, principal, rateLimited, action, ct, confirmationId);
 
     public async Task<T> RunAsync<T>(
         string toolName,
         AuthenticatedPrincipal? principal,
-        string? parameters,
         bool rateLimited,
         Func<CancellationToken, Task<T>> action,
         CancellationToken ct = default,
@@ -51,7 +48,7 @@ public sealed class ToolGuard(IAuditSink audit, IRateLimiter rateLimiter)
         var reference = confirmationId is null ? null :
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
                 System.Text.Encoding.UTF8.GetBytes(confirmationId)));
-        var record = new AuditRecord(toolName, userId, principal?.TenantId, null, false, 0,
+        var record = new AuditRecord(toolName, userId, principal?.TenantId, false, 0,
             null, DateTimeOffset.UtcNow, reference) { Issuer = principal?.Claims.FindFirst("iss")?.Value };
 
         using var lease = rateLimited ? await rateLimiter.AcquireAsync(userId ?? "anonymous", ct) : null;
@@ -106,7 +103,7 @@ public sealed class ToolGuard(IAuditSink audit, IRateLimiter rateLimiter)
 
     /// <summary>记录守卫执行前的身份拒绝或依赖故障，不读取请求参数。</summary>
     public Task ReportAccessFailureAsync(bool unavailable, AuthenticatedPrincipal? principal = null) =>
-        ReportAsync(new AuditRecord("auth/access", principal?.UserId, principal?.TenantId, null, false,
+        ReportAsync(new AuditRecord("auth/access", principal?.UserId, principal?.TenantId, false,
             0, unavailable ? "unavailable" : "denied", DateTimeOffset.UtcNow)
             { Issuer = principal?.Claims.FindFirst("iss")?.Value });
 

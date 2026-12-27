@@ -109,7 +109,7 @@ Gateway API Standard 已收敛为 **v1.6.3**。本轮在临时 k3s 验证 Secret
 2026-12-23 本地验证通过。主解决方案 222 项、订单解决方案 23 项测试均通过。两个临时 Supabase 用户通过 Agent Router 验证了 7 项通用读取工具及 1 项订单核对工具。未授予试点权限时仅能使用 7 项。现有 k3s 服务、HS256 和原始工具名保持不变。
 
 - [架构与分步计划](docs/第二阶段-架构设计与分步实施方案.md) · [复现步骤、验收证据与剩余风险](docs/第二阶段-隔离原型与验收.md)
-- [订单服务](samples/OrderMcp) 使用本地打包的 Core 0.4.0 和独立锁文件。主解决方案不包含订单项目，两套测试都要运行。
+- [订单服务](samples/OrderMcp) 使用本地打包的 Core 0.5.0 和独立锁文件。主解决方案不包含订单项目，两套测试都要运行。
 - [审计迁移 010](docs/migrations/010_audit_events.sql) 在 009 后独立执行，仅用于本次隔离验收。默认仍使用脱敏日志。网关只开放读取，写操作及故障注入在临时 Generic 直连通道测试。
 
 ## 数据库基础配置
@@ -123,7 +123,7 @@ Gateway API Standard 已收敛为 **v1.6.3**。本轮在临时 k3s 验证 Secret
 
 ## 构建与依赖管理
 
-主解决方案的七个项目从 [Directory.Build.props](Directory.Build.props) 继承 .NET 10、可空检查、隐式 using 和依赖锁文件配置。Host 通过 Tools 引用 Core，Generator 直接引用 Core。通用 Tests 引用 Host 与 Generator，Delegation.Host 有独立测试项目。独立的 [OrderMcp.slnx](samples/OrderMcp/OrderMcp.slnx) 另有 Host 与 Tests 两个项目。订单 Host 通过本地 NuGet 源消费 Core 0.4.0。`dotnet test GenericMcp.slnx` 不含订单测试或 Node 回归。
+主解决方案从 [Directory.Build.props](Directory.Build.props) 继承 .NET 10、可空检查、隐式 using 和依赖锁文件配置。订单与库存各有独立的 Domain、Host、Tests 和 `.slnx`，消费当前 SDK 和 Core 0.5.0。`dotnet test GenericMcp.slnx` 不含两个示例或 Node 回归。
 
 - [Directory.Packages.props](Directory.Packages.props) 统一维护直接包版本。各项目仅声明所需包名。Core 保留独立的打包版本，不全局提升传递依赖。
 - [NuGet.Config](NuGet.Config) 在主解决方案仅启用 nuget.org。订单原型另用[专属配置](samples/OrderMcp/NuGet.Config)将 GenericMcp.Core 映射到本地候选包源。凭据留在开发机或 CI。

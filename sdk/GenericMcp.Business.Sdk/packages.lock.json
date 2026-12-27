@@ -155,16 +155,6 @@
           "Microsoft.IdentityModel.Logging": "8.25.0"
         }
       },
-      "ModelContextProtocol": {
-        "type": "Transitive",
-        "resolved": "2.5.0",
-        "contentHash": "hydlspxh+1M1DcSS0Ayag6XP2/91zi9dHvhlahilul0U1tRIsDGVHQeTappiY8+c+ICPBWha8k85nwCbKwGH7Q==",
-        "dependencies": {
-          "Microsoft.Extensions.Caching.Abstractions": "11.0.1",
-          "Microsoft.Extensions.Hosting.Abstractions": "11.0.1",
-          "ModelContextProtocol.Core": "[2.5.0]"
-        }
-      },
       "OpenTelemetry": {
         "type": "Transitive",
         "resolved": "1.21.0",
@@ -201,9 +191,9 @@
       "genericmcp.business.client": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Business.Contracts": "[1.0.0-preview.1, )",
-          "GenericMcp.Core": "[0.4.0, )",
-          "ModelContextProtocol.Core": "[2.5.0, )"
+          "GenericMcp.Business.Contracts": "[1.0.0-preview.3, )",
+          "GenericMcp.Core": "[0.5.0, )",
+          "ModelContextProtocol.Core": "[2.5.0, 2.5.0]"
         }
       },
       "genericmcp.business.contracts": {
@@ -212,8 +202,10 @@
       "genericmcp.business.hosting": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Business.Client": "[1.0.0-preview.1, )",
-          "ModelContextProtocol.AspNetCore": "[2.5.0, )",
+          "GenericMcp.Business.Client": "[1.0.0-preview.3, )",
+          "ModelContextProtocol": "[2.5.0, 2.5.0]",
+          "ModelContextProtocol.AspNetCore": "[2.5.0, 2.5.0]",
+          "ModelContextProtocol.Core": "[2.5.0, 2.5.0]",
           "OpenTelemetry.Exporter.OpenTelemetryProtocol": "[1.21.0, )",
           "OpenTelemetry.Extensions.Hosting": "[1.21.0, )"
         }
@@ -267,9 +259,20 @@
           "Microsoft.IdentityModel.Tokens": "8.25.0"
         }
       },
+      "ModelContextProtocol": {
+        "type": "CentralTransitive",
+        "requested": "[2.5.0, 2.5.0]",
+        "resolved": "2.5.0",
+        "contentHash": "hydlspxh+1M1DcSS0Ayag6XP2/91zi9dHvhlahilul0U1tRIsDGVHQeTappiY8+c+ICPBWha8k85nwCbKwGH7Q==",
+        "dependencies": {
+          "Microsoft.Extensions.Caching.Abstractions": "11.0.1",
+          "Microsoft.Extensions.Hosting.Abstractions": "11.0.1",
+          "ModelContextProtocol.Core": "[2.5.0]"
+        }
+      },
       "ModelContextProtocol.AspNetCore": {
         "type": "CentralTransitive",
-        "requested": "[2.5.0, )",
+        "requested": "[2.5.0, 2.5.0]",
         "resolved": "2.5.0",
         "contentHash": "lRyNbh5CJ4Emyr8ddaAQQKIxnclpg+troV4+HRfwTpxhbBPwKJl8jLgT3RYX4tbFkJayQyz8+Pn/ComoBwtKuA==",
         "dependencies": {
@@ -278,7 +281,7 @@
       },
       "ModelContextProtocol.Core": {
         "type": "CentralTransitive",
-        "requested": "[2.5.0, )",
+        "requested": "[2.5.0, 2.5.0]",
         "resolved": "2.5.0",
         "contentHash": "GoiMvkmhSmjaE8ZpxbVjCXvtbPV7iR8bqmNZ+GwtGA9t17MXzXv2lEsy6BW1JhivkXFAJYhJ5Ph8cd+rc11FTw==",
         "dependencies": {

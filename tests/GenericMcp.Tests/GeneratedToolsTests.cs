@@ -223,7 +223,6 @@ public class GeneratedToolsTests
         Assert.Contains(",'=SUM(1),", csv);
         var record = Assert.Single(audit.Records);
         Assert.Equal("export_orders_csv", record.ToolName);
-        Assert.Null(record.Parameters);
     }
 
     [Fact]

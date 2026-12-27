@@ -58,7 +58,7 @@ internal static class McpEndpoints
                 try
                 {
                     return await guard.RunAsync<CallToolResult>("tools/denied", principal,
-                        tool?.Name ?? "unknown", features.Extended || tool != null,
+                        features.Extended || tool != null,
                         _ => Task.FromException<CallToolResult>(new UnauthorizedAccessException(message)), ct);
                 }
                 catch (UnauthorizedAccessException)
@@ -71,7 +71,7 @@ internal static class McpEndpoints
                 var services = context.Services!;
                 var principal = await services.GetRequiredService<ICurrentPrincipalAccessor>().GetRequiredAsync(ct);
                 var guard = services.GetRequiredService<ToolGuard>();
-                return await guard.RunAsync("tools/list", principal, null, rateLimited: true, async innerCt =>
+                return await guard.RunAsync("tools/list", principal, rateLimited: true, async innerCt =>
                 {
                     var result = await next(context, innerCt);
                     var access = services.GetRequiredService<CatalogAuthorization>();

@@ -167,7 +167,7 @@ internal sealed class Lifecycle(string directory)
             a.Text("lock")==b.Text("lock") && before.Count==after.Count && before.All(p=>after.ContainsKey(p.Key)) &&
             before.Where(p=>before.Text(p.Key)!=after.Text(p.Key)).Select(p=>p.Key).SequenceEqual([domain]),"only domain changes permitted");
         var capability=task.Items("capabilities").Single();
-        Require(task.Text("specVersion")==(multi?"1.1":"1.0") && task.Text("changeClass")=="R" &&
+        Require(task.Text("specVersion")=="1.2" && task.Text("changeClass")=="R" &&
             task.Text("base")==a.Text("commit") && task.Text("service")==service && task.Text("tool")==service+"__"+tool.Text("name") &&
             capability.Count==4 && capability.Text("target")==tool.Text("target") && capability.Text("from")==tool.Text("from") &&
             capability.Text("to")=="id" && capability.Number("maxCalls")==1,"wrong task");

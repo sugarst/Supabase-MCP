@@ -12,7 +12,7 @@ public sealed class OrderReceiptTools(ICurrentPrincipalAccessor accessor, ISchem
     public async Task<string> GetOrderOperation(string operationId, CancellationToken ct = default)
     {
         var user = await accessor.GetRequiredAsync(ct);
-        return await guard.RunAsync("get_order_operation", user, null, true, async inner =>
+        return await guard.RunAsync("get_order_operation", user, true, async inner =>
         {
             if (user.IsReadOnly || adapter is not OrderWriteAdapter || operationId is not { Length: 64 } || !operationId.All(char.IsAsciiHexDigitUpper)
                 || (await schema.DescribeTableAsync("orders", inner))?.AllowWrite != true)

@@ -4,7 +4,7 @@
     "net10.0": {
       "ModelContextProtocol.Core": {
         "type": "Direct",
-        "requested": "[2.5.0, )",
+        "requested": "[2.5.0, 2.5.0]",
         "resolved": "2.5.0",
         "contentHash": "GoiMvkmhSmjaE8ZpxbVjCXvtbPV7iR8bqmNZ+GwtGA9t17MXzXv2lEsy6BW1JhivkXFAJYhJ5Ph8cd+rc11FTw==",
         "dependencies": {

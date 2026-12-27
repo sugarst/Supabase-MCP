@@ -1,0 +1,11 @@
+{
+  "business": "1.0.0-preview.3",
+  "core": "0.5.0",
+  "spec": "1.2",
+  "mcp": "2.5.0",
+  "hashes": {
+    "ModelContextProtocol": "hydlspxh+1M1DcSS0Ayag6XP2/91zi9dHvhlahilul0U1tRIsDGVHQeTappiY8+c+ICPBWha8k85nwCbKwGH7Q==",
+    "ModelContextProtocol.AspNetCore": "lRyNbh5CJ4Emyr8ddaAQQKIxnclpg+troV4+HRfwTpxhbBPwKJl8jLgT3RYX4tbFkJayQyz8+Pn/ComoBwtKuA==",
+    "ModelContextProtocol.Core": "GoiMvkmhSmjaE8ZpxbVjCXvtbPV7iR8bqmNZ+GwtGA9t17MXzXv2lEsy6BW1JhivkXFAJYhJ5Ph8cd+rc11FTw=="
+  }
+}

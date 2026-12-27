@@ -44,7 +44,7 @@ def bundle(selected):
             candidate.update(commit="a"*40, image="registry.invalid/test@sha256:"+"a"*64)
             candidate["files"][name+".Domain.dll"] = "sha256:"+"b"*64
             files[unit+".b.json"] = candidate
-            task = dict(specVersion="1.0", taskId="R1", service=unit, tool=tool, base=base["commit"],
+            task = dict(specVersion="1.2", taskId="R1", service=unit, tool=tool, base=base["commit"],
                         changeClass="R", snapshot=snap, allowedFiles=[name+".Domain/Policy.cs"],
                         capabilities=[{"from":arg, "to":"id", "target":lookup, "maxCalls":1}])
             files["task.json"] = task

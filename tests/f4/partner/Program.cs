@@ -9,9 +9,9 @@ WorkloadHost.Run<PartnerTools>(WebApplication.CreateBuilder(args), PartnerTools.
 internal sealed class PartnerTools(ReadDispatch dispatch)
 {
     internal static readonly ReadBinding Order = new("order_seen", "orderId", "get_orders",
-        read => new Visibility(read, "order_visible"), answer => answer.Result is "order_visible" or "not_visible");
+        read => new Visibility(read, _ => Partner_order_seen.Domain.OrderPolicy.Select()), answer => answer.Result is "order_visible" or "not_visible");
     internal static readonly ReadBinding Stock = new("stock_seen", "itemId", "get_stock_items",
-        read => new Visibility(read, "stock_visible"), answer => answer.Result is "stock_visible" or "not_visible");
+        read => new Visibility(read, _ => Partner_stock_seen.Domain.StockPolicy.Select()), answer => answer.Result is "stock_visible" or "not_visible");
     internal static readonly ReadSuite Suite = new("partner", "partner.check", Order, Stock);
 
     [McpServerTool(Name = "order_seen", ReadOnly = true), Description("Check order visibility.")]

@@ -131,7 +131,6 @@ internal static class TableToolsEmitter
         sb.Append("        return await guard.RunAsync(\n");
         sb.Append("            toolName: \"list_").Append(plan.TableName).Append("\",\n");
         sb.Append("            principal,\n");
-        sb.Append("            parameters: $\"limit={limit}, offset={offset}\",\n");
         sb.Append("            rateLimited: true,\n");
         sb.Append("            action: async innerCt =>\n");
         sb.Append("            {\n");
@@ -184,8 +183,6 @@ internal static class TableToolsEmitter
         sb.Append("        return await guard.RunAsync(\n");
         sb.Append("            toolName: \"get_").Append(plan.TableName).Append("\",\n");
         sb.Append("            principal,\n");
-        sb.Append("            parameters: $\"").Append(primaryKey.ParamName).Append("={")
-          .Append(primaryKey.ParamName).Append("}\",\n");
         sb.Append("            rateLimited: true,\n");
         sb.Append("            action: async innerCt =>\n");
         sb.Append("            {\n");
@@ -220,7 +217,6 @@ internal static class TableToolsEmitter
         sb.Append("        return await guard.RunAsync(\n");
         sb.Append("            toolName: \"count_").Append(plan.TableName).Append("\",\n");
         sb.Append("            principal,\n");
-        sb.Append("            parameters: null,\n");
         sb.Append("            rateLimited: true,\n");
         sb.Append("            action: async innerCt =>\n");
         sb.Append("            {\n");
@@ -257,7 +253,6 @@ internal static class TableToolsEmitter
         sb.Append("        return await guard.RunAsync(\n");
         sb.Append("            toolName: \"export_").Append(plan.TableName).Append("_csv\",\n");
         sb.Append("            principal,\n");
-        sb.Append("            parameters: $\"limit={limit}\",\n");
         sb.Append("            rateLimited: true,\n");
         sb.Append("            action: async innerCt =>\n");
         sb.Append("            {\n");

@@ -1,5 +1,7 @@
 # 业务 MCP 独立模板项目技术方案
 
+> 本文记录 C1 之前的方案与验证。新项目请按[当前模板说明](../templates/README.md)使用 preview.3 和任务规范 1.2。旧模板与历史预览兼容脚本已退出，旧版本结果仅供追溯。
+
 **修订稿 v1.1 · 模板实现与发布验收分开记录**
 适用对象为平台、SDK、模板维护、业务开发、测试与发布团队。
 
@@ -34,7 +36,7 @@
 
 | 基线证据 | 已有能力及对方案的约束 |
 |---|---|
-| [原模板打包项目](https://github.com/sugarst/Supabase-MCP/blob/7933420/sdk/GenericMcp.Business.Templates/GenericMcp.Business.Templates.csproj) 与 [兼容模板定义](../templates/content/legacy-inventory/.template.config/template.json) | 基线从 `samples/InventoryMcp` 读取项目、源码和配置，再合并规范文件。原命令替换 `InventoryMcp` 和 `inventory`，保留库存工具、字段、返回值和测试 |
+| [原模板打包项目](https://github.com/sugarst/Supabase-MCP/blob/7933420/sdk/GenericMcp.Business.Templates/GenericMcp.Business.Templates.csproj) 与 [兼容模板定义](https://github.com/sugarst/Supabase-MCP/blob/0020a08621229d6687fc116809a7e40421748a86/templates/content/legacy-inventory/.template.config/template.json) | 基线从 `samples/InventoryMcp` 读取项目、源码和配置，再合并规范文件。原命令替换 `InventoryMcp` 和 `inventory`，保留库存工具、字段、返回值和测试 |
 | [库存解决方案](../samples/InventoryMcp/InventoryMcp.slnx) 与 [宿主入口](../samples/InventoryMcp/InventoryMcp.Host/Program.cs) | 已有 Domain、Host、Tests 三项目布局。沿用 `WorkloadHost`、`BusinessExecution` 和单次读取接口，保留统一宿主治理 |
 | [单工具验证器](../sdk/GenericMcp.Business.Cli/Program.cs) | 从已提交的干净 Git 仓导出源码，在根目录查找唯一 `*.slnx`，按文件名推导项目名、允许路径和 `net10.0` 领域程序集位置。不能任意将项目搬进 `src/` 或 `tests/` |
 | [双工具验证器](../sdk/GenericMcp.Business.Cli/Suite.cs) 与 [共享宿主](../sdk/GenericMcp.Business.Hosting/ReadSuite.cs) | 1.1 规则验证要求两个工具、两个不同的 UUID 字段、独立领域程序集和指定包版本。仅让宿主注册两个工具不足以通过规则验收 |

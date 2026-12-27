@@ -28,7 +28,7 @@ internal sealed class PostgresAuditSink : IDurableAuditSink, IWorkloadAuditSink,
         AppendAsync("generic", record, ct);
 
     public Task RecordWorkloadAsync(string service, string tool, ReadAuditResult value, CancellationToken ct) =>
-        AppendAsync(service, new AuditRecord(tool, value.ActorRef, null, null, value.Outcome == "ok",
+        AppendAsync(service, new AuditRecord(tool, value.ActorRef, null, value.Outcome == "ok",
             value.DurationMs, value.Outcome, DateTimeOffset.UtcNow)
         {
             CallId = value.CallId, TraceId = value.TraceId, SpanId = value.SpanId, Issuer = service

@@ -1,5 +1,6 @@
 # Copy only consumer inputs and candidate packages to an unrelated directory.
 # No inherited MSBuild files, project checkout or credentials required.
+param([string]$Feed = "$PSScriptRoot/../../artifacts/phase2/feed")
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = (Resolve-Path "$PSScriptRoot/../..").Path
@@ -10,7 +11,7 @@ try {
     $env:MCP_BUSINESS_FEED = "$box/packages"
     $env:MCP_CATALOG_OUTPUT = "$box/evidence"
     New-Item -ItemType Directory -Path $env:MCP_BUSINESS_FEED,$env:MCP_CATALOG_OUTPUT | Out-Null
-    Copy-Item "$root/artifacts/phase2/feed/*.nupkg" $env:MCP_BUSINESS_FEED
+    Copy-Item "$Feed/*.nupkg" $env:MCP_BUSINESS_FEED
     foreach ($s in 'InventoryMcp','OrderMcp') {
         $source = "$root/samples/$s"
         $dest = "$box/$s"

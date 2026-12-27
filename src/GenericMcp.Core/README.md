@@ -1,6 +1,6 @@
 # GenericMcp.Core
 
-当前包版本为 **0.4.0** (Apache-2.0)。供通用 Host 和独立定开服务复用身份验证、工具守卫、限流、审计契约、确认令牌和数据访问抽象。订单服务通过 NuGet 消费本包，只调用受限的通用工具，不直接访问业务库。
+当前包版本为 **0.5.0** (Apache-2.0)。供通用 Host 和独立定开服务复用身份验证、工具守卫、限流、审计契约、确认令牌和数据访问抽象。订单服务通过 NuGet 消费本包，只调用受限的通用工具，不直接访问业务库。
 
 ## 提供的公共 API
 
@@ -48,13 +48,12 @@ public async Task<string> MyTool(string arg, CancellationToken ct = default) =>
     await guard.RunAsync(
         toolName: "my_tool",
         principal: await principalAccessor.GetRequiredAsync(ct),
-        parameters: null,
         rateLimited: true,
         action: innerCt => DoWorkAsync(arg, innerCt),
         ct);
 ```
 
-0.3.0 起，守卫保留 `parameters` 入参以兼容旧代码，但不会将其传给审计接收端。`ConfirmationId` 保存 SHA-256 摘要。使用 `IDurableAuditSink` 时，带确认值的操作先写 `intent`，失败则阻止执行。结果投递失败会增加 `mcp.audit.failures` 并记录诊断信息，不改变业务返回值。需独立核对未闭合意图。自定义接收端必须对身份字段脱敏，禁止直接序列化整个 `AuditRecord`。
+0.5.0 移除守卫的 `parameters` 入参、`AuditRecord.Parameters` 和摘要辅助方法。使用新包需重新编译，禁止向审计传入原始参数。`ConfirmationId` 保存 SHA-256 摘要。使用 `IDurableAuditSink` 时，带确认值的操作先写 `intent`，失败则阻止执行。结果投递失败会增加 `mcp.audit.failures` 并记录诊断信息，不改变业务返回值。需独立核对未闭合意图。自定义接收端必须对身份字段脱敏，禁止直接序列化整个 `AuditRecord`。
 
 宿主可选择订阅名称同为 `GenericMcp.Core` 的 ActivitySource 与 Meter。工具 span 为 `mcp.tool`，耗时直方图 `mcp.tool.duration` 使用毫秒及 tool、outcome 两个维度。另有 `mcp.audit.failures` 计数器。OpenTelemetry 导出器、HTTP 监听、数据库审计实现和工具角色判定由宿主提供。
 

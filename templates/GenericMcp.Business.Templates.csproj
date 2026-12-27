@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <Version>1.0.0-preview.2</Version>
+    <Version>1.0.0-preview.3</Version>
     <Description>Independent read-only business MCP project templates for .NET 10</Description>
     <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
     <PackageType>Template</PackageType>
@@ -21,7 +21,8 @@
     <None Include="content/single/**/*" Exclude="$(ExcludedContent)" PackagePath="content/single/" />
     <None Include="content/isolated/**/*" Exclude="$(ExcludedContent)" PackagePath="content/isolated/" />
     <None Include="content/dual/**/*" Exclude="$(ExcludedContent)" PackagePath="content/dual/" />
-    <None Include="content/legacy-inventory/**/*" Exclude="$(ExcludedContent)" PackagePath="content/legacy-inventory/" />
+    <None Include="tests/McpPackages.psm1;tests/Release.json" Pack="true"
+          PackagePath="content/single/eng/;content/dual/eng/;content/isolated/eng/" />
     <!-- Only ship known source and configuration files, including required dotfiles. -->
     <None Update="content/*/*.slnx;content/*/*/*.cs;content/*/*/*.csproj;
                   content/*/Directory.Build.props;content/*/Directory.Build.targets;content/*/Directory.Packages.props;content/*/NuGet.Config;

@@ -49,9 +49,9 @@ public class ToolGuardTests
         using var limiter = CreateLimiter(1);
         var guard = new ToolGuard(new CollectingAuditSink(), limiter);
         var ct = TestContext.Current.CancellationToken;
-        await guard.RunAsync("metric_probe", null, "private", true, _ => Task.FromResult("secret"), ct);
+        await guard.RunAsync("metric_probe", null, true, _ => Task.FromResult("secret"), ct);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            guard.RunAsync("metric_probe", null, "private", true, _ => Task.FromResult("secret"), ct));
+            guard.RunAsync("metric_probe", null, true, _ => Task.FromResult("secret"), ct));
         Assert.Equal(["tool=metric_probe,outcome=ok", "tool=metric_probe,outcome=rate_limited"], events.ToArray());
     }
 
@@ -65,7 +65,6 @@ public class ToolGuardTests
         var result = await guard.RunAsync(
             "run_sql",
             principal: null,
-            parameters: "select 1",
             rateLimited: false,
             action: _ => Task.FromResult("ok"),
             ct: TestContext.Current.CancellationToken);
@@ -75,7 +74,6 @@ public class ToolGuardTests
         var record = Assert.Single(sink.Records);
         Assert.True(record.Success);
         Assert.Equal("run_sql", record.ToolName);
-        Assert.Null(record.Parameters);
         Assert.Null(record.Error);
     }
 
@@ -89,7 +87,7 @@ public class ToolGuardTests
         Func<CancellationToken, Task<string>> boom = _ => throw new InvalidOperationException("boom");
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            guard.RunAsync("run_sql", principal: null, parameters: "select 1", rateLimited: false, action: boom,
+            guard.RunAsync("run_sql", principal: null, rateLimited: false, action: boom,
                 ct: TestContext.Current.CancellationToken));
 
         var record = Assert.Single(sink.Records);
@@ -106,11 +104,11 @@ public class ToolGuardTests
         var ct = TestContext.Current.CancellationToken;
 
         // 第一次通过
-        await guard.RunAsync("run_sql", null, "select 1", rateLimited: true, _ => Task.FromResult("ok"), ct);
+        await guard.RunAsync("run_sql", null, rateLimited: true, _ => Task.FromResult("ok"), ct);
 
         // 第二次应被限流
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            guard.RunAsync("run_sql", null, "select 1", rateLimited: true, _ => Task.FromResult("ok"), ct));
+            guard.RunAsync("run_sql", null, rateLimited: true, _ => Task.FromResult("ok"), ct));
 
         Assert.Contains("频繁", ex.Message, StringComparison.Ordinal);
         Assert.Equal(2, sink.Records.Count);
@@ -131,7 +129,6 @@ public class ToolGuardTests
         var running = guard.RunAsync(
             "run_sql",
             null,
-            "select 1",
             rateLimited: true,
             action: async actionCt =>
             {
@@ -144,7 +141,7 @@ public class ToolGuardTests
         {
             // 并发已满，第二次应立即被拒
             await Assert.ThrowsAsync<InvalidOperationException>(() =>
-                guard.RunAsync("run_sql", null, "select 2", rateLimited: true, _ => Task.FromResult("ok"), ct));
+                guard.RunAsync("run_sql", null, rateLimited: true, _ => Task.FromResult("ok"), ct));
         }
         finally
         {
@@ -163,7 +160,7 @@ public class ToolGuardTests
 
         for (var i = 0; i < 5; i++)
         {
-            await guard.RunAsync("run_sql", null, "select 1", rateLimited: true, _ => Task.FromResult("ok"), ct);
+            await guard.RunAsync("run_sql", null, rateLimited: true, _ => Task.FromResult("ok"), ct);
         }
 
         Assert.Equal(5, sink.Records.Count);
@@ -171,24 +168,11 @@ public class ToolGuardTests
     }
 
     [Fact]
-    public void Summarize_TruncatesLongParameters()
+    public void AuditContractDoesNotAcceptParameters()
     {
-        var summary = AuditRecord.Summarize(new string('x', 500));
-
-        Assert.True(summary.Length <= AuditRecord.MaxParameterLength + 1);
-        Assert.EndsWith("…", summary, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void Summarize_NormalizesNewlines()
-    {
-        Assert.Equal("select 1 from t", AuditRecord.Summarize("select 1\nfrom t"));
-    }
-
-    [Fact]
-    public void Summarize_ReturnsEmptyForNull()
-    {
-        Assert.Equal(string.Empty, AuditRecord.Summarize(null));
+        Assert.Null(typeof(AuditRecord).GetProperty("Parameters"));
+        Assert.DoesNotContain(typeof(ToolGuard).GetMethods().SelectMany(m => m.GetParameters()),
+            parameter => parameter.Name == "parameters");
     }
 
     [Fact]

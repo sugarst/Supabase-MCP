@@ -82,7 +82,7 @@ public class BoundaryTests
     public async Task AuditSendsOnlyAllowlistedFields(bool success, bool legacy)
     {
         var key = RandomKey();
-        var record = new AuditRecord("check_order", "private-actor", "private-tenant", "private-params",
+        var record = new AuditRecord("check_order", "private-actor", "private-tenant",
             success, 10, success ? null : "denied", DateTimeOffset.UtcNow)
             { TraceId = new string('a', 32), SpanId = new string('b', 16) };
         using var handler = new Handler(async (request, ct) =>

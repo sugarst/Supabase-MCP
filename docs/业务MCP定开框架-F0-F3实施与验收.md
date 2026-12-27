@@ -1,5 +1,7 @@
 # 业务 MCP 定开框架 F0～F3 实施与验收
 
+> 本文记录 C1 之前的方案与验证。新项目请按[当前模板说明](../templates/README.md)使用 preview.3 和任务规范 1.2。旧模板与历史预览兼容脚本已退出，旧版本结果仅供追溯。
+
 对应[技术方案 v1.1](业务MCP定开框架与NuGet契约化改造技术方案-v1.1.md)。基线为 main 的 `48fdc81eec51cd62ee6c36ab614efef7ba8cb4c7`。以下结果区分自动化检查、隔离环境联调和正式准入。
 
 跨 AI、空仓接入退出及多工具权限隔离的后续结论见 [F4 实施与验收](业务MCP定开框架-F4实施与验收.md)。下表保留 F0～F3 截止时的判定。
@@ -75,7 +77,7 @@ dotnet restore
 dotnet test -c Release --no-restore
 ```
 
-审核后提交初始仓库及包锁。按模板中的 `SPEC.md`、[任务 Schema](../templates/content/legacy-inventory/task.schema.json) 和 [报告 Schema](../templates/content/legacy-inventory/result.schema.json) 派发任务。模板中必须能读到 `spec.lock.json` 和 `capabilities.lock.json`。用已批准业务基线的完整 Git 提交和原始 SDK 输出字节的 SHA-256 填写外部任务文件。这里的原始字节摘要与 F0 规范化快照摘要分别计算。
+审核后提交初始仓库及包锁。按模板中的 `SPEC.md`、[任务 Schema](https://github.com/sugarst/Supabase-MCP/blob/0020a08621229d6687fc116809a7e40421748a86/templates/content/legacy-inventory/task.schema.json) 和 [报告 Schema](https://github.com/sugarst/Supabase-MCP/blob/0020a08621229d6687fc116809a7e40421748a86/templates/content/legacy-inventory/result.schema.json) 派发任务。模板中必须能读到 `spec.lock.json` 和 `capabilities.lock.json`。用已批准业务基线的完整 Git 提交和原始 SDK 输出字节的 SHA-256 填写外部任务文件。这里的原始字节摘要与 F0 规范化快照摘要分别计算。
 
 在干净的独立业务仓根执行 `& "$HOME/mcp-tools/mcpbiz" verify --task $approvedTask --format json`。退出码 0 表示通过，2 表示违反边界或测试失败，3 表示能力或任务不支持，4 表示未取得完整证据。后三者均禁止发版。检查器从 Git 提交导出源码，先排除新增测试运行冻结验收，再单独运行补充测试。外部系统应固定验证器和任务版本，禁止用业务仓自报的结果放行。
 
@@ -199,7 +201,7 @@ r1 用于建立受治理前序记录，双服务从 r2 部署。两版 Generic �
 
 ### B12 · 首版预览包兼容性
 
-[兼容性脚本](../tests/phase2/Test-PreviewCompatibility.ps1) 在独立目录从 `3b5d7d2` 重建首批 Contracts、Client、Hosting。用 .NET SDK 的 RunPackageValidation 对实际候选 nupkg 和各自基线逐一检查，确认三份 ApiCompat 执行回执。初次仅调用目标但未提供输入，已弃用该轮结果。
+[兼容性脚本](https://github.com/sugarst/Supabase-MCP/blob/0020a08621229d6687fc116809a7e40421748a86/tests/phase2/Test-PreviewCompatibility.ps1) 在独立目录从 `3b5d7d2` 重建首批 Contracts、Client、Hosting。用 .NET SDK 的 RunPackageValidation 对实际候选 nupkg 和各自基线逐一检查，确认三份 ApiCompat 执行回执。初次仅调用目标但未提供输入，已弃用该轮结果。
 
 | F1 代码 | 订单 | 库存 | F0 冻结输出 |
 | --- | --- | --- | --- |

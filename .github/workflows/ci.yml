@@ -40,6 +40,7 @@ jobs:
       - name: Check migration inventory and compare file-based tools on synthetic inputs
         shell: pwsh
         run: |
+          ./tests/architecture/Test-Architecture.ps1
           ./tests/migration/Test-Baseline.ps1
           ./tests/migration/Test-Retirement.ps1
           ./tests/migration/Test-Tools.ps1 -Python python3
@@ -74,11 +75,11 @@ jobs:
           python3 tools/licenses.py > "$RUNNER_TEMP/legacy-licenses.csv"
           cmp "$RUNNER_TEMP/legacy-licenses.csv" "$RUNNER_TEMP/licenses.csv"
           diff -u third-party.csv "$RUNNER_TEMP/licenses.csv"
-      - name: Build the isolated multi-tool consumer from the opt-in hosting package
+      - name: Verify independent templates and multi-tool consumers
         shell: pwsh
         run: |
-          dotnet pack sdk/GenericMcp.Business.Hosting -c Release --no-restore -p:MultiReadPreview=true -o artifacts/phase2/feed
           ./templates/tests/Test-Templates.ps1 -Feed artifacts/phase2/feed -HostLock src/GenericMcp.Host/packages.lock.json
+          ./tests/architecture/Test-Architecture.ps1 -Feed artifacts/phase2/feed -PublishedHost artifacts/stock-generic
           $output = $env:MCP_CATALOG_OUTPUT
           $box = Join-Path $env:RUNNER_TEMP ("partner-"+[guid]::NewGuid())
           ./tests/f4/Test-Partner.ps1 -Feed artifacts/phase2/feed -Box $box

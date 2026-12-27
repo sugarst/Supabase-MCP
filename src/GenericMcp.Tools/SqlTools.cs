@@ -34,7 +34,6 @@ public sealed class SqlTools(
         return await guard.RunAsync(
             toolName: "run_sql",
             principal,
-            parameters: $"length={sql.Length}",
             rateLimited: true,
             action: innerCt => executor.ExecuteReadOnlyAsync(sql, principal, innerCt),
             ct);

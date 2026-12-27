@@ -4,9 +4,9 @@
     "net10.0": {
       "GenericMcp.Business.Analyzers": {
         "type": "Direct",
-        "requested": "[1.0.0-preview.1, 1.0.0-preview.1]",
-        "resolved": "1.0.0-preview.1",
-        "contentHash": "8hIFP+OquQKlhyt6JBSAYkiYYdSZZZvsLkSoBO66UlztgwFbdxLc5hM9HmTH4BeTpl1WLw9NptFzRG/f3VmpQQ=="
+        "requested": "[1.0.0-preview.3, 1.0.0-preview.3]",
+        "resolved": "1.0.0-preview.3",
+        "contentHash": "pbaW8aF9YAAqiEvBWvjnm+oQhFZw+ghHXcJP9gEV8825bNvIHMANvSy7B39s8VbCsy5SETkVWclU9s4e1xS9Jw=="
       }
     }
   }

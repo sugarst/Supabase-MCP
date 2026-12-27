@@ -22,7 +22,7 @@ class Bundles(unittest.TestCase):
                       files={"Example.Host.dll":"sha256:"+"1"*64, "Example.Domain.dll":"sha256:"+"2"*64})
         self.b = dict(self.a, image="registry.invalid/approved/app@sha256:"+"d"*64, commit="b"*40,
                       files={**self.a["files"], "Example.Domain.dll":"sha256:"+"3"*64})
-        self.task = dict(specVersion="1.0", taskId="EX-1", changeClass="R", base=self.a["commit"],
+        self.task = dict(specVersion="1.2", taskId="EX-1", changeClass="R", base=self.a["commit"],
                          service="example", tool="example__check", allowedFiles=["Example.Domain/Policy.cs"],
                          capabilities=[{"from":"sku","to":"id","target":"get_stock_items","maxCalls":1}])
         self.result = dict(status="PASS", code=0, taskId="EX-1", commit=self.b["commit"],
@@ -73,7 +73,7 @@ class Bundles(unittest.TestCase):
         del self.sdk["tools"][0]["inputSchema"]["properties"]["units"]
         del self.sdk["samples"]["check"]["arguments"]["units"]
         self.case["rule"]["tool"] = "example__check"
-        self.task.update(specVersion="1.1", allowedFiles=["Example_check.Domain/Policy.cs"])
+        self.task.update(allowedFiles=["Example_check.Domain/Policy.cs"])
         self.result["changes"] = self.task["allowedFiles"].copy()
         for proof in (self.a, self.b):
             files = proof["files"]
@@ -95,7 +95,8 @@ class Bundles(unittest.TestCase):
 
     def test_dual_rejects_peer_and_downgrade(self):
         self.dual()
-        cases = [(self.task, "specVersion", "1.0"), (self.task, "tool", "example__other"),
+        cases = [(self.task, "specVersion", "1.0"), (self.task, "specVersion", "1.1"),
+                 (self.task, "tool", "example__other"),
                  (self.case["rule"], "tool", "example__other"), (self.case["rule"], "tool", "other__check"),
                  (self.task, "allowedFiles", self.result["changes"] + ["Example_other.Domain/Policy.cs"]),
                  (self.result, "changes", ["Example_other.Domain/Policy.cs"]),

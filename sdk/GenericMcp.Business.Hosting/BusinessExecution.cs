@@ -48,7 +48,7 @@ public sealed class BusinessExecution(IHttpContextAccessor http, SingleReadClien
     {
         if (http.HttpContext?.Items[typeof(AuthenticatedPrincipal)] is not AuthenticatedPrincipal user)
             throw new UnauthorizedAccessException();
-        return guard.RunAsync(policy.Tool, user, null, true, async token =>
+        return guard.RunAsync(policy.Tool, user, true, async token =>
         {
             if (id == Guid.Empty) throw new ArgumentException("Missing resource identifier.");
             var context = new Context(Activity.Current?.TraceId.ToString() ?? throw new InvalidOperationException("Missing trace."));

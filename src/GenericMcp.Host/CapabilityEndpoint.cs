@@ -125,7 +125,7 @@ internal static class CapabilityEndpoint
         Capabilities result;
         try
         {
-            result = await guard.RunAsync("internal/capabilities", principal, null, true, innerCt =>
+            result = await guard.RunAsync("internal/capabilities", principal, true, innerCt =>
             {
                 access.Restrict(input, principal);
                 return access.CapabilitiesAsync(principal, innerCt);

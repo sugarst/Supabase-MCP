@@ -133,7 +133,7 @@ def rule(case, a, b, task, raw, result, domain):
     require(a["files"].keys() == b["files"].keys() and
             [k for k in a["files"] if a["files"][k] != b["files"][k]] == [domain],
             "only the domain assembly may change")
-    require(task["specVersion"] == ("1.1" if multi else "1.0") and task["changeClass"] == "R" and task["base"] == a["commit"]
+    require(task["specVersion"] == "1.2" and task["changeClass"] == "R" and task["base"] == a["commit"]
             and task["service"] == case["service"] and task["tool"] == case["service"] + "__" + tool["name"]
             and task["capabilities"] == [{"target": tool["target"], "from": tool["from"], "to": "id", "maxCalls": 1}]
             and type(task["capabilities"][0]["maxCalls"]) is int, "wrong task or lookup")

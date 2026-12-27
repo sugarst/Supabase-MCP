@@ -7,8 +7,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $Feed = (Resolve-Path -LiteralPath $Feed).Path
+Import-Module "$PSScriptRoot/McpPackages.psm1" -Force -Scope Local
+$release = Get-McpRelease
 $expected = (Get-Content -LiteralPath $HostLock -Raw | ConvertFrom-Json -AsHashtable).dependencies.'net10.0'
-$package = Join-Path $Feed 'GenericMcp.Business.Templates.1.0.0-preview.2.nupkg'
+$package = Join-Path $Feed "GenericMcp.Business.Templates.$($release.business).nupkg"
 $box = [IO.Directory]::CreateTempSubdirectory('mcp-templates-').FullName
 $prior = @{}
 foreach ($key in 'DOTNET_CLI_HOME','MCP_BUSINESS_FEED','MCP_CATALOG_OUTPUT','NUGET_PACKAGES','MCP_FIXTURE_SCORE_FIVE') {
@@ -49,7 +51,7 @@ function Test-Rule([string]$Project, $Profile, [bool]$Dual) {
     git add -- .
     git commit -qm baseline
     $task = @{
-        specVersion = if ($Dual) { '1.1' } else { '1.0' }
+        specVersion = '1.2'
         taskId = 'template-test'
         changeClass = 'R'
         base = (git rev-parse HEAD)
@@ -102,13 +104,19 @@ function Test-Consumer([string]$Project, [string]$Service, [int]$Count, [bool]$D
         $env:MCP_FIXTURE_SCORE_FIVE = $vector | ConvertTo-Json -Compress
         dotnet restore $solution
         dotnet restore $solution --locked-mode
-        $hosting = if ($Count -eq 2) { '1.0.0-preview.2' } else { '1.0.0-preview.1' }
+        $hosting = $release.business
         foreach ($entry in $projects | Where-Object Path -NotLike '*.Domain.csproj') {
             Test-ResolvedPackages (Join-Path (Split-Path $entry.Path) 'packages.lock.json') $hosting
         }
         dotnet build $solution -c Release --no-restore -warnaserror
         dotnet test $solution -c Release --no-build --no-restore
         dotnet publish "$Project.Host/$Project.Host.csproj" -c Release --no-restore -o publish -p:UseAppHost=false
+        Assert-McpConsumer $Project
+        foreach ($policy in 'McpPackages.psm1','Release.json') {
+            if ((Get-FileHash "eng/$policy").Hash -ne (Get-FileHash "$PSScriptRoot/$policy").Hash) {
+                throw "Modified package policy $policy"
+            }
+        }
         if (!(Test-Path "publish/$Project.Host.dll") -or
             (Get-ChildItem publish -Recurse | Where-Object Name -Match 'LocalHost|\.Tests\.|fixtures|records\.json')) {
             throw 'Unexpected production payload'
@@ -118,6 +126,7 @@ function Test-Consumer([string]$Project, [string]$Service, [int]$Count, [bool]$D
     } finally { Pop-Location }
 }
 
+Copy-Item "$PSScriptRoot/../content/common/global.json" $box
 Push-Location $box
 try {
     $env:DOTNET_CLI_HOME = $box
@@ -128,14 +137,19 @@ try {
     $zip = [IO.Compression.ZipFile]::OpenRead($package)
     try {
         $paths = $zip.Entries.FullName
-        if (@($paths -match '/\.template\.config/template\.json$').Count -ne 4 -or
-            @($paths -match '\.slnx$').Count -ne 4 -or
+        if (@($paths -match '/\.template\.config/template\.json$').Count -ne 3 -or
+            @($paths -match '\.slnx$').Count -ne 3 -or
             ($paths -match '/(obj|bin|TestResults|\.git)/|\.sln$|packages\.lock\.json$|\.dll$|\.Local\.json$|\.secret\.yaml$')) {
             throw 'Invalid package layout'
         }
     } finally { $zip.Dispose() }
     dotnet new install $package
-    dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.2 --tool-path "$box/tools" --source $Feed
+    $PSNativeCommandUseErrorActionPreference = $false
+    $null = dotnet new genericmcp-business -n Retired --service retired --dry-run --no-update-check 2>&1
+    $oldCode = $LASTEXITCODE
+    $PSNativeCommandUseErrorActionPreference = $true
+    if (!$oldCode) { throw 'Retired template still installed' }
+    dotnet tool install GenericMcp.Business.Cli --version $release.business --tool-path "$box/tools" --source $Feed
     dotnet new mcpbiz -n Minimal --service minimal --local-dev false --docker false --no-update-check
     dotnet new mcpbiz -n Approval --service orderaudit --tool check_order --key orderId --target get_orders --ci github --no-update-check
     dotnet new mcpbiz-dual -n Pair --service pair --tool1 check_order --key1 orderId --target1 get_orders --tool2 rate_item --target2 get_stock_items --key2 itemId --no-update-check
@@ -153,6 +167,17 @@ try {
     if (!$code -or !($rejection -match 'Invalid MCP parameter')) { throw "Unexpected invalid input result: $rejection" }
     Write-Output 'PASS invalid parameter rejection'
     Test-Consumer Minimal minimal 1 $false $false $false
+    # Use the actual generated props with no network access. NU1013 specifically rejects VersionOverride.
+    $probe = New-Item -ItemType Directory "$box/override"
+    Copy-Item Minimal/Directory.Packages.props $probe.FullName
+    '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="ModelContextProtocol" VersionOverride="2.5.1" /></ItemGroup></Project>' |
+        Set-Content "$probe/Override.csproj"
+    $PSNativeCommandUseErrorActionPreference = $false
+    $rejection = dotnet restore "$probe/Override.csproj" --source $probe.FullName -v:q 2>&1
+    $code = $LASTEXITCODE
+    $PSNativeCommandUseErrorActionPreference = $true
+    if (!$code -or !($rejection -match 'NU1013')) { throw "Unexpected override result: $rejection" }
+    Write-Output 'PASS MCP VersionOverride rejection'
     Test-Consumer Approval orderaudit 1 $true $true $true
     Test-Consumer Pair pair 2 $true $true $false
     Test-Consumer Route depotunit1 1 $true $true $false

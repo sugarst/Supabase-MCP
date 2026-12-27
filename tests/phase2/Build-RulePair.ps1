@@ -1,5 +1,5 @@
 # Lab-only. Publish two isolated Order consumers. Do not touch any platform project.
-param([Parameter(Mandatory)][string]$Destination)
+param([Parameter(Mandatory)][string]$Destination, [string]$Feed = "$PSScriptRoot/../../artifacts/phase2/feed")
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 $root=(Resolve-Path "$PSScriptRoot/../..").Path
@@ -8,7 +8,7 @@ $box=(New-Item -ItemType Directory -Path $Destination).FullName
 $before=$env:MCP_CATALOG_OUTPUT
 $previous=$env:MCP_BUSINESS_FEED
 try {
-    $env:MCP_BUSINESS_FEED="$root/artifacts/phase2/feed"
+    $env:MCP_BUSINESS_FEED=(Resolve-Path $Feed).Path
     $sample="$root/samples/OrderMcp"
     $source=(New-Item -ItemType Directory -Path "$box/source").FullName
     Copy-Item "$sample/*.props","$sample/*.targets","$sample/*.slnx","$sample/NuGet.Config" $source

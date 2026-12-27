@@ -55,7 +55,6 @@ public sealed class OrdersTools(
         return await guard.RunAsync(
             toolName: "list_orders",
             principal,
-            parameters: $"limit={limit}, offset={offset}",
             rateLimited: true,
             action: async innerCt =>
             {
@@ -110,7 +109,6 @@ public sealed class OrdersTools(
         return await guard.RunAsync(
             toolName: "count_orders",
             principal,
-            parameters: null,
             rateLimited: true,
             action: async innerCt =>
             {
@@ -133,7 +131,6 @@ public sealed class OrdersTools(
         return await guard.RunAsync(
             toolName: "get_orders",
             principal,
-            parameters: $"id={id}",
             rateLimited: true,
             action: async innerCt =>
             {
@@ -169,7 +166,6 @@ public sealed class OrdersTools(
         return await guard.RunAsync(
             toolName: "export_orders_csv",
             principal,
-            parameters: $"limit={limit}",
             rateLimited: true,
             action: async innerCt =>
             {
