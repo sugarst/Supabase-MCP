@@ -8,10 +8,20 @@ using Microsoft.AspNetCore.WebUtilities;
 
 internal sealed record Ticket(string Access, string Refresh, DateTimeOffset Until);
 
-internal sealed class Login(HttpClient http, ClientPolicy policy)
+internal sealed class Login(HttpClient http, ClientPolicy policy, string issuer)
 {
-    private const string Realm = "/realms/mcp-pilot";
-    private const string Endpoint = Realm + "/protocol/openid-connect";
+    private readonly Uri authority = ValidateIssuer(issuer);
+    private string Endpoint => issuer + "/protocol/openid-connect";
+
+    private static Uri ValidateIssuer(string value)
+    {
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var url) || url.Scheme != "https" ||
+            url.HostNameType != UriHostNameType.Dns || url.Port == 0 || !url.IsWellFormedOriginalString() ||
+            value != "https://" + url.Authority + url.AbsolutePath ||
+            !Regex.IsMatch(url.AbsolutePath, @"\A/realms/[A-Za-z0-9_-]{1,128}\z"))
+            throw new Rejected(400);
+        return url;
+    }
     private const string Redirect = "http://127.0.0.1:18763/callback";
     private readonly string origin = http.BaseAddress!.GetLeftPart(UriPartial.Authority);
     public ClientPolicy Policy => policy;
@@ -30,7 +40,6 @@ internal sealed class Login(HttpClient http, ClientPolicy policy)
         static bool Has(JsonElement doc, string key, string value) =>
             doc.GetProperty(key).EnumerateArray().Any(v => v.GetString() == value);
 
-        var issuer = origin + Realm;
         var scopes = policy.Scopes.AsEnumerable();
         {
             const string path = "/.well-known/oauth-protected-resource/mcp";
@@ -53,14 +62,16 @@ internal sealed class Login(HttpClient http, ClientPolicy policy)
                 scopes.Any(s => s != "openid" && !Has(doc, "scopes_supported", s))) throw new Rejected(502);
         }
 
-        string[] paths = ["/.well-known/oauth-authorization-server" + Realm,
-            "/.well-known/openid-configuration" + Realm, Realm + "/.well-known/openid-configuration"];
+        var identityOrigin = authority.GetLeftPart(UriPartial.Authority);
+        string[] paths = [identityOrigin + "/.well-known/oauth-authorization-server" + authority.AbsolutePath,
+            identityOrigin + "/.well-known/openid-configuration" + authority.AbsolutePath,
+            issuer + "/.well-known/openid-configuration"];
         foreach (var path in paths)
         {
             if (await Metadata(path, cancel) is not { } doc) continue;
             if (doc.GetProperty("issuer").GetString() != issuer ||
-                doc.GetProperty("authorization_endpoint").GetString() != origin + Endpoint + "/auth" ||
-                doc.GetProperty("token_endpoint").GetString() != origin + Endpoint + "/token" ||
+                doc.GetProperty("authorization_endpoint").GetString() != Endpoint + "/auth" ||
+                doc.GetProperty("token_endpoint").GetString() != Endpoint + "/token" ||
                 !Has(doc, "code_challenge_methods_supported", "S256") ||
                 !Has(doc, "response_types_supported", "code")) throw new Rejected(502);
             return string.Join(' ', scopes);
@@ -90,7 +101,7 @@ internal sealed class Login(HttpClient http, ClientPolicy policy)
             context.Response.Headers["Referrer-Policy"] = "no-referrer";
             if (req.Method != "GET" || req.Host.Value != $"127.0.0.1:{context.Connection.LocalPort}" || req.Path.Value != "/callback" ||
                 q["state"].Count != 1 || q["state"] != state ||
-                q["iss"] != origin + Realm)
+                q["iss"].Count != 1 || q["iss"] != issuer)
             {
                 context.Response.StatusCode = 400;
                 return;
@@ -104,7 +115,7 @@ internal sealed class Login(HttpClient http, ClientPolicy policy)
         string code;
         try
         {
-            var url = new Uri(QueryHelpers.AddQueryString(origin + Endpoint + "/auth", query));
+            var url = new Uri(QueryHelpers.AddQueryString(Endpoint + "/auth", query));
             if (launch != null)
                 await launch(url, new Uri(callback.Urls.Single() + "/callback"));
             else
@@ -166,7 +177,7 @@ internal sealed class Login(HttpClient http, ClientPolicy policy)
             else if (!char.IsControl(key.KeyChar)) password.Append(key.KeyChar);
         }
         Console.WriteLine();
-        using var link = new HttpRequestMessage(HttpMethod.Post, "/pilot/link")
+        using var link = new HttpRequestMessage(HttpMethod.Post, "/link")
             { Content = JsonContent.Create(new { email, password = password.ToString() }) };
         password.Clear();
         link.Headers.Authorization = new("Bearer", ticket.Access);

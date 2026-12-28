@@ -42,7 +42,9 @@ public sealed class BridgeTests
             Assert.True(q.ContainsKey("resource"));
             challenge = q["code_challenge"];
             var state = q["state"].ToString();
-            var issuer = "https://example.invalid/realms/mcp-pilot";
+            var issuer = Gateway.Issuer;
+            Assert.Equal(issuer + "/protocol/openid-connect/auth", request.GetLeftPart(UriPartial.Path));
+            Assert.Equal("https://example.invalid/mcp", q["resource"].ToString());
             async Task Send(string query, HttpStatusCode status)
             {
                 using var response = await client.GetAsync(local.AbsoluteUri + "?" + query, stop.Token);
@@ -55,7 +57,7 @@ public sealed class BridgeTests
             var result = denied ? "error=access_denied" : "code=accepted";
             await Send($"state={state}&iss={issuer}&{result}", HttpStatusCode.OK);
         }
-        var task = new Login(upstream, Policy).Browser(stop.Token, Launch);
+        var task = new Login(upstream, Policy, Gateway.Issuer).Browser(stop.Token, Launch);
         if (denied)
         {
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
@@ -77,12 +79,16 @@ public sealed class BridgeTests
         public HttpStatusCode Next = HttpStatusCode.OK;
         public string? Refresh;
         public static readonly Uri Origin = new("https://example.invalid");
-        private const string Issuer = "https://example.invalid/realms/mcp-pilot";
+        public const string Issuer = "https://sso.example.invalid:9443/realms/team";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel)
         {
             var path = request.RequestUri!.AbsolutePath;
+            var identity = path.EndsWith("/token", StringComparison.Ordinal) ||
+                path.Contains("well-known", StringComparison.Ordinal) && !path.Contains("oauth-protected-resource", StringComparison.Ordinal);
+            Assert.Equal(identity ? new Uri(Issuer).Authority : Origin.Authority, request.RequestUri.Authority);
             if (path.EndsWith("/token", StringComparison.Ordinal))
             {
+                Assert.Equal(Issuer + "/protocol/openid-connect/token", request.RequestUri.AbsoluteUri);
                 Interlocked.Increment(ref Rotations);
                 if (RejectRefresh) throw new HttpRequestException();
                 Refresh = await request.Content!.ReadAsStringAsync(cancel);
@@ -114,12 +120,24 @@ public sealed class BridgeTests
     }
 
     [Theory]
+    [InlineData("http://sso.example.invalid/realms/team")]
+    [InlineData("https://user@sso.example.invalid/realms/team")]
+    [InlineData("https://sso.example.invalid/realms/team?x=1")]
+    [InlineData("https://sso.example.invalid/realms/team/")]
+    [InlineData("https://sso.example.invalid/realms/../other")]
+    public void InvalidIssuerIsRejectedBeforeDiscovery(string issuer)
+    {
+        using var upstream = new HttpClient(new Gateway()) { BaseAddress = Gateway.Origin };
+        Assert.Throws<Rejected>(() => new Login(upstream, Policy, issuer));
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Metadata(bool foreign)
     {
         using var upstream = new HttpClient(new Gateway { Foreign = foreign }) { BaseAddress=Gateway.Origin };
-        var login = new Login(upstream, Policy);
+        var login = new Login(upstream, Policy, Gateway.Issuer);
         if (foreign) await Assert.ThrowsAsync<Rejected>(() => login.Discover(TestContext.Current.CancellationToken));
         else Assert.Equal("generic.read openid order.check", await login.Discover(TestContext.Current.CancellationToken));
     }
@@ -132,7 +150,7 @@ public sealed class BridgeTests
         var cancel = TestContext.Current.CancellationToken;
         var gateway = new Gateway { RejectRefresh=refreshFailure };
         using var upstream = new HttpClient(gateway) { BaseAddress=Gateway.Origin };
-        var relay = new Bridge(new Login(upstream, Policy), new("first", "initial", DateTimeOffset.UtcNow), TimeProvider.System);
+        var relay = new Bridge(new Login(upstream, Policy, Gateway.Issuer), new("first", "initial", DateTimeOffset.UtcNow), TimeProvider.System);
         await using var app = Loopback.Listen(0);
         app.Run(relay.Handle);
         await app.StartAsync(cancel);

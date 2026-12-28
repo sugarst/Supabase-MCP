@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.WebUtilities;
 
 if (args is ["--help"] or ["-h"])
 {
-    Console.WriteLine("GenericMcp.WorkBuddy -Origin https://host[:port]");
+    Console.WriteLine("GenericMcp.WorkBuddy -Origin https://host[:port] -Issuer https://sso.example.org/realms/team");
     return 0;
 }
 
@@ -17,7 +17,7 @@ try
         Console.WriteLine($"Policy verified: {policy.ReleaseId} ({policy.Tools.Length} tools)");
         return 0;
     }
-    if (args is not ["-Origin", _] ||
+    if (args is not ["-Origin", _, "-Issuer", _] ||
         !Uri.TryCreate(args[1], UriKind.Absolute, out var uri) || uri.Scheme != "https" ||
         "https://" + uri.Authority != args[1] || uri.UserInfo != "" || !uri.IsWellFormedOriginalString())
         throw new Rejected(400);
@@ -28,7 +28,7 @@ try
     {
         AllowAutoRedirect = false, UseCookies = false, UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(10)
     }) { BaseAddress = uri, Timeout = TimeSpan.FromSeconds(25), MaxResponseContentBufferSize = 131072 };
-    var auth = new Login(http, policy);
+    var auth = new Login(http, policy, args[3]);
     await using var local = Loopback.Listen(18764);
     using var quit = new CancellationTokenSource();
     Console.CancelKeyPress += (_, e) => { e.Cancel = true; quit.Cancel(); };
@@ -57,7 +57,7 @@ catch (Exception e)
     {
         OperationCanceledException => "已取消或登录超时。",
         Rejected { Status: 403 } => "权限不足或绑定失败。请核对授权范围和已有绑定。",
-        Rejected { Status: 400 } => "请使用 -Origin 指定受信 HTTPS 源站，不含路径或用户信息。",
+        Rejected { Status: 400 } => "请使用 -Origin 指定 MCP 的 HTTPS 源站，使用 -Issuer 指定受信的 Keycloak HTTPS 地址及 /realms/<realm>。",
         _ => "启动或登录失败，请核对发布包、终端、证书、登录配置和本机端口。"
     });
     return 1;

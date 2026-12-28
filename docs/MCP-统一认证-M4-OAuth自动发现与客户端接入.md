@@ -2,7 +2,7 @@
 
 > 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
 
-> **使用范围**　开发 k3s 已启用 PAT 和 OAuth，日常操作见[登录与接入指南](access.md)。下文区分当前主线部署要求与 M4 当次隔离验收。
+> **使用范围**　OAuth 自动发现仅适用于显式启用该功能的 Keycloak 模式。默认 Supabase Auth service 支持用户令牌或已开通的 PAT，接入步骤见[登录与接入指南](access.md)。以下试点验收记录不代表当前集群状态。
 
 M4 在独立命名空间验证了自动发现、预登记客户端和网关专属受众，验收期间未修改公开入口。其后开发 k3s 启用了自动发现。M4 本身没有新增数据库迁移，后续主线已引入 027。自动发现、PAT 接收、签发及门户各有开关，共用的配置和数据库要求见下文。
 
@@ -21,7 +21,7 @@ M4 在独立命名空间验证了自动发现、预登记客户端和网关专�
 | WorkBuddy 需要自动续期 | 启动[本机登录工具](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/workbuddy/Start-WorkBuddy.ps1)，M4 环境附加 `-AutoDiscover` | 代理负责刷新及受控重连，关闭进程清空本机状态。浏览器单点登录须单独退出 |
 | 只接受固定 Bearer | 已启用试点时从[开发者门户](MCP-统一认证-M3-开发者门户.md)申请最小权限 PAT | PAT 保持原值直至轮换、过期或撤销。绑定和上游授权仍须有效 |
 
-每个新 OAuth 登录会话都要按[接入指南](access.md)通过 `POST /pilot/link` 绑定本人的 Supabase 账号。客户端须支持这一步或提供同一次登录的可信配套流程，单靠发现与授权码登录无法建立绑定。不同客户端的会话不可共用。PAT 用户只在门户完成数据身份验证，无需用 PAT 调用绑定接口。
+每个新 OAuth 登录会话都要按[接入指南](access.md)通过 `POST /link` 绑定本人的 Supabase 账号。客户端须支持这一步或提供同一次登录的可信配套流程，单靠发现与授权码登录无法建立绑定。不同客户端的会话不可共用。PAT 用户只在门户完成数据身份验证，无需用 PAT 调用绑定接口。
 
 ### WorkBuddy 试点
 
@@ -52,7 +52,7 @@ Cache-Control: no-store
 ```json
 {
   "resource": "https://mcp.example.invalid:30443/mcp",
-  "authorization_servers": ["https://mcp.example.invalid:30443/realms/mcp-pilot"],
+  "authorization_servers": ["https://sso.example.org/realms/team"],
   "scopes_supported": ["generic.read", "order.check"],
   "bearer_methods_supported": ["header"]
 }
@@ -62,7 +62,7 @@ Cache-Control: no-store
 2. [原生客户端示例](../tools/workbuddy/native.mjs)接受预先确认的资源、issuer、客户端 ID 和所需 scope。调用方负责在打开浏览器前独占回环端口，只接收匹配的回调。示例返回登录网址和当前进程专用的操作方法。校验 state、iss、回调和授权码唯一性。取消登录会销毁本次 verifier。 `nativeLogin()` 只封装发现、授权码交换、续期和 Keycloak 注销。回环监听、数据绑定、MCP 协议请求和委托退出均由调用方负责。
 3. 授权码加 PKCE S256，授权、换票、刷新都携带同一个 [RFC 8707 资源标识](https://www.rfc-editor.org/rfc/rfc8707.html)。只申请已审批的权限。基础读取为 `generic.read`，身份登录附加 `openid`。核对订单另需 `order.check`、有效的试点标识、依赖工具与资源权限。
 4. 完成数据绑定后依次执行 `initialize`、`notifications/initialized`、`tools/list`。按协商结果携带 MCP 会话与协议版本。每次刷新只允许一位持有者。刷新响应丢失时停止使用旧刷新令牌并要求重新登录。更新访问令牌后可重新握手并刷新工具目录。
-5. 退出时先结束 MCP 传输会话，然后通过 `DELETE /pilot/session` 调用委托服务的 `DELETE /session`，最后使用本客户端当前刷新令牌完成 Keycloak 注销。仅断开传输连接不会撤销 OAuth 登录。PAT 撤销使用门户独立操作。
+5. 退出时先结束 MCP 传输会话，然后调用 `DELETE /session` 结束委托会话，最后使用本客户端当前刷新令牌完成 Keycloak 注销。仅断开传输连接不会撤销 OAuth 登录。PAT 撤销使用门户独立操作。
 
 | 现象 | 客户端动作 |
 | --- | --- |
@@ -99,7 +99,7 @@ flowchart LR
 
 - 保留 [M1 主体保护和事件读取](MCP-统一认证-M1-身份状态与撤权.md)、实时授权及只读清单。采用授权码和 S256，禁用用户密码模式、通配回调与自动客户端注册。为本机示例精确登记 `http://127.0.0.1:18763/callback`。不要让多个同时登录的程序竞争端口。
 - Keycloak 为经批准的客户端配置公开 MCP 资源与交换客户端受众，保留受信 `sub`、`sid`、登录时间、scope、试点声明和刷新轮换。发现开启时，内省返回的 `aud` 必须为数组，同时包含 `RESOURCE` 和 `EXCHANGE_CLIENT`。用户令牌不能包含内部网关或业务服务受众。验证基于固定映射和内省，未依赖 Keycloak 根据任意资源动态生成受众。
-- 站点仅把精确的 `GET /.well-known/oauth-protected-resource/mcp` 和原有 `/mcp` 路由到委托 8081，保留 401、403 与 `WWW-Authenticate`。保留原有 `/pilot/link` 到 `/link` 的映射和受控退出路由。保留 realm 登录、OIDC 发现和静态资源。禁止 SPA 或门户错误页接管元数据 404。禁用缓存及会记录授权头、口令、回调查询串和令牌的日志。
+- MCP 入口将发现元数据、`/mcp`、`/link` 和 `/session` 转发到委托 8081，保留 401、403 与 `WWW-Authenticate`。公开登录和 OIDC 发现由独立 Keycloak 提供，内部请求通过同 realm 的 `KEYCLOAK_BACKCHANNEL`。严禁记录凭据与回调查询串。
 - 只允许已校验证书的 HTTPS 上游，清除客户端自定义内部头。不要公开 8080 兑换端、内部路由、身份管理 API 或密钥。声明的 URL 来自固定配置，忽略客户端提供的主机名。站点最终应逐项从真实外部入口复验。
 
 ### 委托配置
@@ -107,7 +107,7 @@ flowchart LR
 | 配置 | 值与校验 |
 | --- | --- |
 | `RESOURCE` | 规范 HTTPS 源站加 `/mcp`，包含实际外部端口，无尾斜杠。门户启用时需与 `PORTAL_ORIGIN` 同源 |
-| `ISSUER`、`WEB_CLIENT` | 固定 Keycloak realm 与原桌面客户端 `desktop`。WorkBuddy 示例使用同源的 `/realms/mcp-pilot` |
+| `ISSUER`、`WEB_CLIENT` | 固定 Keycloak realm 与原桌面客户端 `desktop`。WorkBuddy 通过 `-Issuer` 显式指定公开签发者，例如 `https://sso.example.org/realms/team` |
 | `CATALOG_MODE`、`IDENTITY_GUARD`、`RENEW_SESSIONS`、`ENABLE_MRTR` | 分别为 `enforce`、`true`、`true`、`false`。沿用获批的清单和摘要 |
 | `GATEWAY_TOKEN_ISSUER`、`GATEWAY_TOKEN_AUDIENCE` | 例如 `https://delegation.internal`、`https://gateway.internal/mcp`。与外部 issuer 和资源彼此独立 |
 | `GATEWAY_SIGNING_KID`、`GATEWAY_SIGNING_PEM` | 独立 key ID 与至少 3072 位 RSA 签名私钥。通过仅委托副本能读取的 Secret 挂载。禁止使用 TLS 私钥、PAT 密钥或密封密钥 |

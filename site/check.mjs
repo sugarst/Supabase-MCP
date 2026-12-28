@@ -17,17 +17,24 @@ for (const source of sources) {
 const access = pages.get(route('docs/access.md'));
 const example = 'https://mcp.example.invalid:30443';
 const expected = base && process.env.MCP_DOCS_ORIGIN || example;
-for (const path of ['/mcp', '/realms/mcp-pilot/.well-known/openid-configuration']) {
+for (const path of ['/mcp', '/.well-known/oauth-protected-resource/mcp', '/console/']) {
   assert(access.includes(expected + path), 'Missing access URL ' + path);
 }
 if (expected !== example) assert(!access.includes(example + '/'));
 assert(access.includes('18764/mcp') && access.includes('TableAllowWrite') && access.includes('128.50'));
-assert(access.includes('3rd party check iframe') && access.includes('DELETE /pilot/session'));
+assert(access.includes('Supabase Auth service') && access.includes('DELETE /session') && access.includes('POST /link'));
+assert(access.includes('https://sso.example.org/realms/team/.well-known/openid-configuration'));
+assert(access.includes('-Issuer') && !access.includes(expected + '/realms/'));
+const auth = pages.get(route('docs/MCP-统一认证-双模式接入.md'));
+const deployment = pages.get(route('deploy/k3s/overlays/README.md'));
+assert(auth.includes('SUPABASE_ISSUER') && auth.includes('KEYCLOAK_BACKCHANNEL'));
+assert(deployment.includes('foundations') && deployment.includes('IsolatedLab') && deployment.includes('mcp_gateway'));
+assert(pages.get(route('docs/Generic-MCP-专项介绍.md')).includes('supabase-mcp-unified.neoncompass6.chatgpt.site'));
 
 const oauth = pages.get(route('docs/MCP-统一认证-M4-OAuth自动发现与客户端接入.md'));
 assert(access.includes('GenericMcp.WorkBuddy.exe --check-policy') && !access.includes('-AutoDiscover') && access.includes('insufficient_scope'));
 assert(oauth.includes('/.well-known/oauth-protected-resource/mcp') && oauth.includes('GATEWAY_TOKEN_AUDIENCE'));
-assert(oauth.includes('OAUTH_DISCOVERY_ENABLED') && oauth.includes('DELETE /pilot/session'));
+assert(oauth.includes('OAUTH_DISCOVERY_ENABLED') && oauth.includes('DELETE /session'));
 
 let count = 0;
 for (const [path, html] of pages) {

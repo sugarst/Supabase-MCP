@@ -2,24 +2,28 @@
 
 远程 MCP 地址为 `https://mcp.example.invalid:30443/mcp`，传输方式选 **Streamable HTTP**。仓库中的 `.invalid` 域名是占位示例。使用开发 k3s 的同源文档时，只保留地址栏里的 HTTPS 域名和端口，再拼接 `/mcp` 或 `/console/`，不要保留 `/docs/guides/…` 等文档路径。
 
-**WorkBuddy 直连推荐使用个人访问令牌（PAT）。** 已获门户试点资格的用户可在同源开发者门户创建令牌。没有门户资格时，可用已登记的 OAuth 客户端或下方本机代理。两种身份路径都需要 Keycloak 业务账号和对应的 Supabase 用户，实际读取范围还受工具权限和行级策略限制。
+先向管理员确认本环境的[认证模式](MCP-统一认证-双模式接入.md)。每个入口只接受一种用户身份源。工具清单和数据范围还受审批目录、授权与行级策略限制。
+
+- **Supabase Auth service（默认）**　通过独立 Supabase 登录入口取得本人的用户访问令牌，作为 Bearer 连接 `/mcp`。首次请求自动创建 MCP 会话，客户端负责续期。此模式不调用 `/link`，不提供 Keycloak OAuth 发现。执行 `DELETE /session` 仅清除当前 MCP 会话，彻底退出还需在 Supabase Auth service 注销。
+- **Keycloak（企业可选）**　使用管理员确认的独立 realm 完成登录，在同一次登录下通过 `POST /link` 绑定本人的 Supabase 数据账号。下文 OAuth 和本机代理章节仅适用于此模式。
+- **两种模式都可使用 PAT**　环境须已启用门户、签发和接收，并已授予个人试点与离线授权。WorkBuddy 固定 Bearer 推荐使用 PAT，直接连接远端，无需本机代理。
 
 | 使用方式 | 客户端连接地址 | 登录或续期 |
 | --- | --- | --- |
 | WorkBuddy 固定 Bearer | `https://mcp.example.invalid:30443/mcp` | 到 `https://mcp.example.invalid:30443/console/` 创建 PAT，平台按需续期上游短令牌 |
-| 原生 OAuth | `https://mcp.example.invalid:30443/mcp` | 预登记客户端完成授权码与 PKCE 登录、数据绑定和续期 |
-| WorkBuddy 本机代理 | `http://127.0.0.1:18764/mcp` | 运行下方脚本，用本机令牌连接，终端需保持运行 |
+| Keycloak OAuth | `https://mcp.example.invalid:30443/mcp` | 预登记客户端完成授权码与 PKCE 登录、数据绑定和续期 |
+| Keycloak 本机代理 | `http://127.0.0.1:18764/mcp` | 运行下方连接程序，用本机令牌连接，终端需保持运行 |
 
 | 页面或操作 | 使用哪个身份 | 用途 |
 | --- | --- | --- |
-| 门户 `/console/` | 有 `pilot=enabled` 的 `mcp-pilot` 业务用户 | 登录门户，管理本人委托和令牌 |
-| 桌面 OAuth 登录页 | `mcp-pilot` 业务用户 | 取得本次客户端的 `access_token` |
-| OAuth 绑定 `POST /pilot/link` | 本次客户端访问令牌和本人的 Supabase 邮箱、密码 | 确认数据身份。PAT 用户在门户验证，无需另调此接口 |
+| 门户 `/console/` | 原生 `mcp_pilot=true` 或企业 `pilot=enabled` 用户 | 登录门户，管理本人委托和令牌 |
+| 桌面 OAuth 登录页 | 获准的 Keycloak 用户 | 取得本次客户端的 `access_token` |
+| OAuth 绑定 `POST /link` | 本次客户端访问令牌和本人的 Supabase 邮箱、密码 | 确认数据身份。PAT 用户在门户验证，无需另调此接口 |
 | Keycloak 管理后台 | `master` 域管理员 | 开通业务用户、维护授权。管理凭据只用于后台 |
 
 ## WorkBuddy 使用个人访问令牌
 
-1. 访问 `https://mcp.example.invalid:30443/console/`，使用 `mcp-pilot` 业务账号登录。进入门户后，按提示用本人的 Supabase 邮箱和密码验证本次登录。首次建立长期委托时，选择「前往 Keycloak 授权」，返回后在 90 秒内再次验证同一 Supabase 账号，用于独立续期。超时请重新发起授权。
+1. 访问 `https://mcp.example.invalid:30443/console/`。原生模式使用 Supabase 邮箱和密码登录，选择「授权独立会话」并再次验证同一账号。企业模式使用 Keycloak 登录并验证本人的 Supabase 账号，选择「前往 Keycloak 授权」，返回后再次验证同一 Supabase 账号。授权超时请重新发起。
 2. 在「创建令牌」填写用途，选择 1～30 天（默认 7 天），按需勾选工具及资源。实际期限不超过长期委托，每份委托最多 5 枚未过期 PAT。可先只选 `generic__count_orders` 和 `public.orders` 测试统计。只勾选 `order__check_order` 时可以核对订单，不能直接查询订单。CSV 导出需要单独勾选。
 3. 点击「创建 PAT」，在一次性弹窗内可先「测试连接」。测试只验证握手和目录，不读取订单。关闭弹窗前将明文保存到可信客户端的凭据栏。WorkBuddy 新建或编辑 Streamable HTTP 连接，地址填写 `https://mcp.example.invalid:30443/mcp`，在 Bearer Token 栏仅粘贴 PAT 原文。手动配置 HTTP 请求头时才需要写成 `Authorization: Bearer <PAT>`。
 4. 断开原连接，重新握手并刷新工具清单。验证统计、列表和核对时，请先确认对应工具都已选中。PAT 直连无需启动脚本，也不会跳转到本机 18763 端口。
@@ -35,51 +39,51 @@
 | 测试连接提示工具目录不一致 | 核对实际工具名和所选范围。上游被限流时，即使握手成功也可能缺项，等配额恢复后复查 |
 | 429、502 或 503 | 429 时等限流窗口结束。502 或 503 时请管理员检查网关、身份服务和数据库，避免重复授权 |
 
-## OAuth 自动发现
+## Keycloak OAuth 自动发现
 
 受保护资源元数据地址为 `https://mcp.example.invalid:30443/.well-known/oauth-protected-resource/mcp`。公开资源标识为带 `/mcp` 路径的完整地址。服务端只接受已登记的客户端与回调地址。
 
 管理员已开启 [M4 自动发现](MCP-统一认证-M4-OAuth自动发现与客户端接入.md)时，支持原生 OAuth 的客户端可填写同一 `/mcp` 地址，使用管理员预登记的客户端编号和回调地址。发现地址来自匿名请求返回的 401。核对授权域与 HTTPS 站点后再登录。客户端还需支持下文的 Supabase 绑定流程。只会打开 OAuth 登录页、无法用同次登录完成绑定的客户端，请使用门户 PAT 或本机代理。
 
-## WorkBuddy 本机代理自动续期
+## WorkBuddy 本机代理自动续期（仅 Keycloak）
 
 Windows x64 使用与当前发布关联的自包含 ZIP。由发行方用审批记录中的清单摘要执行 `./tools/GenericMcp.WorkBuddy/Publish.ps1 -Bundle <候选目录> -ManifestSha256 <批准值>`，打包会核对清单、策略版本和解压后的文件摘要，Windows 下还会运行客户端自检。仅分发通过检查的最终 ZIP。用户核对可信渠道的 ZIP 摘要后解压到新目录。禁止混用不同版本的程序和策略。客户端只支持自动发现，服务端必须开启该功能。无需 Node 或共享 .NET 运行时。
 
 ```powershell
 .\GenericMcp.WorkBuddy.exe --check-policy
-.\GenericMcp.WorkBuddy.exe -Origin https://mcp.example.invalid:30443
+.\GenericMcp.WorkBuddy.exe -Origin https://mcp.example.invalid:30443 -Issuer https://sso.example.org/realms/team
 ```
 
-回调失败后重新发起登录。不要复制回调链接。看到 `insufficient_scope` 时核对申请的工具权限，普通 403 需检查数据绑定与授权。PAT 直连无需启动代理。
+`-Origin` 指向 MCP，`-Issuer` 必须填管理员提供的公开 Keycloak 签发者，不能填写内部 Service 地址。发现结果和回调必须与它一致。回调失败后重新发起登录。不要复制回调链接。看到 `insufficient_scope` 时核对申请的工具权限，普通 403 需检查数据绑定与授权。PAT 直连无需启动代理。
 
 1. 保持终端打开。在新浏览器窗口用业务用户登录。回到终端，按提示输入自己的 Supabase 邮箱和密码。已有同一登录会话时会复用绑定。
 2. 在 WorkBuddy 选择 Streamable HTTP，地址填 `http://127.0.0.1:18764/mcp`，Bearer Token 栏粘贴终端显示的**本机令牌**，然后连接并刷新工具。它只适用于这台电脑的这个进程，不能填到远程 HTTPS 地址。远程直连使用 PAT 或有效的 Keycloak 访问令牌。
-3. 本机程序只接受回环请求和本次生成的随机令牌，只转发下表列出的读工具。下一次请求到来时，如上游令牌剩余不超过 75 秒，会先用刷新令牌换取新令牌并重建上游 MCP 会话。并发请求共享同一次刷新。已建立会话的 POST 遇到上游 404 时，仅对代理允许的协议请求和 `retryOnSession404` 清单内的读工具重连重试一次。本机令牌失效或本地会话丢失时需要重新连接。遇到 403 不自动重试。
-4. 关闭终端或按 Ctrl+C 停止本机连接。重新启动后需要替换 WorkBuddy 中的本机令牌。程序不保存密码或令牌文件。本机进程空闲 30 分钟或累计 8 小时后结束登录。刷新响应丢失或上游返回 401 时需重新启动脚本登录。关闭客户端不会自动注销浏览器单点登录。
+3. 本机程序只接受回环请求和本次生成的随机令牌，只允许策略清单内的读工具。下一次请求到来时，如上游令牌剩余不超过 75 秒，会先用刷新令牌换取新令牌并重建上游 MCP 会话。并发请求共享同一次刷新。已建立会话的 POST 遇到上游 404 时，仅对代理允许的协议请求和 `retryOnSession404` 清单内的读工具重连重试一次。本机令牌失效或本地会话丢失时需要重新连接。遇到 403 不自动重试。
+4. 关闭终端或按 Ctrl+C 停止本机连接。重新启动后需要替换 WorkBuddy 中的本机令牌。程序不保存密码或令牌文件。本机进程空闲 30 分钟或累计 8 小时后结束登录。刷新响应丢失或上游返回 401 时需重新启动连接程序登录。关闭客户端不会自动注销浏览器单点登录。
 
-## OAuth 首次登录和账号绑定
+## Keycloak OAuth 首次登录和账号绑定
 
-1. 请管理员在 **mcp-pilot → Users** 创建或确认已启用的业务用户，设置初始密码并按提示完成首次登录。此域未开放自助注册。另需可登录的 Supabase 用户及相应租户、表和工具权限。
+1. 请管理员在 指定 realm 的 **Users** 创建或确认已启用的业务用户，设置初始密码并按提示完成首次登录。另需可登录的 Supabase 用户及相应租户、表和工具权限。
 2. 在可信客户端使用以下 OAuth 设置。通过浏览器完成登录，客户端应校验回调的 `state`，用授权码和本次 PKCE 验证值在令牌端点换取 `access_token`。不要把管理员密码、Supabase JWT、项目密钥或 `id_token` 填入 MCP Bearer 栏。
 3. 用下节的绑定请求取得 **HTTP 204**，随后使用同一份访问令牌连接 MCP，初始化会话并调用 `tools/list`。每个用户单独保存会话，切换账号后重新初始化并刷新目录。
 
 | 客户端字段 | 值 |
 | --- | --- |
-| Issuer | `https://mcp.example.invalid:30443/realms/mcp-pilot` |
-| Discovery | `https://mcp.example.invalid:30443/realms/mcp-pilot/.well-known/openid-configuration` |
+| Issuer | `https://sso.example.org/realms/team` |
+| Discovery | `https://sso.example.org/realms/team/.well-known/openid-configuration` |
 | Client ID | `desktop`，公开客户端，无客户端密钥 |
 | 授权方式 | Authorization Code + PKCE，`S256` |
 | Redirect URI | `http://127.0.0.1:18763/callback`，须完全一致 |
-| Scope | 原生客户端只需基础读取时可请求 `openid generic.read`。订单核对还需 `order.check`、`pilot=enabled` 和数据权限。本机脚本默认按清单请求 `openid order.check`，依赖客户端默认授予 `generic.read`，自动发现模式显式加入 `generic.read` |
+| Scope | 原生客户端只需基础读取时可请求 `openid generic.read`。订单核对还需 `order.check`、`pilot=enabled` 和数据权限。本机连接程序默认按清单请求 `openid order.check`，依赖客户端默认授予 `generic.read`，自动发现模式显式加入 `generic.read` |
 | Resource | 自动发现模式在授权、换票和刷新时都将 `resource` 设为 `https://mcp.example.invalid:30443/mcp` |
 | Bearer | 使用响应中的 `access_token`。专用 Bearer 输入框只填令牌，手工设置 HTTP 头时写 `Authorization: Bearer <access_token>` |
 
-## 绑定与退出
+## Keycloak 模式的绑定与退出
 
 如果 MCP 客户端只提供 Bearer 输入框，先在可信的登录程序中完成绑定。以下是请求格式示例，字段值须由程序在内存中替换。凭据不得进入工具参数、聊天记录、脚本源码或日志。
 
 ```http
-POST /pilot/link HTTP/1.1
+POST /link HTTP/1.1
 Authorization: Bearer <access_token>
 Content-Type: application/json
 
@@ -90,9 +94,9 @@ Content-Type: application/json
 
 | 遇到的情况 | 操作 |
 | --- | --- |
-| 绑定返回 409 | 先用同一登录尝试初始化。成功说明可复用已有会话。仍失败时核对账号、租户、绑定暂停及会话上限。确需重建本次会话时才执行 `DELETE /pilot/session`。本机脚本不会自动解绑或强制重验 |
-| 退出当前会话 | 带原 Bearer 调用 `DELETE /pilot/session`，成功返回 204。另行退出客户端的 Keycloak 会话 |
-| 移除账号关联 | 在仍有匹配会话时调用 `DELETE /pilot/link`。解绑会使该绑定的其他会话、长期授权及 PAT 一并失效。接口幂等，204 本身不能证明此前存在绑定 |
+| 绑定返回 409 | 先用同一登录尝试初始化。成功说明可复用已有会话。仍失败时核对账号、租户、绑定暂停及会话上限。确需重建本次会话时才执行 `DELETE /session`。本机连接程序不会自动解绑或强制重验 |
+| 退出当前会话 | 带原 Bearer 调用 `DELETE /session`，成功返回 204。另行退出客户端的 Keycloak 会话 |
+| 移除账号关联 | 在仍有匹配会话时调用 `DELETE /link`。解绑会使该绑定的其他会话、长期授权及 PAT 一并失效。接口幂等，204 本身不能证明此前存在绑定 |
 | 换租户或解除平台阻断后重新绑定仍冲突 | 确认仍是原 Keycloak 主体和原 Supabase 账号。重新登录，在绑定 JSON 中增加布尔字段 `"reverify": true` 并再次提交原账号的有效凭据。校验通过后事务性替换旧绑定、撤销旧会话及委托。不同账号不能借此接管旧绑定 |
 
 ## 验证只读访问
@@ -144,11 +148,13 @@ Content-Type: application/json
 
 - **浏览器显示 127.0.0.1 拒绝连接**　`18763` 只在本次授权期间接收浏览器回调，`18764` 是本机 MCP 连接端口。关闭旧回调页，在浏览器所在电脑重新启动登录工具，保持终端打开并在 10 分钟内登录。不要分享带授权码的回调链接。
 
-- **401 或 403**　PAT 用户按上方个人令牌表排查。OAuth 用户先检查 Bearer 格式、到期时间和本次会话绑定。OAuth 令牌应由上表的签发者颁发，客户端为 `desktop` 或 M4 另行批准的原生客户端，受众包括完整 MCP 地址及 `exchange`。确认 `generic.read` 有效。仅第八个工具缺失时检查订单作用域和用户属性，重新登录并刷新目录。
-- **404**　使用 `/mcp`。历史路径 `/pilot/mcp`、`/extended/mcp` 已关闭。`GET /healthz` 正常返回 204，只验证入口可达。
+- **401 或 403**　原生模式确认会话有效、账号可用、`app_metadata` 已刷新并有 `generic.read`。PAT 用户按上方个人令牌表排查。OAuth 用户先检查 Bearer 格式、到期时间和本次会话绑定。OAuth 令牌应由上表的签发者颁发，客户端为 `desktop` 或 M4 另行批准的原生客户端，受众包括完整 MCP 地址及 `exchange`。确认 `generic.read` 有效。仅第八个工具缺失时检查订单作用域和用户属性，重新登录并刷新目录。
+- **404**　使用 `/mcp`。历史路径 `/pilot/mcp`、`/extended/mcp` 已关闭。`GET /healthz` 正常返回 204，核验委托服务的就绪状态。
 - **管理后台出现 “Timeout when waiting for 3rd party check iframe message.”**　先检查地址。直接打开端口转发的 `127.0.0.1` 可能只加载了后台外壳，随后浏览器按 Keycloak 配置的集群域名请求 iframe。若两处地址不同或域名不可达，按下一节处理。此错误本身无法判断密码是否正确。
 
-## 管理员如何从本机访问后台
+## 历史试点的后台访问记录
+
+以下后台地址、域名、命名空间及架构图仅记录旧试点。当前常规发布由独立 Keycloak 管理员提供管理入口，MCP 不托管或转发管理后台。
 
 仅适用于获授权的开发集群管理员。业务用户无需运行以下命令。先确认 kubectl 上下文，在一个 PowerShell 窗口运行并保持转发，仅监听回环地址。
 
@@ -172,7 +178,7 @@ if ($metadata.issuer -cne "$origin/realms/master") { throw '请核对集群和�
 
 在这个专用窗口中登录 `master`，再从域选择器切换到 `mcp-pilot`。使用完毕退出后台，关闭专用窗口，并在转发窗口按 Ctrl+C。无需更改系统 hosts、禁用浏览器安全检查或对外公开管理端口。
 
-## 开发环境部署记录与代码版本
+## 历史开发环境部署记录与代码版本
 
 开发 k3s 的接入记录以 [48fdc81](https://github.com/sugarst/Supabase-MCP/commit/48fdc81eec51cd62ee6c36ab614efef7ba8cb4c7) 应用镜像为基准，在 `supabase-mcp` 中启用 PAT 和 OAuth。业务登录域为 `mcp-pilot`，业务数据、身份状态及审计仍在 `supabase` 底座。图中为该只读环境的接入路径。实际镜像、开关和令牌寿命以目标环境为准。
 
