@@ -15,8 +15,7 @@ internal static class Governed
         CheckDestination(root);
         JsonObject Load(string key)=>Read(Path.Combine(root,key+".json"));
         var owner=Load("owner");
-        Require(Regex.IsMatch(owner.Text("name"),@"\Amcp-verify-m4-[a-f0-9]{8}\z") && !string.IsNullOrWhiteSpace(owner.Text("uid")),
-            "expected a disposable M4 owner");
+        ReleasePlan.RequireM4Owner(owner);
         var images=Load("images");
         var refs=Load("refs");
         var sdk=Load("locks");
@@ -90,8 +89,7 @@ internal static class Governed
                 Write(directory,build.Files);
             }
             var plan=ReleasePlan.Build(request,pins,prior?.Obj("plan").Obj("record").Text("sourceCommit")??commit,false);
-            var sql=ReleasePlan.Activation(plan,ObjOf(new {planSha256=plan.Text("planSha256"),
-                businessApproval="lab-business-"+owner.Text("name"),dataApproval="lab-data-"+owner.Text("name")}));
+            var sql=ReleasePlan.M4Transaction(plan,owner);
             var manifest=plan.Obj("record").Text("manifestSha256");
             var locks=plan.Obj("identity").Items("workloads").ToDictionary(w=>w.Text("name"),w=>sdk.Text(w.Text("name")));
             var archive=ObjOf(new {directory,manifest,environment,epoch=i+1,sdk=locks});

@@ -85,6 +85,22 @@ public sealed class CandidateTests
     }
 
     [Theory]
+    [InlineData("m4-isolated",false,true)]
+    [InlineData("supabase-mcp",false,false)]
+    [InlineData("m4-isolated",true,false)]
+    public void SyntheticApprovalOnlyAppliesToTheM4Rehearsal(string environment,bool bound,bool allowed)
+    {
+        var plan = Parse("""{"identity":{"workloads":[]},"record":{},"dirty":false}""");
+        plan.Obj("record")["environment"]=environment;
+        if (bound) plan["runtime"]=new JsonObject();
+        plan["isolation"]=Observation.Isolation([]);
+        plan["planSha256"]=Digest(plan);
+        var owner=Parse("""{"name":"mcp-verify-m4-0123abcd","uid":"fixture"}""");
+        if (allowed) Assert.Contains("publish_catalog",ReleasePlan.M4Transaction(plan,owner));
+        else Assert.Throws<InvalidDataException>(()=>ReleasePlan.M4Transaction(plan,owner));
+    }
+
+    [Theory]
     [InlineData("complete")]
     [InlineData("missing")]
     [InlineData("invalid")]

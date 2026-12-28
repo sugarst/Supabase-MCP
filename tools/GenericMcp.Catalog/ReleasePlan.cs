@@ -139,6 +139,26 @@ internal static class ReleasePlan
                 "missing foundation preflight evidence");
             foreach (var (name, _) in evidence) Observation.Hash(evidence.Text(name));
         }
+        return RenderTransaction(proposal,approval);
+    }
+
+    // The isolated M4 rehearsal owns its own manifests. Never accept its synthetic
+    // approvals through the activation command or for a deployable runtime.
+    internal static void RequireM4Owner(JsonObject owner) =>
+        Require(Regex.IsMatch(owner.Text("name"),@"\Amcp-verify-m4-[a-f0-9]{8}\z") && !string.IsNullOrWhiteSpace(owner.Text("uid")),
+            "expected a disposable M4 owner");
+
+    internal static string M4Transaction(JsonObject proposal, JsonObject owner)
+    {
+        RequireM4Owner(owner);
+        Require(!proposal.ContainsKey("runtime") && proposal.Obj("record").Text("environment") == "m4-isolated",
+            "expected an isolated M4 rehearsal");
+        return RenderTransaction(proposal,ObjOf(new {planSha256=proposal.Text("planSha256"),
+            businessApproval="lab-business-"+owner.Text("name"),dataApproval="lab-data-"+owner.Text("name")}));
+    }
+
+    private static string RenderTransaction(JsonObject proposal, JsonObject approval)
+    {
         var plan=proposal.DeepClone().AsObject();
         var digest=plan.Text("planSha256");
         plan.Remove("planSha256");
