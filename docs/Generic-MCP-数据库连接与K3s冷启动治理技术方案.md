@@ -280,4 +280,17 @@ flowchart TD
 
 专用 TLS 测试见 [AuthOptionsTests](../tests/GenericMcp.Tests/AuthOptionsTests.cs)。仅在隔离网络设置 `MCP_TEST_POSTGRES_TLS=1`，由测试环境注入 PGPASSWORD。数据库别名 db 和 mismatch 指向同一实例，证书只覆盖 db。将受信 CA 和另一测试 CA 分别只读挂载到 /db/ca.crt 和 /db/other.crt。测试登录为 mcp_readonly、mcp_audit_login、lab_identity，均仅用于空库连接验证。不得复用生产账号。
 
+### 9.1 提交后扩展回归
+
+基于 [61eb2ec](https://github.com/sugarst/Supabase-MCP/commit/61eb2ec465c0d1a870f96e8a7ee384107d33c8d7) 的干净副本重新打包 SDK 和模板，采集当次契约快照。扩展回归发现 [DatabaseChecks](../tests/DatabaseChecks/Program.cs) 在建立第一条回环连接时仍触发缺库日志。该入口自行构造 SCRAM 测试连接，未经过宿主的连接工厂。本次补充显式关闭 GSS 加密协商，保留其临时空库、回环和无池约束。表中数据库结果取自修复后的复测。
+
+| 检查对象 | 结果 |
+|---|---|
+| .NET 与客户端 | 常规测试 535 项、Linux 专用 TLS 测试 1 项、订单 34 项、库存 7 项、双工具样例 4 项和客户端契约 29 项通过。常规执行时跳过的 TLS 用例单独在隔离网络运行，计数一次 |
+| 数据库 | 无网络 PostgreSQL 18 容器中的安装和治理 SQL 通过。另用 PostgreSQL 17.12 与 ASP.NET 10.0.16 运行实际 DatabaseChecks，库存、扩展、治理和非空库拒绝全部通过，输出无 GSS 缺库日志。覆盖七个库存 HTTP 工具、RLS、分页、CSV 核对、配对审计、并发撤权和回退 |
+| 发布审批 | 用当次快照与测试镜像引用生成独立环境计划。合成审批仅生成事务文本，变更 configRevision 后原审批被拒绝。三种业务组合的锁定与未锁定候选重建一致，四轮台账演练通过。未向任何实际业务库应用审批 |
+| 局部冷启动 | 每轮使用新网络、新空库和临时签发密钥。数据库角色准备后分别再延迟 2、5、10 秒开放数据库网络，等待容器记录总耗时 4、8、12 秒，包含数据库准备和重试时间。三轮迁移、边车就绪和 JWKS 公钥读取均通过。数据库、Supabase Auth service 与 API 边车重启次数均为 0 |
+
+局部测试由本地 Docker 运行，未经过 kubelet、Service、EndpointSlice、NetworkPolicy、持久卷或真实入口。三轮局部结果不计入第 7 节的集群轮次。后续仍需按实际批准的镜像摘要和配置复验。
+
 **完成定义。** 只有三轮冷启动、受控故障恢复及完整业务验收均通过，才能宣告完成治理。一次滚动更新后全部 Pod 就绪只说明该时刻可用。
