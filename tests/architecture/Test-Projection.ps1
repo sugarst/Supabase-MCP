@@ -70,7 +70,7 @@ try {
         }
         foreach ($key in 'db','auth','kc','docs') { $references[$key]="registry.example.org/team/$key@sha256:"+('2'*64) }
         $bound=$request.Clone()
-        $bound.runtime=@{authMode='Keycloak';images=$references;dns='10.43.0.10';clusterDomain='cluster.local';entryIp='10.43.0.100'
+        $bound.runtime=@{layout='IsolatedLab';authMode='Keycloak';images=$references;dns='10.43.0.10';clusterDomain='cluster.local';entryIp='10.43.0.100'
             origin='https://mcp.example.org:30443';gatewayNamespace='kube-system';gatewayName='traefik'
             listener='websecure';configRevision='test1';delegationCertificateSha256='3'*64
             signingKid='offline';signingModulus='_'*512}
@@ -146,6 +146,95 @@ try {
             $native | ConvertTo-Json -Depth 8 | Set-Content $file
             Assert-Rejected { dotnet $compiler plan $file }
             Write-Output 'PASS default Supabase, explicit Supabase and independent Keycloak gates'
+            # Reuse exactly the same application candidate with pre-existing provider Services.
+            $external=$request.Clone()
+            $external.runtime=$bound.runtime.Clone()
+            $runtime=$external.runtime
+            foreach ($field in 'layout','authMode','entryIp') { $runtime.Remove($field) }
+            $runtime.images=$references.Clone()
+            foreach ($key in 'kc','db','auth','postgrest') { $runtime.images.Remove($key) }
+            $runtime.foundations=@{supabase=@{
+                namespace='supabase';issuer='https://project.example.org/auth/v1';databaseName='postgres'
+                api=@{service='api';app='gateway';port=443;targetPort=8443}
+                database=@{service='postgres';app='db';port=5432;targetPort=5432}
+            }}
+            foreach ($enterprise in $false,$true) {
+                if ($enterprise) {
+                    $runtime.authMode='Keycloak'
+                    $runtime.foundations.keycloak=@{
+                        namespace='keycloak';issuer='https://sso.example.org/realms/team';exchangeClient='exchange'
+                        api=@{service='iam';app='sso';port=9443;targetPort=8443}
+                    }
+                }
+                $external | ConvertTo-Json -Depth 12 | Set-Content $file
+                $split=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
+                $objects=$split.runtime.batches.resources.items
+                $all=$objects | ConvertTo-Json -Depth 80
+                if (($split.runtime.batches.name -join ',') -cne 'network,prerequisites,internal-entry,platform,maintenance,public-entry' -or
+                    !$split.runtime.preflight.requiredBeforeApply -or $split.planSha256 -eq $delivery.planSha256 -or
+                    ($objects | Where-Object { $_.metadata.namespace -ne 'offline' -or $_.metadata.name -in 'api','db','kc' }) -or
+                    $all -match 'PersistentVolumeClaim|hostAliases|rest-env|kc-env|auth-env|/postgrest@|/admin/realms') {
+                    throw 'External release must own MCP resources only'
+                }
+                $actual=@{}
+                foreach ($app in $objects | Where-Object kind -eq Deployment) { $actual[$app.metadata.name]=$app.spec.template.spec }
+                $identity=($objects | Where-Object { $_.metadata.name -eq 'workload-identity' }).data
+                $locations=($objects | Where-Object { $_.metadata.name -eq 'entry-nginx' }).data.'locations.conf'
+                $generic=$actual.generic.containers | Where-Object name -eq generic
+                $delegation=$actual.delegation.containers[0].env
+                $cleanup=($objects | Where-Object kind -eq CronJob).spec.jobTemplate.spec.template.spec.containers[0]
+                $credentials=$cleanup.env | Where-Object { $_.valueFrom.secretKeyRef.name -eq 'maintenance-env' }
+                if ($cleanup.envFrom -or ($credentials.valueFrom.secretKeyRef.key -join ',') -cne 'PGUSER,PGPASSWORD' -or
+                    ($cleanup.env | Where-Object name -eq PGHOST).value -cne 'postgres.supabase.svc.cluster.local' -or
+                    ($cleanup.env | Where-Object name -eq PGPORT).value -cne '5432' -or
+                    ($cleanup.env | Where-Object name -eq PGDATABASE).value -cne 'postgres' -or
+                    ($cleanup.env | Where-Object name -eq PGSSLMODE).value -cne 'verify-full') {
+                    throw 'Cleanup must use the approved database endpoint and only import login credentials'
+                }
+                $policy=$objects | Where-Object kind -eq NetworkPolicy
+                $dbPeers=$policy | Where-Object { $_.spec.egress.to.podSelector.matchLabels.app -contains 'db' }
+                $appPolicy=$policy | Where-Object { $_.metadata.name -eq 'orchid' }
+                if (($actual.generic.containers.name | Sort-Object) -join ',' -cne 'edge,generic' -or
+                    ($generic.env | Where-Object name -eq Supabase__UsePostgrestSidecar).value -cne 'false' -or
+                    $generic.env.value -notcontains 'https://api.supabase.svc.cluster.local' -or
+                    $delegation.value -notcontains 'https://api.supabase.svc.cluster.local/auth/v1' -or
+                    $delegation.value -notcontains 'https://project.example.org/auth/v1' -or
+                    $delegation.value -notcontains 'postgres.supabase.svc.cluster.local' -or
+                    ($dbPeers.metadata.name | Sort-Object) -join ',' -cne 'delegation,delegation-cleanup,generic' -or
+                    ($appPolicy | ConvertTo-Json -Depth 50) -match '"supabase"|"keycloak"' -or
+                    $identity.Delegation__JwksUrl -cne 'https://entry:8445/internal/workload/jwks' -or
+                    $actual.orchid.containers[0].image -cne $pods.orchid.containers[0].image) {
+                    throw 'External data access or workload isolation mismatch'
+                }
+                if ($enterprise) {
+                    if ($identity.Delegation__Issuer -cne $runtime.foundations.keycloak.issuer -or
+                        $locations -notmatch 'iam\.keycloak\.svc\.cluster\.local:9443 resolve' -or
+                        $delegation.value -notcontains 'https://iam.keycloak.svc.cluster.local:9443/realms/team' -or
+                        $split.planSha256 -eq $nativeHash) { throw 'Keycloak issuer/backchannel mismatch' }
+                } else {
+                    $nativeHash=$split.planSha256
+                    if ($all -match '/realms/|"keycloak"' -or $identity.Delegation__ExchangeClient -cne 'mcp-delegation') {
+                        throw 'Unexpected Keycloak dependency'
+                    }
+                }
+            }
+            foreach ($invalid in 'missing','mixed','local','plain','selector','port','image','secret') {
+                $badPlan=$external | ConvertTo-Json -Depth 12 | ConvertFrom-Json -AsHashtable
+                $foundation=$badPlan.runtime.foundations
+                switch ($invalid) {
+                    'missing' { $foundation.Remove('keycloak') }
+                    'mixed' { $badPlan.runtime.authMode='Supabase' }
+                    'local' { $foundation.supabase.namespace='offline' }
+                    'plain' { $foundation.keycloak.issuer='http://sso.example.org/realms/team' }
+                    'selector' { $foundation.supabase.database.app='*' }
+                    'port' { $foundation.supabase.api.targetPort=0 }
+                    'image' { $badPlan.runtime.images.postgrest=$references.postgrest }
+                    'secret' { $foundation.supabase.password='forbidden' }
+                }
+                $badPlan | ConvertTo-Json -Depth 12 | Set-Content $file
+                Assert-Rejected { dotnet $compiler plan $file }
+            }
+            Write-Output 'PASS external Supabase and optional Keycloak, cross-namespace isolation, invalid dependency rejection'
             $bound.runtime.dns='10.43.0.11'
             $bound | ConvertTo-Json -Depth 8 | Set-Content $file
             $changed=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80

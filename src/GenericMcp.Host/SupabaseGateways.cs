@@ -8,7 +8,7 @@ namespace GenericMcp.Host;
 /// <summary>
 /// 按用户 JWT 创建 RLS-scoped 的 Supabase 客户端。
 /// <para>
-/// 使用 anon key + 用户 Bearer 令牌，PostgREST 据此套用 RLS；
+/// 使用 Publishable Key 和 用户 Bearer 令牌，PostgREST 据此套用 RLS；
 /// 严禁使用 <c>service_role</c> 构造数据面客户端。
 /// </para>
 /// </summary>

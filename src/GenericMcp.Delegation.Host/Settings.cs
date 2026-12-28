@@ -63,7 +63,9 @@ internal sealed class Settings(IConfiguration config)
         "Keycloak" => false,
         _ => throw new InvalidOperationException("AUTH_MODE must be Supabase or Keycloak.")
     };
-    internal string Issuer => Native ? Auth : Required("ISSUER");
+    internal string Issuer => Native ? DataIssuer : Required("ISSUER");
+    internal string DataIssuer => config["SUPABASE_ISSUER"] ?? Auth;
+    internal string KeycloakEndpoint => config["KEYCLOAK_BACKCHANNEL"] ?? Issuer;
     internal string WorkloadIssuer => Required("WORKLOAD_TOKEN_ISSUER");
     internal string Resource => Required("RESOURCE");
     internal string Auth => Required("AUTH_URL");
@@ -99,7 +101,7 @@ internal sealed class Settings(IConfiguration config)
         if (config["ANON_KEY"] != null || !Regex.IsMatch(Required("PUBLISHABLE_KEY"), @"\Asb_publishable_[a-zA-Z0-9_-]+\z") ||
             !Guarded || !Renew || !Governed || config["RULES"] != null || config["WORKLOAD_KEY"] != null || Writes)
             throw new InvalidOperationException("A governed read-only release with explicit workload keys is required.");
-        foreach (var value in new[] { Issuer, Resource, Auth, Required("GATEWAY"), Required("GENERIC") })
+        foreach (var value in new[] { Issuer, Resource, Auth, DataIssuer, KeycloakEndpoint, Required("GATEWAY"), Required("GENERIC") })
             if (!Uri.TryCreate(value, UriKind.Absolute, out var url) || url.Scheme != "https" ||
                 url.UserInfo + url.Query + url.Fragment != "")
                 throw new InvalidOperationException("Only fixed HTTPS endpoints are allowed");
@@ -109,7 +111,7 @@ internal sealed class Settings(IConfiguration config)
             throw new InvalidOperationException("Reuse of secrets");
         if (Native)
         {
-            string[] enterprise = ["ISSUER", "WEB_CLIENT", "EXCHANGE_CLIENT", "EXCHANGE_SECRET",
+            string[] enterprise = ["KEYCLOAK_BACKCHANNEL", "ISSUER", "WEB_CLIENT", "EXCHANGE_CLIENT", "EXCHANGE_SECRET",
                 "EVENTS_CLIENT", "EVENTS_SECRET", "PORTAL_CLIENT", "PORTAL_SECRET", "DELEGATED_CLIENT",
                 "DELEGATED_SECRET", "DELEGATED_REDIRECT", "OAUTH_ADDITIONAL_CLIENTS"];
             if (Discovery || enterprise.Any(name => config[name] != null))
@@ -123,7 +125,7 @@ internal sealed class Settings(IConfiguration config)
                 throw new InvalidOperationException("Expected a dedicated workload issuer and signing key.");
         }
         else if (config["WORKLOAD_TOKEN_ISSUER"] != null || config["WORKLOAD_SIGNING_PEM"] != null ||
-            config["WORKLOAD_SIGNING_KID"] != null || Issuer == Auth)
+            config["WORKLOAD_SIGNING_KID"] != null || Issuer == Auth || Issuer == DataIssuer)
             throw new InvalidOperationException("Use distinct Keycloak and Supabase endpoints and Keycloak token exchange.");
         OAuthDiscovery.Validate(this);
         if (Personal)
@@ -147,6 +149,9 @@ internal sealed class Settings(IConfiguration config)
         if (!Native && Guarded)
         {
             _ = IdentityGuard.AdminRoot(Issuer);
+            _ = IdentityGuard.AdminRoot(KeycloakEndpoint);
+            if (new Uri(Issuer).AbsolutePath != new Uri(KeycloakEndpoint).AbsolutePath)
+                throw new InvalidOperationException("The Keycloak backchannel must target the configured realm.");
             var reader = Required("EVENTS_CLIENT");
             if (reader == Web || reader == Exchange || reader == Agent || !keys.Add(Required("EVENTS_SECRET")))
                 throw new InvalidOperationException("Use a dedicated event reader.");

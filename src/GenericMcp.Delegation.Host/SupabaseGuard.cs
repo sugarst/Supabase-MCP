@@ -81,7 +81,7 @@ internal sealed class SupabaseGuard : IIdentityGuard, IDisposable
         Require(scopes.Contains(cfg.Candidate!.EntryScope));
         var effective = scopes.Intersect(OAuthDiscovery.Supported(cfg.Candidate)).ToList();
         if (scopes.Contains("offline_access")) effective.Add("offline_access");
-        var actor = Identity.ResolveAccount(cfg.Auth, account);
+        var actor = Identity.ResolveAccount(cfg.DataIssuer, account);
         var user = new Login(principal, Vault.Key(principal, session.ToString(), cfg.Resource), subject!, exp,
             string.Join(' ', effective), app.Field("mcp_pilot").ValueKind == JsonValueKind.True,
             false, authTime!.Value, source) { NativeData = new(actor.Account, actor.Actor, new(token, null, exp)) };

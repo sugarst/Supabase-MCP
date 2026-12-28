@@ -9,15 +9,18 @@ using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
-var selectedMode = config["AUTH_MODE"];
+string[] bound = ["AUTH_MODE", "AUTH_URL", "SUPABASE_ISSUER", "ISSUER", "KEYCLOAK_BACKCHANNEL",
+    "EXCHANGE_CLIENT", "WORKLOAD_TOKEN_ISSUER", "RESOURCE", "MCP_DATABASE_HOST", "MCP_DATABASE_PORT", "MCP_DATABASE_NAME"];
+var approved = bound.Where(key => config[key] != null).ToDictionary(key => key, key => config[key]);
 if (config["SecretsDirectory"] is { } path) config.AddKeyPerFile(path, optional: false, reloadOnChange: false);
-if (selectedMode != null && config["AUTH_MODE"] != selectedMode)
-    throw new InvalidOperationException("Conflicting AUTH_MODE values.");
+if (approved.Any(pair => config[pair.Key] != pair.Value))
+    throw new InvalidOperationException("A secret conflicts with the approved identity or database configuration.");
 var cfg = new Settings(config);
 cfg.Validate();
 var certDir = cfg.Required("CERTIFICATE_DIRECTORY");
 var cert = X509Certificate2.CreateFromPemFile(Path.Combine(certDir, "tls.crt"), Path.Combine(certDir, "tls.key"));
 var db = PostgresConnection.Configure(cfg.Required("IDENTITY_DB"));
+PostgresConnection.VerifyTarget(db, config["MCP_DATABASE_HOST"], config["MCP_DATABASE_PORT"], config["MCP_DATABASE_NAME"]);
 db.MaxPoolSize = 8;
 db.Timeout = 3;
 db.CommandTimeout = 4;

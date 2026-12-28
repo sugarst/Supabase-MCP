@@ -146,7 +146,7 @@ public sealed partial class HttpContractTests
     public async Task NativeDoesNotFallBackOrTrustClientMetadata()
     {
         await using var f = await Start(native: true);
-        foreach (var token in new[] { "alice", f.NativeToken(issuer:"https://other.invalid"),
+        foreach (var token in new[] { "alice", f.NativeToken(issuer:"https://auth.invalid"), f.NativeToken(issuer:"https://other.invalid"),
             f.NativeToken(audience:"order-mcp"), f.NativeToken(role:"service_role"),
             f.NativeToken(session:"invalid"), f.NativeToken(anonymous:true), f.NativeToken(client:"third-party") })
         {

@@ -6,14 +6,15 @@ using static Candidate;
 
 // An optional, offline-only binding of an already verified catalog to one isolated namespace.
 // The approval covers the final resources. Secret material is never read or rendered.
-internal sealed class ColdStart
+internal sealed partial class ColdStart
 {
     private readonly JsonObject config, images;
     private readonly string ns, dns, suffix, entryIp, jwks;
     private readonly Uri origin;
     private readonly List<JsonObject> resources = [];
     private readonly bool native;
-    private IEnumerable<string> Dependencies => Foundation.Where(name => !native || name != "kc");
+    private readonly Foundations? external;
+    private IEnumerable<string> Dependencies => external != null ? ["entry", "docs"] : Foundation.Where(name => !native || name != "kc");
     private static readonly string[] Foundation = ["db", "api", "kc", "entry", "docs"];
 
     private static string Label(string value)
@@ -45,15 +46,17 @@ internal sealed class ColdStart
             "Keycloak" => false,
             _ => throw new InvalidDataException("Expected Supabase or Keycloak authentication.")
         };
+        var lab = input.ContainsKey("layout") && input.Text("layout") == "IsolatedLab";
+        var fields = "dns clusterDomain origin gatewayNamespace gatewayName listener configRevision images signingKid signingModulus delegationCertificateSha256";
         Require(config.Select(p => p.Key).Where(k => k != "authMode").ToHashSet().SetEquals(
-            "dns clusterDomain origin entryIp gatewayNamespace gatewayName listener configRevision images signingKid signingModulus delegationCertificateSha256".Split()),
+            (fields + (lab ? " layout entryIp" : " foundations")).Split()),
             "unexpected runtime fields");
         ns = Label(environment);
-        Require(ns is not ("default" or "supabase" or "infra") && !ns.StartsWith("kube-", StringComparison.Ordinal),
+        Require(ns is not ("default" or "supabase" or "keycloak" or "infra") && !ns.StartsWith("kube-", StringComparison.Ordinal),
             "isolated application namespace required");
         suffix = Domain(ns + ".svc." + input.Text("clusterDomain"));
         dns = Ip(input.Text("dns"));
-        entryIp = Ip(input.Text("entryIp"));
+        entryIp = lab ? Ip(input.Text("entryIp")) : "";
         Require(entryIp != dns, "entry and DNS addresses must differ");
         origin = new Uri(input.Text("origin"), UriKind.Absolute);
         Require(origin.Scheme == "https" && origin.UserInfo.Length == 0 && origin.HostNameType == UriHostNameType.Dns &&
@@ -65,7 +68,11 @@ internal sealed class ColdStart
         Observation.Hash(input.Text("delegationCertificateSha256"));
 
         images = input.Obj("images");
-        Require(images.Select(p => p.Key).ToHashSet().SetEquals(pins.Select(p => p.Key).Concat(native ? ["db", "auth", "docs"] : new[] { "db", "auth", "kc", "docs" })),
+        if (!lab) external = ParseFoundations(input.Obj("foundations"));
+        var expected = pins.Select(p => p.Key).Append("docs").ToHashSet();
+        if (lab) expected.UnionWith(native ? ["db","auth"] : ["db","auth","kc"]);
+        else expected.Remove("postgrest");
+        Require(images.Select(p => p.Key).ToHashSet().SetEquals(expected),
             "incomplete runtime image set");
         foreach (var (name, _) in images)
         {
@@ -98,8 +105,8 @@ internal sealed class ColdStart
         resources.Add(ObjOf(new { apiVersion="v1", kind="ConfigMap", metadata=new { name }, data }));
 
     private string EntryConfig() => Source("deploy/k3s/entry/entry.conf")
-        .Replace("__IDENTITY_LISTENERS__", Source(native ? "deploy/k3s/entry/supabase.conf" : "deploy/k3s/entry/keycloak.conf"))
-        .Replace("__IDENTITY_ROUTES__", native ? "" : Source("deploy/k3s/entry/keycloak-routes.conf"));
+        .Replace("__IDENTITY_LISTENERS__", external != null ? ExternalListener(external) : Source(native ? "deploy/k3s/entry/supabase.conf" : "deploy/k3s/entry/keycloak.conf"))
+        .Replace("__IDENTITY_ROUTES__", external != null || native ? "" : Source("deploy/k3s/entry/keycloak-routes.conf"));
 
     private void Infrastructure(string app)
     {
@@ -127,14 +134,14 @@ internal sealed class ColdStart
         static object Port(int port, int target) => new { name="tcp-"+port, port, targetPort=target };
         object[] ports = app switch
         {
-            "entry" when native => [Port(8445,8445), Port(8090,8090)],
+            "entry" when native || external != null => [Port(8445,8445), Port(8090,8090)],
             "entry" => [Port(origin.Port,8443), Port(8445,8445), Port(8090,8090)],
             "api" => [Port(443,8443)],
             "db" => [Port(5432,5432)],
             _ => [Port(8080,8080)]
         };
         var service = ObjOf(new { selector=labels, ports });
-        if (app=="entry") service["clusterIP"]=entryIp;
+        if (app=="entry" && external == null) service["clusterIP"]=entryIp;
         Add("v1", "Service", app, service);
     }
 
@@ -161,13 +168,17 @@ internal sealed class ColdStart
             if (to!="delegation")
                 policies[to]["ingress"]!.AsArray().Add(ObjOf(new {from=new[]{Peer(from)},ports}));
         }
-        foreach (var app in new[]{"api","generic","delegation","delegation-cleanup"}) Allow(app,"db",5432);
-        foreach (var app in new[]{"generic","delegation"}) Allow(app,"api",8443);
-        if (!native)
+        if (external != null) ExternalEgress(policies, external);
+        else
         {
-            Allow("kc","db",5432);
-            Allow("delegation","entry",8443);
-            Allow("entry","kc",8080);
+            foreach (var app in new[]{"api","generic","delegation","delegation-cleanup"}) Allow(app,"db",5432);
+            foreach (var app in new[]{"generic","delegation"}) Allow(app,"api",8443);
+            if (!native)
+            {
+                Allow("kc","db",5432);
+                Allow("delegation","entry",8443);
+                Allow("entry","kc",8080);
+            }
         }
         foreach (var app in business) Allow(app,"entry",8445);
         Allow("entry","docs",8080);
@@ -195,7 +206,8 @@ internal sealed class ColdStart
         var pod = template.Obj("spec");
         pod["enableServiceLinks"]=false;
         pod["imagePullSecrets"]=new JsonArray(ObjOf(new {name="harbor"}));
-        if ((!native && app=="delegation") || business.Contains(app))
+        if (external != null) BindExternalPod(app,pod,business,external);
+        else if ((!native && app=="delegation") || business.Contains(app))
             pod["hostAliases"]=new JsonArray(ObjOf(new {ip=entryIp,hostnames=new[]{origin.Host}}));
         if (!Foundation.Contains(app))
         {
@@ -218,6 +230,11 @@ internal sealed class ColdStart
             if (volume["configMap"] is JsonObject map && maps.TryGetValue(map.Text("name"),out var resource))
                 mounted[map.Text("name")]=resource.Obj("data").DeepClone();
         if (app=="generic") mounted["verification"]=maps["catalog-verification"].Obj("data").DeepClone();
+        if (app=="delegation")
+        {
+            var settings = pod.Items("containers").Single().Items("envFrom").Single().Obj("configMapRef").Text("name");
+            mounted["delegation-settings"] = maps[settings].Obj("data").DeepClone();
+        }
         // A rotation of client configuration must not restart PostgreSQL.
         if (app=="db") return;
         template.Obj("metadata")["annotations"]=ObjOf(new Dictionary<string,string>
@@ -262,8 +279,15 @@ internal sealed class ColdStart
             "reserved infrastructure name");
         Map("catalog-approval",new {environment=ns,delegationSha256=policy});
         Map("catalog-verification",new {delegationCertificateSha256=config.Text("delegationCertificateSha256")});
-        Add("v1","PersistentVolumeClaim","pgdata",new {accessModes=new[]{"ReadWriteOnce"},
-            storageClassName="local-path",resources=new {requests=new {storage="2Gi"}}});
+        if (external == null)
+            Add("v1","PersistentVolumeClaim","pgdata",new {accessModes=new[]{"ReadWriteOnce"},
+                storageClassName="local-path",resources=new {requests=new {storage="2Gi"}}});
+        else if (business.Length > 0)
+            Map("workload-identity",new {
+                Delegation__Issuer=WorkloadIssuer,
+                Delegation__JwksUrl="https://entry:8445/internal/workload/jwks",
+                Delegation__ExchangeClient=external.Exchange ?? "mcp-delegation"
+            });
         foreach (var app in Dependencies) Infrastructure(app);
         Policies(business);
         Add("gateway.networking.k8s.io/v1","HTTPRoute","generic-mcp",new {
@@ -280,11 +304,12 @@ internal sealed class ColdStart
             metadata["namespace"]=ns;
             if (kind is "Deployment" or "CronJob") BindPod(resource,business);
         }
-        static string Batch(JsonObject r) => r.Text("kind") switch
+        string Batch(JsonObject r) => r.Text("kind") switch
         {
             "NetworkPolicy" => "network",
             "Deployment" => r.Obj("metadata").Text("name") switch
             {
+                "docs" when external != null => "internal-entry",
                 "db"=>"database", "api" or "kc" or "docs"=>"identity", "entry"=>"internal-entry", _=>"platform"
             },
             "CronJob"=>"maintenance",
@@ -292,16 +317,33 @@ internal sealed class ColdStart
             _=>"prerequisites"
         };
         Observation.CheckResources(new JsonArray(resources.Select(r=>r.DeepClone()).ToArray()),
-            business.Select(name=>(name,name)),suffix);
+            business.Select(name=>(name,name)),suffix,external != null);
         var steps=new (string Name, string Gate, int Timeout)[] {
             ("network","policies-enforced",60), ("prerequisites","services-and-external-config",120),
             ("database","database-ready-and-schema-approved",600), ("identity",native ? "auth-sessions-and-docs-ready" : "auth-realm-and-docs-ready",360),
             ("internal-entry",native ? "internal-entry-and-catalog-activation" : "internal-issuer-and-catalog-activation",180), ("platform","workloads-ready-and-catalog-verified",300),
             ("maintenance","cleanup-succeeded",240), ("public-entry","route-accepted-and-smoke-tested",180)
         };
+        if (external != null)
+            steps = [
+                ("network","policies-enforced",60), ("prerequisites","services-and-external-config",120),
+                ("internal-entry","entry-docs-and-catalog-activation",180),
+                ("platform","workloads-ready-and-catalog-verified",300),
+                ("maintenance","cleanup-succeeded",240), ("public-entry","route-accepted-and-smoke-tested",180)
+            ];
         var batches=steps.Select(s=>new {name=s.Name, gate=s.Gate, timeoutSeconds=s.Timeout,
             resources=new {apiVersion="v1",kind="List",items=resources.Where(r=>Batch(r)==s.Name).ToArray()}});
         var result=ObjOf(new {configRevision=config.Text("configRevision"),batches});
+        if (external != null)
+        {
+            result["foundations"] = config["foundations"]!.DeepClone();
+            result["preflight"] = ObjOf(new {
+                requiredBeforeApply = true,
+                checks = new[] { "database-tls-and-platform-schema", "supabase-jwks-and-user",
+                    "rest-mcp-gateway-and-rls", "provider-network-policies-and-capacity",
+                    native ? "native-session-status" : "keycloak-realm-exchange-and-events" }
+            });
+        }
         Require(!Regex.IsMatch(Encode(result),@"__[A-Z][A-Z_]+__|mcp\.example\.invalid|registry\.example\.invalid/"),
             "unresolved runtime template");
         return result;

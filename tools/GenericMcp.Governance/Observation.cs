@@ -135,7 +135,7 @@ public static class Observation
         var actual = app.Items("env").Single(e => e.Text("name").Replace(":","__").Equals(key, StringComparison.OrdinalIgnoreCase));
         Require(actual.Count == 2 && actual.Text("name") == key && actual.Text("value") == value,"B15 environment drift");
     }
-    private static void Workload(JsonObject spec, string name)
+    private static void Workload(JsonObject spec, string name, bool external)
     {
         var unit = IsUnit(name);
         var w = unit ? Unit : Policy.Obj("workload");
@@ -155,11 +155,18 @@ public static class Observation
         Env(app,"RateLimit__MaxConcurrent",w["maxConcurrent"]!.ToString());
         Env(app,"RateLimit__PermitsPerMinute",w["permitsPerMinute"]!.ToString());
         Env(app,"SecretsDirectory","/identity");
-        var keys = pod.Items("volumes").Single(v => v.Text("name") == "keys").Obj("secret")["items"];
+        var volume = pod.Items("volumes").Single(v => v.Text("name") == "keys");
+        var projection = volume.Obj(external ? "configMap" : "secret");
+        if (external)
+        {
+            Require(volume.Count == 2 && projection.Text("name") == "workload-identity" &&
+                projection.Count == 3 && projection.Number("defaultMode") == 288,
+                "B15 invalid workload identity projection");
+        }
         var expected = new JsonArray();
         foreach (var key in new[] { "Delegation__Issuer","Delegation__JwksUrl","Delegation__ExchangeClient" })
             expected.Add(new JsonObject { ["key"]=key, ["path"]=key });
-        Require(JsonNode.DeepEquals(keys, expected),"B15 unbounded secret projection");
+        Require(JsonNode.DeepEquals(projection["items"], expected),"B15 unbounded workload identity projection");
     }
 
     public static int Match(JsonObject deployment, JsonObject item)
@@ -182,7 +189,7 @@ public static class Observation
     }
 
     public static void CheckResources(JsonArray snapshot, IEnumerable<(string Deployment, string Container)> workloads,
-        string serviceDomain = "__SERVICE_DOMAIN__")
+        string serviceDomain = "__SERVICE_DOMAIN__", bool external = false)
     {
         var services = workloads.ToArray();
         var objects = snapshot.Select(n => n!.AsObject()).ToArray();
@@ -194,8 +201,24 @@ public static class Observation
                 "B15 unregistered business deployment");
         JsonObject Find(string name) => deployments.Single(o => o.Obj("metadata").Text("name") == name);
         var shared = Find("generic").Obj("spec");
-        Env(App(shared,"postgrest"),"PGRST_DB_POOL",Policy["pool"]!.ToString());
         var generic = App(shared,"generic");
+        if (external)
+        {
+            Require(Pod(shared).Items("containers").Select(c => c.Text("name")).Order().SequenceEqual(["edge","generic"]),
+                "B15 unexpected container in external Generic pod");
+            Env(generic,"Supabase__UsePostgrestSidecar","false");
+            Env(generic,"Auth__Mode","Supabase");
+            if (services.Length > 0)
+            {
+                var identity = objects.Single(o => o.Text("kind") == "ConfigMap" &&
+                    o.Obj("metadata").Text("name") == "workload-identity").Obj("data");
+                Require(identity.Count == 3 && identity.Text("Delegation__JwksUrl") == "https://entry:8445/internal/workload/jwks" &&
+                    identity.Text("Delegation__Issuer").StartsWith("https://", StringComparison.Ordinal) &&
+                    !string.IsNullOrWhiteSpace(identity.Text("Delegation__ExchangeClient")),
+                    "B15 invalid public workload verification settings");
+            }
+        }
+        else Env(App(shared,"postgrest"),"PGRST_DB_POOL",Policy["pool"]!.ToString());
         Env(generic,"RateLimit__Enabled","true");
         Env(generic,"RateLimit__MaxConcurrent",Policy["genericConcurrency"]!.ToString());
         Env(generic,"RateLimit__PermitsPerMinute",Policy["genericPerMinute"]!.ToString());
@@ -206,7 +229,7 @@ public static class Observation
         {
             var target = Find(name);
             var spec = target.Obj("spec");
-            Workload(spec,container);
+            Workload(spec,container,external);
             var w = IsUnit(name) ? Unit : Policy.Obj("workload");
             var running = objects.Where(o => o.Text("kind")=="Pod" && o["metadata"]?["labels"]?["app"]?.ToString()==name).ToArray();
             Require(running.Length <= w.Number("replicas") + w.Number("maxSurge"),"B15 excess live Pods including drain");
@@ -214,7 +237,7 @@ public static class Observation
             {
                 var actual = spec.DeepClone().AsObject();
                 actual["template"] = pod.DeepClone();
-                Workload(actual,container);
+                Workload(actual,container,external);
             }
             Require(App(spec,"edge").Items("volumeMounts").Any(m => m["readOnly"]?.GetValue<bool>() == true &&
                 m.Text("name") == "edge" && m.Text("mountPath") == "/config"),"B15 edge mount");

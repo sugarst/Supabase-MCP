@@ -104,7 +104,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
         };
         if (client != null) claims["client_id"] = client;
         return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor {
-            Issuer = issuer ?? "https://auth.invalid", Audience = audience,
+            Issuer = issuer ?? "https://project.example.org/auth/v1", Audience = audience,
             SigningCredentials = new(NativeKey.Value, SecurityAlgorithms.RsaSha256),
             Claims = claims, Expires = Clock.GetUtcNow().AddMinutes(5).UtcDateTime
         });
@@ -152,6 +152,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
             config["PAT_ENVIRONMENT"] = "fixture";
             config["PAT_HMAC_KEY"] = Key();
             Scope += " offline_access";
+            config["SUPABASE_ISSUER"] = "https://project.example.org/auth/v1";
             config["WORKLOAD_TOKEN_ISSUER"] = "https://workload.invalid";
             config["WORKLOAD_SIGNING_PEM"] = WorkloadPem.Value;
             config["WORKLOAD_SIGNING_KID"] = "workload";
