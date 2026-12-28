@@ -10,6 +10,9 @@ containers:
         if [ ! -f "$PGDATA/PG_VERSION" ]; then
           initdb -U postgres --pwfile=/init/pw --auth-local=trust --auth-host=scram-sha-256 --encoding=UTF8 --locale=C --no-instructions
         fi
+        # A retained volume can regain group write permission on fsGroup mount.
+        # Restore only the data directory mode as its owner, on every start.
+        chmod 0700 "$PGDATA"
         printf "local all all trust\nhostssl all all all scram-sha-256\n" > /tmp/mcp-hba.conf
         cp /tls/tls.key /tmp/server.key
         chmod 600 /tmp/server.key

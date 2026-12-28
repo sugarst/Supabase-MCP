@@ -87,6 +87,14 @@ try {
         foreach ($item in $steps.resources.items | Where-Object kind -eq Deployment) {
             $pods[$item.metadata.name]=$item.spec.template.spec
         }
+        $dbStart=$pods.db.containers[0].command[2] -split '\r?\n'
+        $restoreMode=[array]::IndexOf($dbStart,'chmod 0700 "$PGDATA"')
+        $endInit=[array]::IndexOf($dbStart,'fi')
+        if ($endInit -lt 0 -or $restoreMode -le $endInit -or
+            !($dbStart[($restoreMode+1)..($dbStart.Length-1)] -cmatch '^exec postgres ') -or
+            $pods.db.containers[0].securityContext.runAsUser -ne 100) {
+            throw 'PostgreSQL must restore the retained data directory mode as its owner before startup'
+        }
         if ($pods.api.initContainers[0].name -ne 'wait-db' -or
             $pods.api.initContainers[0].image -ne $references.psql -or
             $pods.api.initContainers[0].command[2] -notmatch 'timeout -k 2 60' -or
