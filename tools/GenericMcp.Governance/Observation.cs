@@ -19,6 +19,44 @@ public static class Observation
             "policy sources changed, rebuild required");
     }
 
+    // Catalog rendering has no status. Require live evidence when the ledger accepts
+    // a bound release. A business rollout must not depend on unrelated Pod readiness.
+    public static void VerifyRollout(JsonObject state, JsonArray snapshot, string? target = null)
+    {
+        if (!state.ContainsKey("runtime")) return;
+        foreach (var (name, _) in state.Obj("services"))
+        {
+            if (target != null && name != target) continue;
+            var deployment = snapshot.OfType<JsonObject>().Single(o => o.Text("kind") == "Deployment" &&
+                o.Obj("metadata").Text("name") == name);
+            var metadata = deployment.Obj("metadata");
+            var spec = deployment.Obj("spec");
+            var replicas = spec.Number("replicas");
+            Require(deployment["status"] is JsonObject && metadata["generation"] != null,
+                "missing live deployment status");
+            var status = deployment.Obj("status");
+            Require(metadata.Number("generation") > 0 && metadata["deletionTimestamp"] == null &&
+                JsonNode.DeepEquals(status["observedGeneration"],metadata["generation"]) &&
+                new[]{"replicas","updatedReplicas","readyReplicas","availableReplicas"}
+                    .All(k => JsonNode.DeepEquals(status[k],replicas)), "deployment rollout incomplete");
+
+            var pods = snapshot.OfType<JsonObject>().Where(o => o.Text("kind") == "Pod" &&
+                o["metadata"]?["labels"]?["app"]?.ToString() == name).ToArray();
+            Require(pods.Length == replicas,"missing business Pods or old Pods still draining");
+            foreach (var pod in pods)
+            {
+                Require(pod["metadata"]?["deletionTimestamp"] == null && pod["status"]?["phase"]?.ToString() == "Running" &&
+                    pod.Obj("status").Items("conditions").Single(c => c.Text("type") == "Ready").Text("status") == "True",
+                    "business Pod is not ready");
+                foreach (var container in Pod(spec).Items("containers"))
+                {
+                    var actual = pod.Obj("spec").Items("containers").Single(c => c.Text("name") == container.Text("name"));
+                    Require(actual.Text("image") == container.Text("image"),"business Pod image drift");
+                }
+            }
+        }
+    }
+
     public static void Hash(string value) => Require(Regex.IsMatch(value, @"\A[a-f0-9]{64}\z"), "expected sha256");
 
     // Verify measurements independently of the receiver's aggregate pass/fail flag.
@@ -79,6 +117,13 @@ public static class Observation
             exception.Text("trace") == gap && exception.Number("attempts") == 1, "unmatched audit recovery");
     }
     public static void Image(string value) => Require(Regex.IsMatch(value, @"\A[^\s@]+@sha256:[a-f0-9]{64}\z"), "immutable image required");
+    public static string Repository(string image)
+    {
+        var match = Regex.Match(image, @"\A(?<repo>[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?/(?:[a-z0-9]+(?:[._-][a-z0-9]+)*/)*[a-z0-9]+(?:[._-][a-z0-9]+)*)(?::[\w.-]+)?@sha256:[a-f0-9]{64}\z");
+        Require(match.Success, "expected fully qualified immutable image");
+        return match.Groups["repo"].Value;
+    }
+
     private static bool IsUnit(string name) => Regex.IsMatch(name, @"\A[a-z][a-z0-9]{0,18}unit[12]\z");
     public static JsonObject Isolation(IEnumerable<string> services)
     {
@@ -111,7 +156,18 @@ public static class Observation
     {
         var services = state.Obj("services");
         Require(JsonNode.DeepEquals(state["isolation"], Isolation(services.Select(p => p.Key))), "B15 isolation evidence mismatch");
-        Require(state.Count == 8 && state.ContainsKey("epoch") &&
+        var bound = state.ContainsKey("runtime");
+        if (bound)
+        {
+            var runtime = state.Obj("runtime");
+            Hash(runtime.Text("sha256"));
+            var domain = runtime.Text("serviceDomain");
+            Require(runtime.Count == 2 && state.Number("epoch") > 0 &&
+                domain.StartsWith(state.Text("environment") + ".svc.", StringComparison.Ordinal) &&
+                domain.Length <= 253 && domain.Split('.').All(s => Regex.IsMatch(s, @"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z")),
+                "invalid runtime identity");
+        }
+        Require(state.Count == (bound ? 9 : 8) && state.ContainsKey("epoch") &&
             Regex.IsMatch(state.Text("environment"), @"\A[a-z][a-z0-9-]{0,47}\z") && state.Number("revision") > 0 &&
             (state["epoch"] == null || state.Number("epoch") >= 0), "invalid platform observation");
         foreach (var field in new[] { "manifest", "active", "platform" }) Hash(state.Text(field));
@@ -124,7 +180,12 @@ public static class Observation
                 deployment.Length != 0 && app.Length != 0 && used.Add(deployment), "one workload per registered business service");
             Require(name == deployment && name == app || !new[]{name,deployment,app}.Any(IsUnit),"B15 unit identity drift");
             foreach (var field in new[] { "contract","rights","sdk","spec" }) Hash(item.Text(field));
-            Image(item.Text("image"));
+            if (bound)
+            {
+                Require(name == deployment && name == app && name is not ("docs" or "entry"), "invalid bound service");
+                Repository(item.Text("image"));
+            }
+            else Image(item.Text("image"));
         }
     }
 
@@ -169,12 +230,85 @@ public static class Observation
         Require(JsonNode.DeepEquals(projection["items"], expected),"B15 unbounded workload identity projection");
     }
 
+    // Compare managed fields. Only strip known API defaults, never arbitrary injected settings.
+    public static string SpecDigest(JsonObject original)
+    {
+        static void Default(JsonObject obj, string field, JsonNode value)
+        {
+            if (JsonNode.DeepEquals(obj[field],value)) obj.Remove(field);
+        }
+        var spec = original.DeepClone().AsObject();
+        Default(spec,"progressDeadlineSeconds",600);
+        Default(spec,"revisionHistoryLimit",10);
+        if (spec["strategy"] is JsonObject strategy) Default(strategy,"type","RollingUpdate");
+        if (spec["template"]?["metadata"] is JsonObject meta && meta["creationTimestamp"] == null)
+            meta.Remove("creationTimestamp");
+        var pod = Pod(spec);
+        Default(pod,"restartPolicy","Always");
+        Default(pod,"terminationGracePeriodSeconds",30);
+        Default(pod,"dnsPolicy","ClusterFirst");
+        Default(pod,"schedulerName","default-scheduler");
+        foreach (var volume in pod.ContainsKey("volumes") ? pod.Items("volumes") : [])
+        foreach (var source in new[]{"configMap","secret"})
+            if (volume[source] is JsonObject map) Default(map,"defaultMode",420);
+        foreach (var container in pod.Items("containers"))
+        {
+            Default(container,"imagePullPolicy","IfNotPresent");
+            Default(container,"terminationMessagePath","/dev/termination-log");
+            Default(container,"terminationMessagePolicy","File");
+            foreach (var key in new[]{"startupProbe","livenessProbe","readinessProbe"})
+            {
+                if (container[key] is not JsonObject probe) continue;
+                Default(probe,"timeoutSeconds",1);
+                Default(probe,"successThreshold",1);
+                Default(probe,"failureThreshold",3);
+                Default(probe,"periodSeconds",10);
+                if (probe["httpGet"] is JsonObject http) Default(http,"scheme","HTTP");
+            }
+        }
+        return Digest(spec);
+    }
+
+    // The release snapshot contains the managed resources and optional live Pods.
+    // Only registered application images vary independently of the platform fingerprint.
+    public static string Platform(JsonObject state, JsonArray snapshot)
+    {
+        var managed = new JsonObject();
+        foreach (var node in snapshot)
+        {
+            var resource = node!.DeepClone().AsObject();
+            var metadata = resource.Obj("metadata");
+            Require(metadata.Text("namespace") == state.Text("environment"), "unexpected namespace");
+            var kind = resource.Text("kind");
+            if (kind == "Pod") continue;
+            var name = metadata.Text("name");
+            foreach (var key in new[]{"uid","resourceVersion","generation","creationTimestamp","managedFields"})
+                metadata.Remove(key);
+            if (metadata["annotations"] is JsonObject annotations)
+            {
+                annotations.Remove("deployment.kubernetes.io/revision");
+                annotations.Remove("kubectl.kubernetes.io/last-applied-configuration");
+                if (annotations.Count == 0) metadata.Remove("annotations");
+            }
+            resource.Remove("status");
+            if (kind == "Deployment")
+            {
+                var spec = resource.Obj("spec");
+                if (state.Obj("services")[name] is JsonObject service)
+                    Require(App(spec,service.Text("container")).Remove("image"),"missing business image");
+                resource["spec"] = SpecDigest(spec);
+            }
+            managed.Add(kind + "/" + name,resource);
+        }
+        return Digest(managed);
+    }
+
     public static int Match(JsonObject deployment, JsonObject item)
     {
         Require(deployment.Text("kind") == "Deployment" && deployment.Obj("metadata").Text("name") == item.Text("deployment"),"deployment mismatch");
         var spec = deployment.Obj("spec").DeepClone().AsObject();
         var app = App(spec,item.Text("container"));
-        Require(app.Text("image") == item.Text("image") && app.Remove("image") && Digest(spec) == item.Text("spec"),"live deployment drift");
+        Require(app.Text("image") == item.Text("image") && app.Remove("image") && SpecDigest(spec) == item.Text("spec"),"live deployment drift");
         return app.GetElementIndex();
     }
 
@@ -182,7 +316,10 @@ public static class Observation
     {
         State(state);
         var services = state.Obj("services").Select(k => k.Value!.AsObject()).ToArray();
-        CheckResources(snapshot,services.Select(i => (i.Text("deployment"),i.Text("container"))));
+        var runtime = state["runtime"] as JsonObject;
+        CheckResources(snapshot,services.Select(i => (i.Text("deployment"),i.Text("container"))),
+            runtime?.Text("serviceDomain") ?? "__SERVICE_DOMAIN__",runtime != null);
+        if (runtime != null) Require(Platform(state,snapshot) == state.Text("platform"),"managed platform drift");
         foreach (var item in services)
             Match(snapshot.Single(o => o!.Text("kind")=="Deployment" &&
                 o!.Obj("metadata").Text("name")==item.Text("deployment"))!.AsObject(),item);

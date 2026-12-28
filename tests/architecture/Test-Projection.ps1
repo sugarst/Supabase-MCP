@@ -23,6 +23,98 @@ function Assert-Rejected([scriptblock]$Action) {
     try { & $Action } catch { return }
     throw 'Unexpected projection acceptance'
 }
+function Test-IndependentRelease($Plan, $Runtime, $Directory, $Pins, $Mode) {
+    $release='tools/GenericMcp.Release/bin/Release/net10.0/GenericMcp.Release.dll'
+    $db="$work/$Mode.db"
+    $archive="$work/$Mode.json"
+    $request=@{directory=$Directory;manifest=(Get-Sha "$Directory/manifest.json");epoch=2;environment='offline'
+        sdk=@{orchid=$Pins['orchid.json'];iris=$Pins['iris.json']};runtime=$Runtime;runtimeSha256=$Plan.runtimeSha256}
+    $request | ConvertTo-Json -Depth 20 | Set-Content $archive
+    $baseline=dotnet $compiler implementation $archive | ConvertFrom-Json -AsHashtable -Depth 90
+    $state=$baseline.state
+    $managed=$baseline.objects
+    $target=$managed | Where-Object { $_.kind -eq 'Deployment' -and $_.metadata.name -eq 'orchid' }
+    $app=$target.spec.template.spec.containers | Where-Object name -eq orchid
+    $original=$app.image
+    if ($state.runtime.sha256 -cne $Plan.runtimeSha256 -or $original -cne $Runtime.images.orchid -or
+        $state.runtime.serviceDomain -cne 'offline.svc.cluster.local') { throw 'Unbound release archive' }
+    $target.metadata.uid='test-uid'
+    $target.metadata.resourceVersion='101'
+    $target.spec.template.spec.dnsPolicy='ClusterFirst'
+    $target.spec.progressDeadlineSeconds=600
+    $app.imagePullPolicy='IfNotPresent'
+    function Invoke-Journal($Command) {
+        $Command.observed=$state
+        $Command.objects=$managed
+        $Command | ConvertTo-Json -Depth 95 -Compress | dotnet $release $db | ConvertFrom-Json -AsHashtable -Depth 95
+    }
+    # Desired resources alone cannot prove that a release has finished.
+    Assert-Rejected { Invoke-Journal @{action='initialize';approval='approved-baseline'} }
+    $pods=@{}
+    foreach ($deployment in $managed | Where-Object { $_.kind -eq 'Deployment' -and $_.metadata.name -in 'iris','orchid' }) {
+        $name=$deployment.metadata.name
+        $deployment.metadata.generation=1
+        $deployment.status=@{observedGeneration=1;replicas=1;updatedReplicas=1;readyReplicas=1;availableReplicas=1}
+        $pods[$name]=@{apiVersion='v1';kind='Pod';metadata=@{namespace='offline';name="$name-1";labels=@{app=$name}}
+            spec=($deployment.spec.template.spec | ConvertTo-Json -Depth 40 | ConvertFrom-Json -AsHashtable)
+            status=@{phase='Running';conditions=@(@{type='Ready';status='True'})}}
+        $managed+=$pods[$name]
+    }
+    $null=Invoke-Journal @{action='initialize';approval='approved-baseline'}
+    $candidate=@{service='orchid';image=('registry.example.org/team/orchid@sha256:'+('7'*64))
+        commit='a'*40;version='v2';evidence='b'*64}
+    foreach ($bad in @(@{service='generic'},@{image=$Runtime.images.docs},@{rights='f'*64})) {
+        $invalid=$candidate.Clone()
+        foreach ($key in $bad.Keys) { $invalid[$key]=$bad[$key] }
+        Assert-Rejected { Invoke-Journal @{action='propose';candidate=$invalid} }
+    }
+    $gateway=$managed | Where-Object { $_.kind -eq 'Deployment' -and $_.metadata.name -eq 'gateway' }
+    $prior=$gateway.spec.template.spec.containers[0].image
+    $gateway.spec.template.spec.containers[0].image=$Runtime.images.docs
+    Assert-Rejected { Invoke-Journal @{action='propose';candidate=$candidate} }
+    $gateway.spec.template.spec.containers[0].image=$prior
+    $target.metadata.namespace='other'
+    Assert-Rejected { Invoke-Journal @{action='propose';candidate=$candidate} }
+    $target.metadata.namespace='offline'
+    foreach ($rollback in $false,$true) {
+        if ($rollback) { $candidate.rollback=1; $candidate.image=$original; $candidate.version='v1' }
+        $proposal=Invoke-Journal @{action='propose';candidate=$candidate}
+        $change=Invoke-Journal @{action='begin';plan=$proposal.plan;deployment=$target;approvedId=$proposal.id;approval='approved'}
+        $patch=$change.patch
+        if (($patch.op -join ',') -cne 'test,test,test,test,test,test,replace' -or
+            ($patch.path -join ',') -cne ('/metadata/namespace,/metadata/name,/metadata/uid,/metadata/resourceVersion,'+
+                '/spec/template/spec/containers/0/name,/spec/template/spec/containers/0/image,/spec/template/spec/containers/0/image') -or
+            $patch[-1].value -cne $candidate.image -or $patch[-2].value -cne $app.image -or
+            $change.after.platform -cne $state.platform) { throw 'Release escaped its business container' }
+        $app.image=$patch[-1].value
+        $state=$change.after
+        $target.metadata.generation++
+        $check=@{action='reconcile';id=$proposal.id;receipt='c'*64}
+        Assert-Rejected { Invoke-Journal $check }
+        $target.status.observedGeneration=$target.metadata.generation
+        Assert-Rejected { Invoke-Journal $check }
+        $pods.orchid.spec.containers[0].image=$candidate.image
+        $pods.orchid.status.conditions[0].status='False'
+        Assert-Rejected { Invoke-Journal $check }
+        $pods.orchid.status.conditions[0].status='True'
+        $oldPod=$pods.orchid.Clone()
+        $oldPod.metadata=@{namespace='offline';name='draining';labels=@{app='orchid'};deletionTimestamp='pending'}
+        $managed+=$oldPod
+        Assert-Rejected { Invoke-Journal $check }
+        $managed=$managed[0..($managed.Count-2)]
+        $receipt=Invoke-Journal $check
+        $state | ConvertTo-Json -Depth 40 | Set-Content "$work/approved.json"
+        $replay=dotnet $compiler implementation $archive "$work/approved.json" | ConvertFrom-Json -Depth 90
+        if ($receipt.status -cne 'active' -or $replay.state.services.orchid.image -cne $candidate.image -or
+            $replay.state.services.iris.image -cne $Runtime.images.iris) {
+            throw 'Release replay mismatch'
+        }
+    }
+    $request.runtimeSha256='0'*64
+    $request | ConvertTo-Json -Depth 20 | Set-Content $archive
+    Assert-Rejected { dotnet $compiler implementation $archive }
+    Write-Output "PASS $Mode bound image promotion, rollback, replay and platform drift rejection"
+}
 Push-Location "$PSScriptRoot/../.."
 try {
     Copy-Item -LiteralPath "$Evidence/discovery.json" -Destination $inputs
@@ -41,12 +133,17 @@ try {
         Set-Content "$inputs/orchid.json"
     $pins['stock.json']=Get-Sha "$inputs/stock.json"
     $pins['orchid.json']=Get-Sha "$inputs/orchid.json"
-    $reg.isolation.orchid='read-v1'
+    (Get-Content "$inputs/orchid.json" -Raw).Replace('orchid','iris') | Set-Content "$inputs/iris.json"
+    $pins['iris.json']=Get-Sha "$inputs/iris.json"
+    $reg.isolation=@{orchid='read-v1';iris='read-v1'}
     $reg.registration=(Get-Content catalog/business/inventory-only.json -Raw).Replace('"inventory"','"orchid"').Replace('"inventory.check"','"orchid.check"') | ConvertFrom-Json -AsHashtable
+    $second=($reg.registration.contracts[0] | ConvertTo-Json -Depth 10).Replace('orchid','iris') | ConvertFrom-Json -AsHashtable
+    $reg.registration.contracts+=$second
+    $reg.registration.releases[1].services+='iris'
     $reg.registration.data.profile=Get-Content catalog/stock-items.example.json -Raw | ConvertFrom-Json -AsHashtable
     $reg | ConvertTo-Json -Depth 25 | Set-Content $registry
     $images=@{}
-    foreach ($key in 'generic','gateway','delegation','postgrest','psql','edge','orchid') {
+    foreach ($key in 'generic','gateway','delegation','postgrest','psql','edge','orchid','iris') {
         $images[$key]='sha256:'+('1'*64)
     }
     $env:MCP_CATALOG_IMAGES="$work/locks.json"
@@ -114,7 +211,7 @@ try {
             $issuerPeers=$entry.spec.ingress | Where-Object {$_.ports.port -contains 8443}
             $keyPeers=$entry.spec.ingress | Where-Object {$_.ports.port -contains 8445}
             if (($issuerPeers.from.podSelector.matchLabels.app -join ',') -ne 'delegation' -or
-                ($keyPeers.from.podSelector.matchLabels.app -join ',') -ne 'orchid' -or
+                ($keyPeers.from.podSelector.matchLabels.app | Sort-Object) -join ',' -ne 'iris,orchid' -or
                 $pods.orchid.initContainers -or $pods.generic.initContainers -or
                 $pods.api.initContainers.Count -ne 1 -or $pods.db.containers[0].image -ne $references.db -or
                 $pods.api.initContainers[0].env.valueFrom.secretKeyRef.key -notcontains 'DB_PASSWORD' -or
@@ -166,16 +263,40 @@ try {
                         api=@{service='iam';app='sso';port=9443;targetPort=8443}
                     }
                 }
+                # The platform must stand alone before the first business registration.
+                $baseOnly=$external | ConvertTo-Json -Depth 12 | ConvertFrom-Json -AsHashtable
+                $baseOnly.directory=$first.directory
+                $baseOnly.previous=$null
+                $baseOnly.revision=1
+                foreach ($key in 'iris','orchid') { $baseOnly.runtime.images.Remove($key) }
+                $baseOnly | ConvertTo-Json -Depth 12 | Set-Content $file
+                $emptyPlan=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
+                if (($emptyPlan.runtime.batches.name -join ',') -cne 'network,prerequisites,internal-entry,platform,maintenance,public-entry' -or
+                    $emptyPlan.runtime.batches.resources.items.metadata.name -contains 'workload-identity') {
+                    throw 'Shared platform requires a business workload'
+                }
                 $external | ConvertTo-Json -Depth 12 | Set-Content $file
                 $split=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
                 $objects=$split.runtime.batches.resources.items
                 $all=$objects | ConvertTo-Json -Depth 80
-                if (($split.runtime.batches.name -join ',') -cne 'network,prerequisites,internal-entry,platform,maintenance,public-entry' -or
+                if (($split.runtime.batches.name -join ',') -cne 'network,prerequisites,internal-entry,platform,business-iris,business-orchid,maintenance,public-entry' -or
                     !$split.runtime.preflight.requiredBeforeApply -or $split.planSha256 -eq $delivery.planSha256 -or
                     ($objects | Where-Object { $_.metadata.namespace -ne 'offline' -or $_.metadata.name -in 'api','db','kc' }) -or
                     $all -match 'PersistentVolumeClaim|hostAliases|rest-env|kc-env|auth-env|/postgrest@|/admin/realms') {
                     throw 'External release must own MCP resources only'
                 }
+                $batch=$split.runtime.batches | Where-Object name -eq business-orchid
+                $shared=$split.runtime.batches | Where-Object name -eq platform
+                $route=@($objects | Where-Object kind -eq HTTPRoute)
+                $matches=$route[0].spec.rules.matches.path
+                if ($batch.resources.items.Count -ne 1 -or $batch.resources.items[0].metadata.name -cne 'orchid' -or
+                    ($shared.resources.items.metadata.name | Sort-Object) -join ',' -cne 'delegation,gateway,generic' -or
+                    $route.Count -ne 1 -or $route[0].spec.rules.backendRefs.name -join ',' -cne 'entry' -or
+                    ($matches | Where-Object type -eq PathPrefix).value -join ',' -cne '/console,/docs' -or
+                    ($matches | Where-Object type -eq Exact).value -join ',' -cne '/,/mcp,/healthz,/.well-known/oauth-protected-resource/mcp,/link,/session') {
+                    throw 'Expected one public MCP path and independent workload batches'
+                }
+                Test-IndependentRelease $split $runtime $directory $pins $(if ($enterprise) {'Keycloak'} else {'Supabase'})
                 $actual=@{}
                 foreach ($app in $objects | Where-Object kind -eq Deployment) { $actual[$app.metadata.name]=$app.spec.template.spec }
                 $identity=($objects | Where-Object { $_.metadata.name -eq 'workload-identity' }).data
@@ -255,11 +376,11 @@ try {
         $client=Get-Content "$directory/workbuddy.json" -Raw | ConvertFrom-Json
         $contracts=Get-Content "$directory/contracts.json" -Raw | ConvertFrom-Json -AsHashtable
         $tool='orchid__check_stock'
-        if ($contracts.Count -ne (7+[int]$active) -or $contracts.Contains($tool) -ne $active -or
+        if ($contracts.Count -ne (7+2*[int]$active) -or $contracts.Contains($tool) -ne $active -or
             ($client.tools -contains $tool) -ne $active -or ($client.retryOnSession404 -contains $tool) -ne $active -or
             ($client.scopes -contains 'orchid.check') -ne $active) { throw "Incorrect service policy r$revision" }
         $sdk=@{}
-        if ($active) { $sdk.orchid=$pins['orchid.json'] }
+        if ($active) { $sdk=@{orchid=$pins['orchid.json'];iris=$pins['iris.json']} }
         $manifest=Get-Sha "$directory/manifest.json"
         @{directory=$directory;manifest=$manifest;epoch=$revision;environment='offline';sdk=$sdk} |
             ConvertTo-Json | Set-Content "$work/archive.json"
@@ -267,8 +388,8 @@ try {
         if ($rendered.state.revision -ne $revision -or $rendered.state.active -cne $plan.record.policySha256 -or
             [bool]$rendered.state.services.orchid -ne $active) { throw "Incorrect rendered workload r$revision" }
         if ($revision -eq 3) {
-            if ($plan.changes.removed.Count -ne 1 -or $plan.changes.removed[0] -cne $tool -or
-                $plan.retired.Count -ne 1 -or $plan.retired[0].path -cne '/internal/orchid-audit/check_stock' -or
+            if (($plan.changes.removed | Sort-Object) -join ',' -cne "iris__check_stock,$tool" -or
+                ($plan.retired.path | Sort-Object) -join ',' -cne '/internal/iris-audit/check_stock,/internal/orchid-audit/check_stock' -or
                 !(Select-String -LiteralPath "$directory/after-drain.sql" -SimpleMatch "service='orchid' and tool='check_stock'")) {
                 throw 'Incomplete withdrawal'
             }
@@ -342,6 +463,7 @@ try {
     }
     $inputs=$lab
     $images.Remove('orchid')
+    $images.Remove('iris')
     $images['order']='sha256:'+('1'*64)
     $images | ConvertTo-Json | Set-Content $env:MCP_CATALOG_IMAGES
     $reg | ConvertTo-Json -Depth 25 | Set-Content $registry

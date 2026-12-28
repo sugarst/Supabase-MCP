@@ -88,8 +88,33 @@ dotnet $catalog plan artifacts/approval/request.json
 - `generic-env` 提供 `Supabase__PublishableKey`、只读与审计连接、审计关联密钥。`adapter-env` 提供 `IDENTITY_DB`、`PUBLISHABLE_KEY`、委托与所选身份源的凭据。三个连接字符串的主机、端口和库名必须匹配批准目标，使用 `SSL Mode=VerifyFull;Root Certificate=/tls/ca.crt;GSS Encryption Mode=Disable`。清理任务仅从 `maintenance-env` 读取 `PGUSER`、`PGPASSWORD`，通过 `identity-db-ca/ca.crt` 校验服务端。保留独立的 `router-env` 和逐工具审计、工作负载密钥。
 - 编译器绑定身份源、签发者、资源、内部服务地址和数据库目标，Secret 不得覆盖。业务 Pod 从 `workload-identity` ConfigMap 获取三个验证字段，统一使用 `https://entry:8445/internal/workload/jwks`。原生模式有业务服务时，由 Delegation 使用专用业务密钥签发。企业模式使用批准的 realm 和 `exchangeClient`。
 - 候选镜像锁 `MCP_CATALOG_IMAGES` 仍覆盖完整的基础模板，包括 PostgREST。实际部署只使用 `runtime.batches`，默认没有底座镜像、PostgREST 边车、存储卷申请、固定 Entry IP 或 hostAliases。
-- 按 `network → prerequisites → internal-entry → platform → maintenance → public-entry` 顺序放行。逐批核验网络、Service 与外部配置、Entry 与 Docs 和目录激活、应用就绪与授权链路、清理首轮成功、HTTPRoute 与业务回归。目录准备和激活仍须遵守独立审批。更换业务镜像无需重建底座。
+- 首次按 `network → prerequisites → internal-entry → platform → business-<服务名> → maintenance → public-entry` 放行。逐批核验网络、Service 与外部配置、Entry 与 Docs 和目录激活、共享组件、各业务、清理首轮成功和公开入口。每个批次的 gate 和超时值以计划为准。
+- `platform` 只部署 Generic MCP、Delegation、Gateway。先验收通用能力、授权与目录。已登记业务按服务名排序，每一批只含一个 Deployment，逐一验证 mTLS、授权调用、越权拒绝和审计。零业务时没有业务批次。Service、网络策略和网关配置由平台统一维护。
+- 只创建一条指向 Entry 8090 的 HTTPRoute。MCP 客户端只连接精确路径 `/mcp`。根路径、文档、控制台、健康检查、发现、绑定和会话路径保留各自用途，仍受 Entry 及服务端控制。禁止公开内部 Gateway、Generic、业务服务和票据交换路径。
 - 从自建环境切换前应独立核对数据、绑定、签发者、证书、流量和回退方案。生成计划不会迁移数据，也不会删除原有资源或卷。禁止把缺少的资源自动视为可清理对象。
+
+### 底座就绪证明
+
+正式上线前，受信发布作业必须在应用第一批资源前验证 `runtime.preflight.checks` 的全部检查，并将证据与获批计划一起归档。Supabase 必须已就绪，选用 Keycloak 时还要验证它的独立 realm。任一失败都应停止，禁止自动切换认证模式。
+
+常规计划调用 `activation REQUEST APPROVAL` 时，审批对象除 `planSha256`、`businessApproval`、`dataApproval` 外必须提供 `preflight`。键集与计划中的检查名完全一致，值为各自证据文件的 SHA-256 小写十六进制摘要。目录编译器只核验审批、检查项和摘要格式，不执行真实探测，证据留在审批系统。没有 runtime 的离线候选和 IsolatedLab 均不得用作常规部署审批。
+
+### 已登记业务的单镜像发布与回退
+
+| 变更 | 发布范围 |
+|---|---|
+| 仅修改已批准范围内的业务规则，契约、SDK 锁、权限、容量和部署配置均不变 | 只更新一个已登记的业务容器。禁止执行目录激活、重放平台批次或重装底座 |
+| 新增、撤销或重映射工具和服务，改变依赖、权限、投影、服务部署参数 | 走目录或平台变更审批，重新计算差异、容量和网关配置。按影响范围发布，保留其他已批准业务镜像 |
+| 变更认证模式或底座 | 由对应维护方独立安排迁移与验收，另行核对会话、绑定和授权 |
+
+1. 归档干净提交的 `plan`、受信 manifest、原始非敏感 `runtime` 输入和 SDK 锁摘要。构建现有 `tools/GenericMcp.Release`。业务团队提交规则、测试与镜像摘要。受信作业核验源码、冻结用例、SDK、能力、数据范围与产物一致性，账本不检查镜像内部代码。
+2. 用 `dotnet $catalog implementation ARCHIVE.json` 建立基线。ARCHIVE 包含 `directory`、`manifest`（批准的 manifest.json 摘要）、`environment`、`epoch`（实际生效的正整数）、`sdk`（按服务名登记的锁摘要）、原始 `runtime` 和获批计划顶层的 `runtimeSha256`。后者绑定已渲染的全部批次、底座和前置检查，区别于整份计划的 `planSha256`。缺少两项 runtime 输入的输出仅供离线演练。
+3. 通过标准输入向 `dotnet GenericMcp.Release.dll 受保护账本.db` 提交 JSON。每次带上最新 `observed` 状态和 `objects` 现场快照。按计划包含全部受管资源，保留目标真实 UID、resourceVersion、名称及命名空间。受信作业应对照实际对象还原受管字段，例如排除 Service 自动分配的地址和 API 默认字段，保留策略、容器、配置与路由差异，保留 Deployment 的 generation、status 和业务 Pod 的 spec、标签、删除时间及就绪状态，用于核验容量和发布进度。禁止直接拿计划当作现场观测。首次核验后只执行一次 `initialize`，保管批准引用及账本。
+4. `propose` 的 `candidate` 仅含 `service`、同仓库不可变 `image`、40 位源码 `commit`、`version` 和验证 `evidence` 摘要。独立审批返回的计划 ID 后，`begin` 提交 `plan`、`approvedId`、`approval` 与现场 `deployment`。只向目标 Deployment 提交返回的 JSON Patch。它检查命名空间、名称、UID、resourceVersion、容器名和旧镜像，唯一写入是替换该业务容器的镜像。
+5. 检查目标就绪、正反授权、审计、通用工具及其他业务连续性。重新采集现场，使用 `reconcile` 提交 `id` 和 `receipt` 摘要。初始化和平台发布对账核验全部已登记业务，单业务发布对账核验目标服务。控制器必须已处理当前代次，实际、已更新、就绪、可用副本数均须达到期望且没有多余副本。业务 Pod 须处于 Running 和 Ready，应用与代理的镜像匹配，旧 Pod 已退出。未完成时保留待执行记录，待就绪后重新采集并对账。状态冲突时冻结排查。回退走同样流程，增加 `rollback` 指向同一活动基线下已生效的历史序号。隔离槽位使用 Recreate，更新该槽位可能短暂中断。共享容量和服务可用性仍需实测。
+6. 后续平台变更通过账本 `platform` 对照新候选。使用 `implementation ARCHIVE.json APPROVED_STATE.json` 复核合成后的镜像，按计划批次和资源标识使用复核后的对象，防止旧归档覆盖最新业务版本。禁止将扁平的 objects 一次性应用。
+
+[离线演练](../../../tests/architecture/Test-Projection.ps1)覆盖两种认证、零业务平台、两个已登记服务、单服务更新及回退，以及错误仓库、跨命名空间、平台漂移与错误摘要拒绝。
 
 ## 3. 隔离验收的部署输入（仅 IsolatedLab）
 
