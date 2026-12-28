@@ -71,7 +71,7 @@ Supabase 继续负责 Auth、数据和行权限。委托只使用 Auth API 和�
 
 | 键 | 镜像要求 |
 | --- | --- |
-| `db`、`auth`、`postgrest` | Supabase PostgreSQL 17（含 initdb 和 psql，默认 UID 100，可用 `LAB_POSTGRES_UID` 覆盖）、GoTrue、PostgREST |
+| `db`、`auth`、`postgrest` | Supabase PostgreSQL 17（含 initdb 和 psql，默认 UID 100，可用 `LAB_POSTGRES_UID` 覆盖）、Supabase Auth service、PostgREST |
 | `kc`、`edge`、`router` | 支持标准交换的 Keycloak 26.8、Nginx、含 sh、`/bin-aigw` 和 `/bin-envoy` 的 Agent Router（Envoy 1.40.2） |
 | `generic`、`order`、`adapter` | 带 sh、tar、sha256sum 的 ASP.NET 10 基础运行时，兼容 OrderMcp.Host 的 ASP.NET 10 运行时，及仅用作客户端和合成业务夹具的 Node 24 镜像 |
 

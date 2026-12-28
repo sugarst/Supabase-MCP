@@ -1,0 +1,42 @@
+containers:
+  - name: kc
+    command: [/opt/keycloak/bin/kc.sh, start, --import-realm]
+    env:
+      - {name: KC_HOSTNAME, value: "__ORIGIN__"}
+      - {name: KC_HTTP_ENABLED, value: "true"}
+      - {name: KC_PROXY_HEADERS, value: xforwarded}
+      - {name: KC_HEALTH_ENABLED, value: "true"}
+      - {name: KC_HTTP_MANAGEMENT_SCHEME, value: http}
+      - {name: KC_DB, value: postgres}
+      - {name: KC_DB_USERNAME, value: lab_kc}
+      - {name: KC_DB_URL, value: "jdbc:postgresql://db:5432/kc?sslmode=verify-full&sslrootcert=/tls/ca.crt"}
+      - {name: KC_DB_POOL_INITIAL_SIZE, value: "2"}
+      - {name: KC_DB_POOL_MAX_SIZE, value: "8"}
+      - {name: JAVA_OPTS_KC_HEAP, value: "-Xms128m -Xmx512m"}
+      - name: KC_DB_PASSWORD
+        valueFrom:
+          secretKeyRef: {name: kc-env, key: KC_DB_PASSWORD}
+    resources:
+      requests: {cpu: 100m, memory: 384Mi}
+      limits: {cpu: 1500m, memory: 1200Mi}
+    startupProbe:
+      httpGet: {path: /health/started, port: 9000}
+      periodSeconds: 5
+      failureThreshold: 60
+    readinessProbe:
+      httpGet: {path: /health/ready, port: 9000}
+      periodSeconds: 5
+      timeoutSeconds: 3
+    livenessProbe:
+      httpGet: {path: /health/live, port: 9000}
+      periodSeconds: 15
+      timeoutSeconds: 3
+      failureThreshold: 4
+    volumeMounts:
+      - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}
+      - {name: ca, mountPath: /tls, readOnly: true}
+volumes:
+  - name: realm
+    secret: {secretName: realm, defaultMode: 288}
+  - name: ca
+    configMap: {name: identity-db-ca}

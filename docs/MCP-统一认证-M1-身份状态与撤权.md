@@ -23,7 +23,7 @@ M0 发现主体在 Keycloak 停用后再启用，旧访问令牌内省可以重�
 
 ### 内部长期身份存储
 
-[PersonalAuthorizations](../src/GenericMcp.Delegation.Host/PersonalAuthorizations.cs)要求 OAuth 持有人、活跃绑定、相同主体、相同租户、独立 GoTrue `session_id` 和包含 `offline_access` 的受托用户令牌。两端凭据分别用已有 Vault 密封，认证上下文包括资源、受托客户端、主体、租户身份、授权 UUID、绝对期限和提供方。替换授权、调换密文或修改期限都会失败。原始口令不入库。
+[PersonalAuthorizations](../src/GenericMcp.Delegation.Host/PersonalAuthorizations.cs)要求 OAuth 持有人、活跃绑定、相同主体、相同租户、独立 Supabase Auth service `session_id` 和包含 `offline_access` 的受托用户令牌。两端凭据分别用已有 Vault 密封，认证上下文包括资源、受托客户端、主体、租户身份、授权 UUID、绝对期限和提供方。替换授权、调换密文或修改期限都会失败。原始口令不入库。
 
 数据库只为每个绑定版本和资源保留一份授权，最长 30 天。M1 用授权 UUID 标识一份授权，撤销时删除密文。过期立即拒绝读取，原维护函数每次清理至多 500 份过期授权。`keys` 对活跃桌面与长期授权的密钥版本都做检查。每个环境使用独立身份库及密钥。M1 只提供内部建档、读取和销毁，尚无使用这份授权自动执行请求的通路。[M2](MCP-统一认证-M2-个人访问令牌.md) 增加双端刷新代次和租约。[M3](MCP-统一认证-M3-开发者门户.md) 在原授权仍存在且满足续授权条件时保留 UUID，替换两端密文并重置代次。因此不能单凭 UUID 判断凭据是否轮换。
 
@@ -68,7 +68,7 @@ RESET ROLE;
 
 ## 3. 验收记录
 
-同一 k3s 集群临时命名空间 `mcp-verify-m1-21ef30bb`，独立 Keycloak 26.8.1、GoTrue、PostgREST 和 PostgreSQL 17.6，两个委托副本。沿用 M0 十个摘要锁定的镜像，在临时卷加载本分支的 .NET 10 Platform 发布物。初始化容器校验归档和程序集，编排器核对两个 Pod 的启动命令和校验结果。委托 DLL 的 SHA-256 为 `c68f79ea4e415796a947ce9b9a48281b9d848b47ed88331051c4219753315f8f`。此次未构建或推送发布镜像。
+同一 k3s 集群临时命名空间 `mcp-verify-m1-21ef30bb`，独立 Keycloak 26.8.1、Supabase Auth service、PostgREST 和 PostgreSQL 17.6，两个委托副本。沿用 M0 十个摘要锁定的镜像，在临时卷加载本分支的 .NET 10 Platform 发布物。初始化容器校验归档和程序集，编排器核对两个 Pod 的启动命令和校验结果。委托 DLL 的 SHA-256 为 `c68f79ea4e415796a947ce9b9a48281b9d848b47ed88331051c4219753315f8f`。此次未构建或推送发布镜像。
 
 | 验证 | 实测 |
 | --- | --- |

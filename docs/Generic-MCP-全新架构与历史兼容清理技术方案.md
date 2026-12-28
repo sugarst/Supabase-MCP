@@ -239,7 +239,7 @@ if (!$rows -or @($rows | Where-Object { $_.Version -cne '2.5.0' -or !$_.Hash }).
 4. 根据候选的 `generic.json` 生成投影。按[投影发布说明](../src/GenericMcp.Tools/Generated/README.md)复核列、主键和操作，再使用独立批准的 `projection.json` 摘要。表投影只编入隔离发布副本。通用数据调用和能力检查均走 8445 的双向 TLS，逐工具审计经 8444。桌面端用 `Publish.ps1 -Bundle <目录> -ManifestSha256 <审批摘要>` 打包并执行 `--check-policy`。
 5. 断网数据库回归可用 `dotnet run --project tests/GenericMcp.Integration.Runner -c Release -- database-container <本机镜像名@sha256:摘要>`。要求 Docker 本地已有镜像，仅使用新建临时容器，禁用网络和主机挂载。完整 .NET 进程级回归可设置本地 `MCP_PG_BIN` 运行 [DatabaseChecks](../tests/DatabaseChecks/Program.cs)，也可按 5.3 节在断网临时容器运行。
 6. [集群 Runner](../tests/GenericMcp.K3s.Runner/Program.cs) 的 `simulate PROFILE INPUTS ARCHIVE --approved SHA256` 仅做本地渲染与状态机检查。五个场景均从经过批准的镜像启动设计，不再装载本地 DLL 覆盖镜像。真实执行使用独立的 `execute` 子命令，额外要求 `--lab`、`--lab-sha256` 和 `--kubeconfig`。只允许在 C6 隔离目标运行。
-7. [集群执行器](../tests/GenericMcp.K3s.Runner/ClusterTarget.cs) 的环境输入绑定 profile、archive、images、planSha256、server、configSha256、publicJwks 和 resources。资源按 `动作/目标` 分组，每组有计划输入的规范化摘要 input 和 objects 数组，覆盖测试证书、realm、基础服务、保护策略及合成数据。含合成密钥的文件留在仓外。受控客户端镜像需提供 `/lab/check`，从标准输入读取运行命名空间、UID、步骤和前序摘要，返回请求摘要、通过状态与收集结果。此镜像由隔离环境提供，未随仓库交付。缺少探针、返回错误、命名空间 UID 变化或清理未确认均不得签收。集群端完整回执、浏览器和回退行为仍须独立核验。
+7. [集群执行器](../tests/GenericMcp.K3s.Runner/ClusterTarget.cs) 的环境输入绑定 profile、archive、images、planSha256、server、configSha256、dns、clusterDomain、publicJwks 和 resources。资源按 `动作/目标` 分组，每组有计划输入的规范化摘要 input 和 objects 数组，覆盖测试证书、realm、基础服务、保护策略及合成数据。含合成密钥的文件留在仓外。受控客户端镜像需提供 `/lab/check`，从标准输入读取运行命名空间、UID、步骤和前序摘要，返回请求摘要、通过状态与收集结果。此镜像由隔离环境提供，未随仓库交付。缺少探针、返回错误、命名空间 UID 变化或清理未确认均不得签收。集群端完整回执、浏览器和回退行为仍须独立核验。
 
 ### 5.3 补充验证与集群审批输入
 

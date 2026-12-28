@@ -7,7 +7,7 @@ using GenericMcp.Core.Auth;
 using GenericMcp.Core.RateLimiting;
 using GenericMcp.Host;
 using GenericMcp.Tools;
-using Npgsql;
+using GenericMcp;
 
 if (args.FirstOrDefault() == "--verify-projection")
 {
@@ -37,7 +37,6 @@ if (builder.Configuration.GetValue<bool>("Telemetry:Enabled"))
 
 builder.Services.Configure<AuthOptions>(builder.Configuration.GetSection(AuthOptions.SectionName));
 builder.Services.Configure<SupabaseOptions>(builder.Configuration.GetSection(SupabaseOptions.SectionName));
-builder.Services.Configure<DatabaseOptions>(builder.Configuration.GetSection(DatabaseOptions.SectionName));
 builder.Services.Configure<RateLimitOptions>(builder.Configuration.GetSection(RateLimitOptions.SectionName));
 
 var auth = builder.Configuration.GetSection(AuthOptions.SectionName).Get<AuthOptions>() ?? new();
@@ -54,7 +53,7 @@ supabase.Validate();
 database.Validate();
 rateLimit.Validate();
 
-var connection = new NpgsqlConnectionStringBuilder(database.ReadOnlyConnectionString);
+var connection = PostgresConnection.Configure(database.ReadOnlyConnectionString, builder.Environment.IsDevelopment());
 if (string.IsNullOrWhiteSpace(connection.Host) || connection.Host.Contains('<') ||
     string.IsNullOrWhiteSpace(connection.Username) || connection.Username.Contains('<') ||
     connection.Password == "<password>")
@@ -63,11 +62,13 @@ if (string.IsNullOrWhiteSpace(connection.Host) || connection.Host.Contains('<') 
 }
 
 if (!builder.Environment.IsDevelopment() &&
-    ((connection.Username != "mcp_readonly" && !connection.Username.StartsWith("mcp_readonly.", StringComparison.Ordinal)) ||
-     connection.SslMode is not (SslMode.Require or SslMode.VerifyCA or SslMode.VerifyFull)))
+    connection.Username != "mcp_readonly" && !connection.Username.StartsWith("mcp_readonly.", StringComparison.Ordinal))
 {
     throw new InvalidOperationException("生产环境必须使用 mcp_readonly 角色及 TLS 连接进行内省。");
 }
+
+database.ReadOnlyConnectionString = connection.ConnectionString;
+builder.Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(database));
 
 if (!rateLimit.Enabled)
 {

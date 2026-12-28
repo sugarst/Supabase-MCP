@@ -71,7 +71,7 @@ static string Host(string value)
 static string Hash(byte[] data) => Convert.ToHexStringLower(SHA256.HashData(data));
 IEnumerable<string> Inputs() => Directory.EnumerateFiles(root, "*.md")
     .Concat(Directory.EnumerateFiles(Path.Combine(root, "docs"), "*.md", SearchOption.AllDirectories))
-    .Concat(new[] { "LICENSE", "NOTICE", "third-party.csv", "deploy/k3s/README.md", "templates/README.md",
+    .Concat(new[] { "LICENSE", "NOTICE", "third-party.csv", "deploy/k3s/README.md", "deploy/k3s/overlays/README.md", "templates/README.md",
         "src/GenericMcp.Core/README.md", "src/GenericMcp.Tools/Generated/README.md" }.Select(p => Path.Combine(root, p)));
 
 Task<string> Run(string name, params string[] arguments) =>

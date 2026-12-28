@@ -84,7 +84,7 @@ public sealed class SupabaseAuthOptions
     public string TenantIdClaim { get; set; } = "tenant_id";
 
     /// <summary>
-    /// 管理员功能组专用凭据（Gotrue Admin API 要求）。
+    /// 管理员功能组专用凭据（Supabase Auth service 的 Admin API 要求）。
     /// <para>
     /// 仅在 <c>Features:AdminTools=true</c> 时必需，且应只在运维态提供；
     /// 该凭据可绕过 RLS，严禁用于任何面向用户的数据访问路径。

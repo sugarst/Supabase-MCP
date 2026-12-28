@@ -22,6 +22,8 @@ internal sealed class ClusterTarget(JsonObject lab,string config,LabCommand kube
             JsonNode.DeepEquals(lab["images"],images) && Uri.TryCreate(lab.Text("server"),UriKind.Absolute,out var url) &&
             url.Scheme=="https" && url.UserInfo+url.Query+url.Fragment=="" && url.AbsolutePath=="/","unexpected lab target");
         Observation.Hash(lab.Text("configSha256"));
+        ColdStart.Ip(lab.Text("dns"));
+        ColdStart.Domain(lab.Text("clusterDomain"));
         ValidatePublicKeys(lab.Obj("publicJwks"));
         return lab;
     }
@@ -150,6 +152,13 @@ internal sealed class ClusterTarget(JsonObject lab,string config,LabCommand kube
         {
             case "apply":
                 var resource=op.Data!.DeepClone().AsObject();
+                if (resource.Text("kind")=="ConfigMap" && resource["data"]?["nginx.conf"]!=null)
+                {
+                    var data=resource.Obj("data");
+                    var suffix=ColdStart.Domain(ns+".svc."+lab.Text("clusterDomain"));
+                    data["nginx.conf"]=data.Text("nginx.conf").Replace("__CLUSTER_DNS__",ColdStart.Ip(lab.Text("dns")));
+                    data["locations.conf"]=data.Text("locations.conf").Replace("__SERVICE_DOMAIN__",suffix);
+                }
                 if (resource.Text("kind")=="ConfigMap" && resource["data"]?["route.yaml"]!=null)
                 {
                     var route=resource.Obj("data").Text("route.yaml");

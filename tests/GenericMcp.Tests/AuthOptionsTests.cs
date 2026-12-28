@@ -8,6 +8,61 @@ namespace GenericMcp.Tests;
 /// </summary>
 public class AuthOptionsTests
 {
+    [Theory]
+    [InlineData("")]
+    [InlineData(";GSS Encryption Mode=Prefer")]
+    [InlineData(";GSS Encryption Mode=Disable")]
+    public void PasswordConnectionsUseVerifiedTlsWithoutGss(string extra)
+    {
+        var value = "Host=db;SSL Mode=VerifyFull;Root Certificate=/tls/ca.crt;Password=\"a;b\"" + extra;
+        var first = PostgresConnection.Configure(value);
+        var result = PostgresConnection.Configure(first.ConnectionString);
+        Assert.Equal(Npgsql.GssEncryptionMode.Disable, result.GssEncryptionMode);
+        Assert.Equal(Npgsql.SslMode.VerifyFull, result.SslMode);
+        Assert.Equal("/tls/ca.crt", result.RootCertificate);
+        Assert.Equal("a;b", result.Password);
+        Assert.Equal(first.ConnectionString, result.ConnectionString);
+    }
+
+    [Theory]
+    [InlineData("Host=db")]
+    [InlineData("SSL Mode=Require")]
+    [InlineData("SSL Mode=VerifyCA")]
+    [InlineData("SSL Mode=VerifyFull;GSS Encryption Mode=Require")]
+    public void RejectsConflictingTransportPolicy(string value) =>
+        Assert.Throws<InvalidOperationException>(() => PostgresConnection.Configure(value));
+
+    public static bool HasTlsFixture => Environment.GetEnvironmentVariable("MCP_TEST_POSTGRES_TLS") == "1";
+
+    [Fact(Skip = "Requires the isolated PostgreSQL TLS fixture", SkipUnless = nameof(HasTlsFixture))]
+    public async Task VerifiedTlsSurvivesPhysicalReconnects()
+    {
+        // The isolated network gives the same test server two aliases. Only db is in the certificate.
+        var options = PostgresConnection.Configure(
+            "Host=db;Database=postgres;SSL Mode=VerifyFull;Root Certificate=/db/ca.crt;Pooling=false;Timeout=3");
+        options.Password = Environment.GetEnvironmentVariable("PGPASSWORD");
+        foreach (var login in new[] { "mcp_readonly", "mcp_audit_login", "lab_identity" })
+        {
+            options.Username = login;
+            await using var source = Npgsql.NpgsqlDataSource.Create(options.ConnectionString);
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                await using var db = await source.OpenConnectionAsync(TestContext.Current.CancellationToken);
+                await using var query = db.CreateCommand();
+                query.CommandText = "select ssl from pg_stat_ssl where pid=pg_backend_pid()";
+                Assert.Equal(true, await query.ExecuteScalarAsync(TestContext.Current.CancellationToken));
+            }
+        }
+        foreach (var host in new[] { "mismatch", "db" })
+        {
+            options.Host = host;
+            if (host == "db") options.RootCertificate = "/db/other.crt";
+            await using var db = new Npgsql.NpgsqlConnection(options.ConnectionString);
+            var error = await Assert.ThrowsAsync<Npgsql.NpgsqlException>(() => db.OpenAsync(TestContext.Current.CancellationToken));
+            Assert.IsType<System.Security.Authentication.AuthenticationException>(error.InnerException);
+        }
+    }
+
     private static AuthOptions SupabaseOptions() => new()
     {
         Mode = AuthMode.Supabase,

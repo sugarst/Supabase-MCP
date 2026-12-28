@@ -181,7 +181,8 @@ public static class Observation
                 o!.Obj("metadata").Text("name")==item.Text("deployment"))!.AsObject(),item);
     }
 
-    public static void CheckResources(JsonArray snapshot, IEnumerable<(string Deployment, string Container)> workloads)
+    public static void CheckResources(JsonArray snapshot, IEnumerable<(string Deployment, string Container)> workloads,
+        string serviceDomain = "__SERVICE_DOMAIN__")
     {
         var services = workloads.ToArray();
         var objects = snapshot.Select(n => n!.AsObject()).ToArray();
@@ -220,7 +221,8 @@ public static class Observation
             var config = Pod(spec).Items("volumes").Single(v => v.Text("name") == "edge").Obj("configMap").Text("name");
             var proxy = objects.Single(o => o.Text("kind") == "ConfigMap" && o.Obj("metadata").Text("name") == config).Obj("data");
             Require(Prefix.Contains($"limit_conn business_reads {w.Number("maxConcurrent")};",StringComparison.Ordinal) &&
-                proxy.Text("locations.conf").StartsWith(Prefix.Replace("__SERVICE__",name),StringComparison.Ordinal) &&
+                proxy.Text("locations.conf").StartsWith(Prefix.Replace("__SERVICE__",name)
+                    .Replace("__SERVICE_DOMAIN__",serviceDomain),StringComparison.Ordinal) &&
                 proxy.Text("nginx.conf").Contains("proxy_next_upstream off;",StringComparison.Ordinal),"B15 workload proxy drift");
         }
     }

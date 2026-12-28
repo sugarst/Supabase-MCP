@@ -89,7 +89,7 @@ public sealed class SupabaseTools(
 
     [McpServerTool(Name = "auth_list_users", ReadOnly = true)]
     [Description("列出用户（管理员功能组，默认关闭）。" +
-                 "Supabase 模式走 Gotrue Admin API，Keycloak 模式走 Keycloak Admin REST API。")]
+                 "Supabase 模式走 Supabase Auth service 的 Admin API，Keycloak 模式走 Keycloak Admin REST API。")]
     public async Task<string> AuthListUsers(
         [Description("最大返回条数")] int max = 50,
         CancellationToken ct = default)

@@ -41,6 +41,11 @@ spec:
             limits: {cpu: "1", memory: 512Mi}
           envFrom:
             - configMapRef: {name: delegation-settings}
+          # Listening is local. /healthz also checks the identity guard and the database.
+          startupProbe:
+            tcpSocket: {port: 8081}
+            periodSeconds: 3
+            failureThreshold: 40
           readinessProbe:
             httpGet: {path: /healthz, port: 8081, scheme: HTTPS}
             periodSeconds: 5

@@ -48,7 +48,7 @@ public sealed record DirectoryUser(
 
 /// <summary>
 /// 用户目录抽象（<c>auth_list_users</c> 工具），按 <c>Auth:Mode</c> 分派：
-/// Supabase 模式走 Gotrue Admin API，Keycloak 模式走 Keycloak Admin REST API。
+/// Supabase 模式走 Supabase Auth service 的 Admin API，Keycloak 模式走 Keycloak Admin REST API。
 /// <para>属管理员功能组，默认关闭。</para>
 /// </summary>
 public interface IUserDirectory

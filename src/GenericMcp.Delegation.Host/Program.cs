@@ -1,4 +1,5 @@
 using System.Security.Cryptography.X509Certificates;
+using GenericMcp;
 using GenericMcp.Delegation;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Npgsql;
@@ -13,11 +14,11 @@ var cfg = new Settings(config);
 cfg.Validate();
 var certDir = cfg.Required("CERTIFICATE_DIRECTORY");
 var cert = X509Certificate2.CreateFromPemFile(Path.Combine(certDir, "tls.crt"), Path.Combine(certDir, "tls.key"));
-var db = new NpgsqlConnectionStringBuilder(cfg.Required("IDENTITY_DB"))
-{
-    MaxPoolSize = 8, Timeout = 3, CommandTimeout = 4, IncludeErrorDetail = false, PersistSecurityInfo = false
-};
-if (db.SslMode != SslMode.VerifyFull) throw new InvalidOperationException("Identity DB requires VerifyFull");
+var db = PostgresConnection.Configure(cfg.Required("IDENTITY_DB"));
+db.MaxPoolSize = 8;
+db.Timeout = 3;
+db.CommandTimeout = 4;
+db.IncludeErrorDetail = db.PersistSecurityInfo = false;
 
 builder.WebHost.ConfigureKestrel(k =>
 {
