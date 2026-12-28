@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/console/app.css">
 <script type="module" src="/console/app.js"></script>
 </head>
-<body>
+<body data-login="">
 <header><div class="wrap bar">
   <strong class="brand"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 29 9v14l-13 7-13-7V9Z M3 9l13 7 13-7M16 16v14M10 6l13 7v6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/></svg>Supabase MCP</strong>
   <span class="muted">开发者门户</span><span id="environment"></span>
@@ -18,7 +18,12 @@
 <section id="welcome" hidden>
   <div class="intro"><small>DEVELOPER ACCESS</small><h1>连接你的 MCP 工具</h1>
   <p>使用企业账号登录，验证数据身份，再为每个客户端单独创建一枚只读令牌。</p>
-  <a class="primary" href="/console/login">使用 Keycloak 登录　→</a></div>
+  <a class="primary" id="enterpriseLogin" href="/console/login">使用 Keycloak 登录　→</a>
+  <form id="nativeLogin" hidden method="post" action="/console/login">
+    <label>Supabase 邮箱<input type="email" name="email" autocomplete="username" required></label>
+    <label>密码<input type="password" name="password" autocomplete="current-password" required></label>
+    <button class="primary">登录</button>
+  </form></div>
   <div class="steps"><b>01　验证身份</b><p>确认当前账号和租户</p>
   <b>02　按需授权</b><p>选择允许使用的工具和数据表</p>
   <b>03　连接客户端</b><p>复制一次性显示的 PAT，验证连接</p></div>

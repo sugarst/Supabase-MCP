@@ -16,7 +16,33 @@ create function pg_temp.owner_payload() returns jsonb language sql stable as $$
        'lease',gen_random_uuid(),'until',floor(extract(epoch from now()))::bigint+600,
        'keycloak','other.sealed','supabase','current.sealed','resource','https://example.invalid/mcp')
 $$;
+create table auth.users(id uuid primary key, banned_until timestamptz, deleted_at timestamptz);
+insert into auth.users(id) values ('22222222-bbbb-bbbb-bbbb-bbbbbbbbbbbb');
+create table auth.sessions(id uuid primary key, user_id uuid, created_at timestamptz, not_after timestamptz);
+insert into auth.sessions values
+    ('11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa','22222222-bbbb-bbbb-bbbb-bbbbbbbbbbbb',now(),null);
+select verify(not has_table_privilege('mcp_delegation_runtime','auth.sessions','select'),'no session table grants');
 set role mcp_delegation_runtime;
+select verify(mcp_identity.apply_guarded('native_ready','{}')='true','native session guard is narrowly scoped');
+select verify(mcp_identity.apply_guarded('native_session',
+    '{"session":"11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa","subject":"22222222-bbbb-bbbb-bbbb-bbbbbbbbbbbb"}')
+    =to_jsonb(floor(extract(epoch from now()))::bigint),'native session authentication time');
+select verify(mcp_identity.apply_guarded('native_session',
+    '{"session":"11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa","subject":"33333333-cccc-cccc-cccc-cccccccccccc"}')
+    is null,'no other account');
+reset role;
+update auth.users set banned_until=now()+interval '1 hour';
+set role mcp_delegation_runtime;
+select verify(mcp_identity.apply_guarded('native_session',
+    '{"session":"11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa","subject":"22222222-bbbb-bbbb-bbbb-bbbbbbbbbbbb"}')
+    is null,'banned account');
+reset role;
+update auth.users set banned_until=null;
+update auth.sessions set not_after=now();
+set role mcp_delegation_runtime;
+select verify(mcp_identity.apply_guarded('native_session',
+    '{"session":"11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa","subject":"22222222-bbbb-bbbb-bbbb-bbbbbbbbbbbb"}')
+    is null,'expired native session');
 select verify(mcp_identity.apply_guarded('link',pg_temp.owner_payload())='true','guarded OAuth');
 do $$
 declare

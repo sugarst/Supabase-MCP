@@ -7,8 +7,8 @@ namespace GenericMcp.Delegation;
 // Only server-side OAuth and Supabase Auth service exchanges supply these credentials.
 internal sealed class PersonalAuthorizations(Settings cfg, Identity identity, State state, Vault vault)
 {
-    internal sealed record Envelopes(string Keycloak, string Supabase, long Until);
-    internal sealed record Pair(Credentials Keycloak, Credentials Supabase, long Until)
+    internal sealed record Envelopes(string? Keycloak, string Supabase, long Until);
+    internal sealed record Pair(Credentials? Keycloak, Credentials Supabase, long Until)
     {
         public override string ToString() => "[personal authorization]";
     }
@@ -45,12 +45,13 @@ internal sealed class PersonalAuthorizations(Settings cfg, Identity identity, St
     {
         RequireOwner(owner);
         Require(pair.Until > identity.Now && pair.Until <= identity.Now + 30 * 86400 &&
-            !string.IsNullOrEmpty(pair.Keycloak.Refresh) && !string.IsNullOrEmpty(pair.Supabase.Refresh) &&
-            pair.Supabase.Refresh != pair.Keycloak.Refresh && pair.Supabase.Exp > identity.Now);
+            (cfg.Native ? pair.Keycloak == null : !string.IsNullOrEmpty(pair.Keycloak?.Refresh) &&
+                pair.Supabase.Refresh != pair.Keycloak.Refresh) && !string.IsNullOrEmpty(pair.Supabase.Refresh) && pair.Supabase.Exp > identity.Now);
         var desktop = vault.Open<Credentials>("data/" + session.Id, session.Sealed);
         Require(desktop.Refresh != pair.Supabase.Refresh && desktop.Access != pair.Supabase.Access);
-        var login = await identity.InspectDelegated(pair.Keycloak.Access, owner.Principal, ct);
-        Require(login.Exp == pair.Keycloak.Exp && login.Has("offline_access"));
+        var delegated = pair.Keycloak ?? pair.Supabase;
+        var login = await identity.InspectDelegated(delegated.Access, owner.Principal, ct);
+        Require(login.Exp == delegated.Exp && login.Has("offline_access"));
         Require((await identity.Account(pair.Supabase.Access, ct)).Actor == session.Actor);
         Require(SessionId(desktop.Access) != SessionId(pair.Supabase.Access));
         Require(prior == null || owner.Source == AuthenticationSource.Portal);
@@ -59,7 +60,7 @@ internal sealed class PersonalAuthorizations(Settings cfg, Identity identity, St
         await state.Check(prior != null ? "portal_renew" : cfg.Personal ? "pat_consent" : "authorize", new {
             patEnvironment = cfg.Personal ? cfg.PatEnvironment : null, policy = cfg.ActiveDigest, permitted,
             owner.Principal, login = owner.LoginKey, session = session.Id, session.Actor, cfg.Resource, id, pair.Until,
-            keycloak = vault.Seal(Context(owner, session, id, pair.Until, "keycloak"), pair.Keycloak),
+            native = cfg.Native, keycloak = pair.Keycloak == null ? null : vault.Seal(Context(owner, session, id, pair.Until, "keycloak"), pair.Keycloak),
             supabase = vault.Seal(Context(owner, session, id, pair.Until, "supabase"), pair.Supabase)
         }, ct);
         return id;
@@ -72,7 +73,8 @@ internal sealed class PersonalAuthorizations(Settings cfg, Identity identity, St
             owner.Principal, login = owner.LoginKey, session = session.Id, session.Actor, cfg.Resource, id
         }, ct) ?? throw new Rejected();
         Require(row.Until > identity.Now);
-        return new(vault.Open<Credentials>(Context(owner, session, id, row.Until, "keycloak"), row.Keycloak),
+        Require((row.Keycloak == null) == cfg.Native);
+        return new(row.Keycloak == null ? null : vault.Open<Credentials>(Context(owner, session, id, row.Until, "keycloak"), row.Keycloak),
             vault.Open<Credentials>(Context(owner, session, id, row.Until, "supabase"), row.Supabase), row.Until);
     }
 

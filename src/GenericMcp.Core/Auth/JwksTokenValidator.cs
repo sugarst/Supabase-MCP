@@ -35,7 +35,9 @@ public sealed class JwksTokenValidator
     internal JwksTokenValidator(
         string jwksUrl, string issuer, string audience, HttpClient httpClient, TimeProvider clock)
     {
-        AuthOptions.ValidateHttpsUrl(jwksUrl, nameof(jwksUrl));
+        if (!Uri.TryCreate(jwksUrl, UriKind.Absolute, out var endpoint) || endpoint.Scheme != Uri.UriSchemeHttps ||
+            !Uri.IsWellFormedUriString(jwksUrl, UriKind.Absolute) || endpoint.UserInfo + endpoint.Fragment != "")
+            throw new InvalidOperationException("JWKS 必须是有效的 HTTPS 地址。");
         _jwksUrl = jwksUrl;
         _httpClient = httpClient;
         _clock = clock;
@@ -89,7 +91,9 @@ public sealed class JwksTokenValidator
         return await _handler.ValidateTokenAsync(token, parameters);
     }
 
-    private async Task<KeyCache> GetKeysAsync(string kid, CancellationToken ct)
+    internal async Task WarmUpAsync(CancellationToken ct) => _ = await GetKeysAsync(null, ct);
+
+    private async Task<KeyCache> GetKeysAsync(string? kid, CancellationToken ct)
     {
         var now = _clock.GetUtcNow();
         var cache = Volatile.Read(ref _cache);
@@ -144,6 +148,6 @@ public sealed class JwksTokenValidator
 
     private sealed record KeyCache(IReadOnlyList<SecurityKey> Keys, DateTimeOffset Expires)
     {
-        public bool HasKey(string kid) => Keys.Any(key => key.KeyId == kid);
+        public bool HasKey(string? kid) => kid == null || Keys.Any(key => key.KeyId == kid);
     }
 }

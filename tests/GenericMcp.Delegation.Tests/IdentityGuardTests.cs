@@ -60,7 +60,7 @@ public sealed class IdentityGuardTests
         internal readonly IConfiguration Config = new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?>
             {
-                ["ISSUER"] = Issuer, ["RESOURCE"] = Resource, ["AUTH_URL"] = Auth,
+                ["AUTH_MODE"] = "Keycloak", ["ISSUER"] = Issuer, ["RESOURCE"] = Resource, ["AUTH_URL"] = Auth,
                 ["GATEWAY_TOKEN_AUDIENCE"] = "https://internal.invalid", ["GATEWAY"] = Resource, ["GENERIC"] = "https://generic.invalid/mcp",
                 ["GATEWAY_TOKEN_ISSUER"] = "https://signer.invalid", ["GATEWAY_SIGNING_KID"] = "test",
                 ["GATEWAY_SIGNING_PEM"] = "test", ["ORDER_WORKLOAD_KEY"] = new string('e',64),
@@ -158,6 +158,7 @@ public sealed class IdentityGuardTests
     [InlineData("PAT_ACCEPT_ENABLED", "true")]
     [InlineData("PAT_ISSUANCE_ENABLED", "true")]
     [InlineData("DELEGATED_CLIENT", "exchange")]
+    [InlineData("WORKLOAD_SIGNING_KID", "supabase-only")]
     [InlineData("EVENTS_CLIENT", "desktop")]
     [InlineData("EVENTS_SECRET", "exchange-test")]
     [InlineData("ISSUER", "https://example.invalid/no-realm")]

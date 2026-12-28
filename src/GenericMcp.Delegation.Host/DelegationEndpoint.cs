@@ -62,9 +62,15 @@ internal static class DelegationEndpoint
             Guid? reservedSession = null;
             try
             {
+                if (!redeem && cfg.Native && cfg.Rules.Length > 0 && req.Method == "GET" &&
+                    req.Path == "/internal/workload/jwks" && !req.QueryString.HasValue)
+                {
+                    await res.WriteAsJsonAsync(app.Services.GetRequiredService<WorkloadTokens>().Jwks, ct);
+                    return;
+                }
                 if (!redeem && req.Method == "GET" && req.Path == "/healthz")
                 {
-                    Require(app.Services.GetRequiredService<IIdentityGuard>().Ready, 503);
+                    await app.Services.GetRequiredService<IIdentityGuard>().CheckReady(ct);
                     var vault = app.Services.GetRequiredService<Vault>();
                     await app.Services.GetRequiredService<State>().Check("keys", new { ids = vault.KeyIds }, ct, 503);
                     if (cfg.Personal)
@@ -174,6 +180,12 @@ internal static class DelegationEndpoint
                         Require(!handle.StartsWith(PersonalRuntime.Prefix, StringComparison.Ordinal), 404);
                         user = await auth.Inspect(token, ct, management: control);
                     }
+                    if (cfg.Native)
+                    {
+                        Require(req.Path != "/link", 404);
+                        if (personal == null && req.Path != "/session")
+                            await service.EnsureNativeSession(user, ct);
+                    }
                     if (control)
                     {
                         await app.Services.GetRequiredService<PersonalManagement>().Handle(context, user, body, ct);
@@ -205,14 +217,17 @@ internal static class DelegationEndpoint
                         var store = app.Services.GetRequiredService<State>();
                         recheck = async (upstream, cancel) =>
                         {
-                            if (upstream)
+                            // Native sessions have no background event feed. Check again before
+                            // committing a response, including buffered tools/list results.
+                            if (upstream || cfg.Native)
                             {
                                 if (personal == null)
                                     Require((await auth.Inspect(token, cancel)).LoginKey == user.LoginKey);
                                 else
                                 {
-                                    await auth.InspectDelegated(token, user.Principal, cancel);
-                                    Require((await auth.Account(data.Access, cancel)).Actor == session.Actor);
+                                    var live = await auth.InspectDelegated(token, user.Principal, cancel);
+                                    Require(live.Has("offline_access") && (live.NativeData?.Actor ??
+                                        (await auth.Account(data.Access, cancel)).Actor) == session.Actor);
                                     if (!initializing) await runtime!.Resolve(personal, handle, cancel);
                                 }
                             }

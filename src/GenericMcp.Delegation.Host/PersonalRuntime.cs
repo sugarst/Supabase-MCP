@@ -7,7 +7,7 @@ internal sealed class PersonalRuntime(Settings cfg, PersonalKeys keys, State sta
     Vault vault, PersonalAuthorizations storage)
 {
     private sealed record Snapshot(Guid Authorization, string Actor, TokenRight[] Rights, long Until,
-        long Expires, string Keycloak, string Supabase, long KcGeneration, long SbGeneration, bool Busy);
+        long Expires, string? Keycloak, string Supabase, long KcGeneration, long SbGeneration, bool Busy);
 
     internal sealed record Connection(Login Login, Session Session, Credentials Data, string AccountId,
         string Access, string Verifier)
@@ -35,8 +35,13 @@ internal sealed class PersonalRuntime(Settings cfg, PersonalKeys keys, State sta
             else
             {
                 next = await identity.Authenticate(new { refresh_token = old.Refresh }, true, ct);
-                Require((await identity.Account(next.Access, ct)).Actor == row.Actor &&
-                    PersonalAuthorizations.SessionId(next.Access) == PersonalAuthorizations.SessionId(old.Access));
+                Require(PersonalAuthorizations.SessionId(next.Access) == PersonalAuthorizations.SessionId(old.Access));
+                if (cfg.Native)
+                {
+                    var live = await identity.InspectDelegated(next.Access, proof.Principal, ct);
+                    Require(live.Has("offline_access") && live.Exp == next.Exp && live.NativeData?.Actor == row.Actor);
+                }
+                else Require((await identity.Account(next.Access, ct)).Actor == row.Actor);
             }
             Require(!string.IsNullOrEmpty(next.Refresh) && next.Refresh != old.Refresh && next.Exp > identity.Now + (provider == "keycloak" ? 35 : 20));
             await state.Check("pat_commit", new { pat, login, proof.Principal, proof.Verifier, cfg.Resource,
@@ -73,23 +78,27 @@ internal sealed class PersonalRuntime(Settings cfg, PersonalKeys keys, State sta
                 await Task.Delay(100, ct);
                 continue;
             }
-            var kc = vault.Open<Credentials>(Context(proof.Principal, row, "keycloak", row.KcGeneration), row.Keycloak);
+            Require((row.Keycloak == null) == cfg.Native);
+            var kc = row.Keycloak == null ? null : vault.Open<Credentials>(Context(proof.Principal, row, "keycloak", row.KcGeneration), row.Keycloak);
             var sb = vault.Open<Credentials>(Context(proof.Principal, row, "supabase", row.SbGeneration), row.Supabase);
-            var provider = kc.Exp <= identity.Now + 35 ? "keycloak" : sb.Exp <= identity.Now + 20 ? "supabase" : null;
+            var provider = kc?.Exp <= identity.Now + 35 ? "keycloak" : sb.Exp <= identity.Now + 20 ? "supabase" : null;
             if (provider != null)
             {
                 var generation = provider == "keycloak" ? row.KcGeneration : row.SbGeneration;
                 var attempt = provider + "/" + generation;
                 Require(!rotated.Contains(attempt), 503);
                 // Losing a claim never contacts the provider. Only count actual rotations.
-                if (await Refresh(proof, pat, login, row, provider == "keycloak" ? kc : sb, provider, generation, ct))
+                if (await Refresh(proof, pat, login, row, provider == "keycloak" ? kc! : sb, provider, generation, ct))
                     rotated.Add(attempt);
                 else await Task.Delay(100, ct);
                 continue;
             }
-            var user = await identity.InspectDelegated(kc.Access, proof.Principal, ct);
-            Require(user.Has("offline_access") && user.Exp == kc.Exp);
-            var actor = await identity.Account(sb.Access, ct);
+            var credential = kc ?? sb;
+            var user = await identity.InspectDelegated(credential.Access, proof.Principal, ct);
+            Require(user.Has("offline_access") && user.Exp == credential.Exp);
+            var actor = user.NativeData is { } native
+                ? (native.Account, native.Actor, user.Subject)
+                : await identity.Account(sb.Access, ct);
             if (actor.Actor != row.Actor)
             {
                 await state.Try("pat_suspend", request, CancellationToken.None);
@@ -104,7 +113,7 @@ internal sealed class PersonalRuntime(Settings cfg, PersonalKeys keys, State sta
             if (session != null)
             {
                 Require(session.Actor == row.Actor && user.Exp > identity.Now);
-                return new(user, session, data, actor.Subject, kc.Access, proof.Verifier);
+                return new(user, session, data, actor.Subject, credential.Access, proof.Verifier);
             }
             await Task.Delay(100, ct);
         }

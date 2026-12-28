@@ -4,6 +4,8 @@
 
 **[连接现有 MCP 服务 · 登录、WorkBuddy 自动续期与模拟订单验收](docs/access.md)**
 
+统一入口支持[两种认证模式](docs/MCP-统一认证-双模式接入.md)。默认使用 Supabase Auth service，企业环境显式选择 Keycloak。已有 Keycloak 环境重新生成独立发布计划时须指定 `runtime.authMode=Keycloak`。
+
 试点环境另见 [PAT 自助管理](docs/MCP-统一认证-M3-开发者门户.md)与 [OAuth 自动发现及客户端接入](docs/MCP-统一认证-M4-OAuth自动发现与客户端接入.md)。两项功能默认关闭。
 
 **一个基础设施型通用 MCP + N 个业务领域 MCP，每个业务领域 MCP 可以提供多个业务工具。**

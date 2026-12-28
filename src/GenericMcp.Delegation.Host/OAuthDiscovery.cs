@@ -23,12 +23,13 @@ internal static class OAuthDiscovery
             new HashSet<string> { signer, audience, cfg.Issuer, cfg.Resource }.Count != 4 ||
             !Regex.IsMatch(cfg.Required("GATEWAY_SIGNING_KID"), @"^[a-zA-Z0-9_-]{1,64}\z"))
             throw new InvalidOperationException("Discovery requires guarded read-only access and a dedicated gateway trust domain.");
+        _ = cfg.Required("GATEWAY_SIGNING_PEM");
+        if (cfg.Native) return;
         var reserved = new[] { cfg.Web, cfg.Exchange, cfg.Agent, cfg.Required("EVENTS_CLIENT"),
             cfg.Portal ? cfg.PortalClient : null }.Concat(cfg.Rules.Select(r => r.Audience));
         if (cfg.AdditionalClients.Length > 16 || cfg.AdditionalClients.Distinct().Count() != cfg.AdditionalClients.Length ||
             cfg.AdditionalClients.Any(c => !Regex.IsMatch(c, @"^[a-zA-Z0-9._-]{1,80}\z") || reserved.Contains(c)))
             throw new InvalidOperationException("Expected distinct, pre-registered OAuth clients.");
-        _ = cfg.Required("GATEWAY_SIGNING_PEM");
     }
 
     internal static string[] Supported(ReleasePolicy policy) => policy.Direct.SelectMany(d => d.Scopes)

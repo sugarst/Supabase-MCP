@@ -70,7 +70,7 @@ try {
         }
         foreach ($key in 'db','auth','kc','docs') { $references[$key]="registry.example.org/team/$key@sha256:"+('2'*64) }
         $bound=$request.Clone()
-        $bound.runtime=@{images=$references;dns='10.43.0.10';clusterDomain='cluster.local';entryIp='10.43.0.100'
+        $bound.runtime=@{authMode='Keycloak';images=$references;dns='10.43.0.10';clusterDomain='cluster.local';entryIp='10.43.0.100'
             origin='https://mcp.example.org:30443';gatewayNamespace='kube-system';gatewayName='traefik'
             listener='websecure';configRevision='test1';delegationCertificateSha256='3'*64
             signingKid='offline';signingModulus='_'*512}
@@ -124,12 +124,34 @@ try {
             }
             $repeat=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
             if ($delivery.planSha256 -cne $repeat.planSha256) { throw 'Unstable independent plan' }
+            $native=$bound.Clone()
+            $native.runtime=$bound.runtime.Clone()
+            $native.runtime.Remove('authMode')
+            $native.runtime.images=$references.Clone()
+            $native.runtime.images.Remove('kc')
+            $native | ConvertTo-Json -Depth 8 | Set-Content $file
+            $light=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
+            $objects=$light.runtime.batches.resources.items
+            $entryConfig=$objects | Where-Object { $_.metadata.name -eq 'entry-nginx' }
+            $envConfig=$objects | Where-Object { $_.metadata.name -like 'delegation-settings-*' }
+            if ($envConfig.data.AUTH_MODE -cne 'Supabase' -or
+                $entryConfig.data.'locations.conf' -notmatch '/internal/workload/jwks' -or
+                ($objects | ConvertTo-Json -Depth 80) -match 'kc_pool|/realms/|"kc"' -or
+                $light.planSha256 -ceq $delivery.planSha256) { throw 'Native plan still depends on Keycloak' }
+            $native.runtime.authMode='Supabase'
+            $native | ConvertTo-Json -Depth 8 | Set-Content $file
+            $explicit=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
+            if ($explicit.runtime.batches[3].gate -cne 'auth-sessions-and-docs-ready') { throw 'Native gate missing' }
+            $native.runtime.authMode='Keycloak'
+            $native | ConvertTo-Json -Depth 8 | Set-Content $file
+            Assert-Rejected { dotnet $compiler plan $file }
+            Write-Output 'PASS default Supabase, explicit Supabase and independent Keycloak gates'
             $bound.runtime.dns='10.43.0.11'
             $bound | ConvertTo-Json -Depth 8 | Set-Content $file
             $changed=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
             if ($delivery.planSha256 -ceq $changed.planSha256) { throw 'Unbound cluster DNS' }
             foreach ($bad in @(@{dns='127.0.0.1'},@{clusterDomain='svc;'},@{origin='https://user@mcp.example.org'},
-                    @{privateKey='forbidden'},@{entryIp='10.43.0.11'},@{signingModulus='bad'})) {
+                    @{authMode='auto'},@{authMode='Supabase'},@{privateKey='forbidden'},@{entryIp='10.43.0.11'},@{signingModulus='bad'})) {
                 $copy=$bound.Clone()
                 $copy.runtime=$bound.runtime.Clone()
                 foreach ($key in $bad.Keys) { $copy.runtime[$key]=$bad[$key] }

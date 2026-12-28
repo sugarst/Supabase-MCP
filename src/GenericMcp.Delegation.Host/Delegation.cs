@@ -6,8 +6,27 @@ namespace GenericMcp.Delegation;
 
 internal sealed class Delegation(Settings cfg, Identity identity, State state, Vault vault, ReleaseAuthorization authorization)
 {
+    // The external client owns refresh. Only the current request's verified bearer
+    // can authorize data access, even when a different replica opened this session.
+    internal async Task EnsureNativeSession(Login user, CancellationToken ct)
+    {
+        Require(cfg.Native && user.NativeData != null && user.Pat == null);
+        var key = new { user.Principal, login = user.LoginKey };
+        if (await state.Execute<Session>("authorized_session", key, ct) != null) return;
+        var actor = user.NativeData!;
+        var id = Guid.NewGuid();
+        if (!await state.Try("link", new
+        {
+            id, user.Principal, user.AuthTime, actor.Account, actor.Actor, login = user.LoginKey,
+            until = identity.Now + 28800, idle = 1800, reverify = user.AuthTime >= identity.Now - 300,
+            @sealed = vault.Seal("data/" + id, actor.Data)
+        }, ct))
+            _ = await state.Get(user, ct); // Concurrent first requests may share the same login.
+    }
+
     internal async Task Link(Login user, JsonElement body, CancellationToken ct)
     {
+        Require(!cfg.Native);
         Require(body.Text("email") is { Length: > 0 } && body.Text("password") is { Length: > 0 }, 400);
         var current = await state.Execute<Session>("session", new { user.Principal, login = user.LoginKey }, ct);
         Require(current == null, 409);
@@ -50,6 +69,17 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
             var session = await state.Get(user, ct);
             original ??= session.Id;
             Require(original == session.Id && (pinned == null || pinned.Generation == session.Generation));
+            if (cfg.Native && user.Pat == null)
+            {
+                var current = user.NativeData ?? throw new Rejected();
+                Require(!session.Busy && current.Data.Exp > identity.Now);
+                if (current.Actor != session.Actor)
+                {
+                    await state.Try("suspend", new { session.Id, user.Principal, login = user.LoginKey }, ct);
+                    throw new Rejected();
+                }
+                return (session, current.Data, user.Subject);
+            }
             var data = vault.Open<Credentials>("data/" + session.Id, session.Sealed);
             if (session.Busy)
             {

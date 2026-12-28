@@ -7,7 +7,7 @@ namespace GenericMcp.Delegation;
 
 internal interface IIdentityGuard
 {
-    bool Ready { get; }
+    Task CheckReady(CancellationToken ct);
     Task Check(Login login, CancellationToken ct);
 }
 
@@ -20,6 +20,12 @@ internal sealed partial class IdentityGuard(Settings cfg, State state, IHttpClie
     private string? credential;
     private long renewAt;
     private long lastSync;
+    public Task CheckReady(CancellationToken ct)
+    {
+        Require(Ready, 503);
+        return Task.CompletedTask;
+    }
+
     public bool Ready => Volatile.Read(ref lastSync) > Now - 60;
     private long Now => clock.GetUtcNow().ToUnixTimeSeconds();
 

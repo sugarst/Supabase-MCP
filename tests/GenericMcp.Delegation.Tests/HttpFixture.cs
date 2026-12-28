@@ -1,3 +1,5 @@
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
@@ -16,7 +18,7 @@ namespace GenericMcp.Delegation.Tests;
 
 internal sealed class FixtureGuard : IIdentityGuard
 {
-    public bool Ready => true;
+    public Task CheckReady(CancellationToken ct) => Task.CompletedTask;
     public Task Check(Login login, CancellationToken ct) => Task.CompletedTask;
 }
 
@@ -79,8 +81,38 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     internal CapabilityQuery? LastContext { get; private set; }
     internal bool Exchanged { get; private set; }
 
-    private HttpFixture(bool renew, string? mode, string? policy, HttpFixture? previous)
+    private static readonly Lazy<string> WorkloadPem = new(() =>
     {
+        using var key = RSA.Create(3072);
+        return key.ExportPkcs8PrivateKeyPem();
+    });
+    private static readonly Lazy<RsaSecurityKey> NativeKey = new(() => new(RSA.Create(2048)) { KeyId = "sb" });
+    private readonly bool native;
+    internal bool SessionActive { get => store.SessionActive; set => store.SessionActive = value; }
+    internal string? Ticket;
+    internal bool NativeConsent => store.NativeConsent;
+    internal DeveloperPortal Portal => app.Services.GetRequiredService<DeveloperPortal>();
+    internal object Metadata => new { tenant_id = Tenant, mcp_scopes = Scope, mcp_pilot = Pilot };
+    internal string NativeToken(string? issuer = null, string audience = "authenticated",
+        string role = "authenticated", bool anonymous = false, string? client = null, string? session = null)
+    {
+        var claims = new Dictionary<string,object> {
+            ["sub"] = Subject, ["session_id"] = session ?? Sid, ["role"] = role, ["is_anonymous"] = anonymous,
+            ["app_metadata"] = JsonSerializer.SerializeToElement(Metadata),
+            ["user_metadata"] = JsonSerializer.SerializeToElement(new { mcp_scopes = "generic.read order.check" }),
+            ["jti"] = Key()
+        };
+        if (client != null) claims["client_id"] = client;
+        return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor {
+            Issuer = issuer ?? "https://auth.invalid", Audience = audience,
+            SigningCredentials = new(NativeKey.Value, SecurityAlgorithms.RsaSha256),
+            Claims = claims, Expires = Clock.GetUtcNow().AddMinutes(5).UtcDateTime
+        });
+    }
+
+    private HttpFixture(bool renew, string? mode, string? policy, HttpFixture? previous, bool native)
+    {
+        this.native = native;
         store = previous?.store ?? new();
         seal = previous?.seal ?? Key();
         if (previous != null)
@@ -97,7 +129,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
         builder.WebHost.UseUrls("http://127.0.0.1:0").ConfigureKestrel(k => k.Limits.MaxRequestBodySize = 65536);
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["RENEW_SESSIONS"] = renew.ToString(), ["ISSUER"] = Issuer, ["RESOURCE"] = Gateway, ["GATEWAY"] = Gateway,
+            ["RENEW_SESSIONS"] = renew.ToString(), ["AUTH_MODE"] = "Keycloak", ["ISSUER"] = Issuer, ["RESOURCE"] = Gateway, ["GATEWAY"] = Gateway,
             ["GENERIC"] = "https://generic.invalid/mcp", ["AUTH_URL"] = "https://auth.invalid",
             ["WEB_CLIENT"] = "desktop", ["EXCHANGE_CLIENT"] = "exchange",
             ["PUBLISHABLE_KEY"] = "sb_publishable_" + Key(), ["EXCHANGE_SECRET"] = Key(), ["SEAL_KEY"] = seal,
@@ -110,9 +142,27 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
             ["CAPABILITIES"] = "https://generic.invalid/internal/capabilities"
         }).Build();
         config["CATALOG_APPROVED_SHA256"] = config["CATALOG_SHA256"] = Vault.Hash(File.ReadAllText(policy ?? ReleaseFile));
+        if (native)
+        {
+            Sid = Guid.NewGuid().ToString();
+            foreach (var name in new[] { "ISSUER","AUTH_MODE","WEB_CLIENT","EXCHANGE_CLIENT",
+                "EXCHANGE_SECRET","EVENTS_CLIENT","EVENTS_SECRET" }) config[name] = null;
+            config["PORTAL_ENABLED"] = config["PAT_ISSUANCE_ENABLED"] = config["PAT_ACCEPT_ENABLED"] = "true";
+            config["PORTAL_ORIGIN"] = "https://gateway.invalid";
+            config["PAT_ENVIRONMENT"] = "fixture";
+            config["PAT_HMAC_KEY"] = Key();
+            Scope += " offline_access";
+            config["WORKLOAD_TOKEN_ISSUER"] = "https://workload.invalid";
+            config["WORKLOAD_SIGNING_PEM"] = WorkloadPem.Value;
+            config["WORKLOAD_SIGNING_KID"] = "workload";
+        }
         var cfg = new Settings(config);
         cfg.Validate();
-        builder.Services.AddSingleton(cfg).AddSingleton<IIdentityGuard,FixtureGuard>().AddSingleton<GatewayTokens>().AddSingleton<TimeProvider>(Clock)
+        if (native) builder.Services.AddSingleton<IIdentityGuard,SupabaseGuard>().AddSingleton<WorkloadTokens>()
+            .AddSingleton<PersonalKeys>().AddSingleton<PersonalRuntime>().AddSingleton<PersonalManagement>()
+            .AddSingleton<PersonalAuthorizations>().AddSingleton<DeveloperPortal>();
+        else builder.Services.AddSingleton<IIdentityGuard,FixtureGuard>();
+        builder.Services.AddSingleton(cfg).AddSingleton<GatewayTokens>().AddSingleton<TimeProvider>(Clock)
             .AddSingleton(new Vault(cfg.Required("SEAL_KEY"))).AddSingleton<State>(store)
             .AddSingleton<IHttpClientFactory>(this).AddSingleton<Identity>().AddSingleton<ReleaseAuthorization>().AddSingleton<Delegation>();
         app = builder.Build();
@@ -120,13 +170,13 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     }
 
     internal static async Task<HttpFixture> Start(bool renew = true, string? mode = null,
-        string? policy = null, HttpFixture? previous = null)
+        string? policy = null, HttpFixture? previous = null, bool native = false)
     {
-        var f = new HttpFixture(renew, mode, policy, previous);
+        var f = new HttpFixture(renew, mode, policy, previous, native);
         await f.app.StartAsync(Ct);
         f.Client = new HttpClient(new HttpClientHandler { UseProxy = false })
             { BaseAddress = new Uri(f.app.Urls.Single()), Timeout = TimeSpan.FromSeconds(10) };
-        f.Client.DefaultRequestHeaders.Authorization = new("Bearer", "alice");
+        f.Client.DefaultRequestHeaders.Authorization = new("Bearer", native ? f.NativeToken() : "alice");
         return f;
     }
 
@@ -145,6 +195,13 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
         var now = Clock.GetUtcNow().ToUnixTimeSeconds();
         switch (req.RequestUri!.AbsoluteUri)
         {
+            case "https://auth.invalid/.well-known/jwks.json" when native:
+                var pub = NativeKey.Value.Rsa.ExportParameters(false);
+                return Json(new { keys = new[] { new { kid = "sb", use = "sig", kty = "RSA", alg = "RS256",
+                    n = WebEncoders.Base64UrlEncode(pub.Modulus!), e = WebEncoders.Base64UrlEncode(pub.Exponent!) } } });
+            case "https://auth.invalid/user" when native:
+                return Active ? Json(new { role = "authenticated", id = Subject, app_metadata = Metadata })
+                    : new HttpResponseMessage(HttpStatusCode.Unauthorized);
             case Issuer + "/protocol/openid-connect/token/introspect":
                 var token = QueryHelpers.ParseQuery(await req.Content!.ReadAsStringAsync(ct))["token"].ToString();
                 return Json(new { active = Active && token != "invalid", iss = Issuer, azp = "desktop",
@@ -158,6 +215,12 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
             case "https://auth.invalid/token?grant_type=password":
                 if (await req.Content!.ReadFromJsonAsync<Proof>(ct) != LinkBody)
                     return new HttpResponseMessage(HttpStatusCode.BadRequest);
+                if (native)
+                {
+                    var jwt = NativeToken(session: Guid.NewGuid().ToString());
+                    var exp = new JsonWebToken(jwt).GetPayloadValue<long>("exp");
+                    return Json(new { access_token = jwt, expires_at = exp, refresh_token = Key() });
+                }
                 return Json(new { access_token = "data-only", expires_at = now + DataLifetime, refresh_token = Key() });
             case "https://auth.invalid/token?grant_type=refresh_token":
                 Interlocked.Increment(ref Refreshes);
@@ -167,12 +230,13 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                 if (OnAccount != null) await OnAccount();
                 return Json(new { role = "authenticated", id = "account", app_metadata = new { tenant_id = Tenant } });
             case "https://generic.invalid/internal/capabilities":
-                Assert.Equal("data-only", req.Headers.Authorization?.Parameter);
+                if (native) Assert.Equal(Subject, new JsonWebToken(req.Headers.Authorization!.Parameter!).Subject);
+                else Assert.Equal("data-only", req.Headers.Authorization?.Parameter);
                 Assert.True(req.Content!.Headers.ContentLength > 0);
                 var query = await req.Content.ReadFromJsonAsync<CapabilityQuery>(ReleasePolicy.Json, ct);
                 Assert.NotNull(query);
                 Queries.Add(query);
-                Assert.Equal("account", query.Subject);
+                Assert.Equal(native ? Subject : "account", query.Subject);
                 Assert.True(query.ReadOnly);
                 if (OnCapability != null) await OnCapability();
                 return Json(Capability(query));
@@ -186,6 +250,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                 else
                 {
                     var ticket = req.Headers.Single(h => h.Key.EndsWith("-Token", StringComparison.OrdinalIgnoreCase)).Value.Single();
+                    Ticket = ticket.Split(' ').Last();
                     var payload = JsonSerializer.Deserialize<JsonElement>(WebEncoders.Base64UrlDecode(ticket.Split('.')[1]));
                     Reference = Vault.Hash(payload.Need("jti"));
                 }
@@ -228,6 +293,9 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     private sealed class Store : State
     {
         internal CatalogStatus? Status = new(1, []);
+        internal bool SessionActive = true;
+        internal bool NativeConsent;
+        private readonly Dictionary<string,string> pending = [];
         internal long GrantUntil;
         private readonly Dictionary<string, Session> sessions = [];
         private string? owner;
@@ -251,6 +319,22 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                     data.Field("epoch").GetInt64() != Status?.Epoch) return Task.FromResult(default(T));
                 switch (op)
                 {
+                    case "portal_open": case "pat_begin": result = pending.TryAdd(digest, data.Need("sealed")); break;
+                    case "portal_current": result = null; break;
+                    case "portal_read":
+                        result = pending.TryGetValue(digest, out var saved) ? JsonSerializer.Deserialize<T>(
+                            JsonSerializer.Serialize(new { Sealed = saved, Ready = false })) : null;
+                        break;
+                    case "portal_info": result = JsonSerializer.SerializeToElement(new { verified = true }); break;
+                    case "pat_finish": result = pending.Remove(digest, out var value) ? value : null; break;
+                    case "pat_consent":
+                        result = NativeConsent = data.Field("native").GetBoolean() && data.Text("keycloak") == null &&
+                            data.Need("supabase").Length > 0 && data.Field("permitted").GetArrayLength() > 0;
+                        break;
+                    case "keys": case "pat_keys": case "portal_keys":
+                    case "native_ready": result = true; break;
+                    case "native_session": result = SessionActive ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : null; break;
+                    case "observe": result = 0L; break;
                     case "session": case "authorized_session": result = current; break;
                     case "link":
                         if (current != null || owner != null && owner != data.Need("principal")) { result = false; break; }

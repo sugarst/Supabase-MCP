@@ -134,7 +134,10 @@ begin
             if dispatch_identity('authorize',p) is distinct from 'true'::jsonb then return null; end if;
             update personal_authorizations set environment=app,policy=p->>'policy',permitted=p->'permitted'
                 where id=(p->>'id')::uuid and binding_id=b.id returning * into strict a;
-            insert into personal_refresh(authorization_id,provider) values(a.id,'keycloak'),(a.id,'supabase');
+            insert into personal_refresh(authorization_id,provider) values(a.id,'supabase');
+            if a.keycloak_sealed is not null then
+                insert into personal_refresh(authorization_id,provider) values(a.id,'keycloak');
+            end if;
             insert into personal_events(principal,authorization_id,action) values(subject,a.id,'consent');
             return 'true';
         end if;
@@ -218,10 +221,12 @@ begin
             'until',floor(extract(epoch from a.expires))::bigint,
             'expires',floor(extract(epoch from t.expires))::bigint,
             'keycloak',a.keycloak_sealed,'supabase',a.supabase_sealed,
-            'kcGeneration',kc.generation,'sbGeneration',sb.generation,
+            'kcGeneration',coalesce(kc.generation,0),'sbGeneration',sb.generation,
             'busy',kc.lease is not null or sb.lease is not null)
-            from personal_refresh kc join personal_refresh sb using (authorization_id)
-            where kc.authorization_id=a.id and kc.provider='keycloak' and sb.provider='supabase');
+            from personal_refresh sb left join personal_refresh kc
+                on kc.authorization_id=sb.authorization_id and kc.provider='keycloak'
+            where sb.authorization_id=a.id and sb.provider='supabase'
+                and (a.keycloak_sealed is null)=(kc.provider is null));
     end if;
     if op in ('pat_claim','pat_commit','pat_abort') then
         select * into r from personal_refresh where authorization_id=a.id and provider=p->>'provider' for update;
@@ -254,8 +259,8 @@ begin
         return to_jsonb(op='pat_commit');
     end if;
     if op='pat_open' then
-        if not exists(select from personal_refresh where authorization_id=a.id and provider='keycloak'
-            and generation=(p->>'kcGeneration')::bigint and lease is null)
+        if (a.keycloak_sealed is not null and not exists(select from personal_refresh where authorization_id=a.id and provider='keycloak'
+            and generation=(p->>'kcGeneration')::bigint and lease is null))
             or not exists(select from personal_refresh where authorization_id=a.id and provider='supabase'
             and generation=(p->>'sbGeneration')::bigint and lease is null) then return null; end if;
         delete from sessions where binding=b.id and least(expires,idle_until)<=moment;

@@ -10,7 +10,7 @@ namespace GenericMcp.Delegation;
 internal sealed class PersonalManagement(Settings cfg, State state, Identity identity, Delegation service,
     ReleaseAuthorization authorization, Vault vault, PersonalAuthorizations storage, PersonalKeys keys)
 {
-    private sealed record Callback(string State, string Code, string Email, string Password);
+    private sealed record Callback(string State, string Email, string Password, string? Code = null);
     internal sealed record Issue(string Name, string ReleaseDigest, TokenRight[] Tools, int TtlDays = 7)
     {
         internal void Validate(string? activeDigest)
@@ -86,6 +86,11 @@ internal sealed class PersonalManagement(Settings cfg, State state, Identity ide
             }, ct) : null;
             await state.Check("pat_begin", new { owner.Principal, login = owner.LoginKey, session = session.Id,
                 digest, @sealed = portal ? vault.Seal(context, new Renewal(verifier, previous)) : vault.Seal(context, verifier) }, ct);
+            if (cfg.Native)
+            {
+                await res.WriteAsJsonAsync(new { state = nonce }, ct);
+                return;
+            }
             var scopes = new[] {"openid", "offline_access"}.Concat(cfg.Rules.Where(r => r.Allows(owner))
                 .Select(r => r.Scope)).Distinct();
             var url = QueryHelpers.AddQueryString(cfg.Issuer + "/protocol/openid-connect/auth",
@@ -101,7 +106,7 @@ internal sealed class PersonalManagement(Settings cfg, State state, Identity ide
         if (path == "authorization/complete")
         {
             var input = Input<Callback>(req, body);
-            Require(input.State is { Length: 43 } && input.Code is { Length: > 0 and < 4096 } &&
+            Require(input.State is { Length: 43 } && (cfg.Native ? input.Code == null : input.Code is { Length: > 0 and < 4096 }) &&
                 input.Email is { Length: > 0 } && input.Password is { Length: > 0 }, 400);
             var digest = Vault.Hash(input.State);
             var sealedVerifier = await state.Execute<string>("pat_finish", new {
@@ -110,13 +115,13 @@ internal sealed class PersonalManagement(Settings cfg, State state, Identity ide
             var context = "pkce/" + session.Id + "/" + digest;
             var renewal = portal ? vault.Open<Renewal>(context, sealedVerifier) :
                 new Renewal(vault.Open<string>(context, sealedVerifier), null);
-            var kc = await identity.AgentToken(new() {
-                ["grant_type"] = "authorization_code", ["code"] = input.Code,
+            var kc = cfg.Native ? null : await identity.AgentToken(new() {
+                ["grant_type"] = "authorization_code", ["code"] = input.Code!,
                 ["redirect_uri"] = cfg.Required("DELEGATED_REDIRECT"),
                 ["code_verifier"] = renewal.Verifier
             }, owner.Principal, ct);
-            var delegated = await identity.InspectDelegated(kc.Access, owner.Principal, ct);
             var sb = await identity.Authenticate(new {input.Email, input.Password}, false, ct);
+            var delegated = await identity.InspectDelegated((kc ?? sb).Access, owner.Principal, ct);
             Require((await identity.Account(sb.Access, ct)).Actor == session.Actor);
             var current = await Current(owner, desktop.Access);
             var offline = await Current(delegated, sb.Access);

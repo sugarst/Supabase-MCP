@@ -19,7 +19,8 @@ internal static class Fields
             ? value.Field("aud").EnumerateArray().Select(a => a.GetString() ?? "").ToArray() : [value.Need("aud")];
 }
 
-internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimeProvider clock, IIdentityGuard guard)
+internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimeProvider clock, IIdentityGuard guard,
+    WorkloadTokens? workloads = null)
 {
     internal long Now => clock.GetUtcNow().ToUnixTimeSeconds();
 
@@ -104,6 +105,11 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
     private async Task<Login> AuthenticateUser(string token, AuthenticationSource source, CancellationToken ct, bool management = false)
     {
         Require(!token.StartsWith("mcp_pat_", StringComparison.OrdinalIgnoreCase), 401);
+        if (cfg.Native)
+        {
+            Require(token.Length is > 0 and < 16384 && !token.Any(char.IsWhiteSpace), 401);
+            return await ((SupabaseGuard)guard).Authenticate(token, source, ct);
+        }
         var client = source switch
         {
             AuthenticationSource.OAuth => cfg.Web,
@@ -144,9 +150,13 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
 
     internal async Task<(string Account, string Actor, string Subject)> Account(string access, CancellationToken ct)
     {
-        var c = await Request(cfg.Auth + "/user", null, ct, true, access);
+        return ResolveAccount(cfg.Auth, await Request(cfg.Auth + "/user", null, ct, true, access));
+    }
+
+    internal static (string Account, string Actor, string Subject) ResolveAccount(string issuer, JsonElement c)
+    {
         Require(c.Text("role") == "authenticated");
-        var account = Vault.Key(cfg.Auth, c.Need("id"));
+        var account = Vault.Key(issuer, c.Need("id"));
         var tenant = c.Field("app_metadata").Field("tenant_id");
         return (account, Vault.Key(account, tenant.ValueKind == JsonValueKind.Undefined ? "null" : tenant.GetRawText()), c.Need("id"));
     }
@@ -170,6 +180,7 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
 
     internal async Task<(string Token, string Reference, long Exp)> Exchange(Login user, string token, Rule rule, CancellationToken ct)
     {
+        if (cfg.Native) return workloads!.Issue(user, rule, Now);
         var grant = await OAuth("token", new()
         {
             ["grant_type"] = "urn:ietf:params:oauth:grant-type:token-exchange",

@@ -98,6 +98,19 @@ begin
     perform verify(mcp_identity.apply_guarded('pat_revoke_all',p)='true','retire');
     perform verify(mcp_identity.portal('portal_renew',p) is null,'late reauthorization cannot undo revocation');
     perform verify(mcp_identity.apply_guarded('authorized_session',p) is not null,'desktop retained');
+    -- Native consent has exactly one credential and one refresh lease.
+    p := (p-'keycloak')||jsonb_build_object('id',gen_random_uuid(),'native',true);
+    tk := gen_random_uuid();
+    issue := issue||jsonb_build_object('pat',tk,'request',gen_random_uuid());
+    q := q||jsonb_build_object('pat',tk,'login','pat:'||tk::text,'id',gen_random_uuid(),'reservation',gen_random_uuid());
+    perform verify(mcp_identity.apply_guarded('pat_consent',p)='true','native consent');
+    perform verify(mcp_identity.apply_guarded('pat_mint',issue)=to_jsonb(tk),'native token');
+    perform verify(mcp_identity.apply_guarded('pat_read',q) @>
+        '{"keycloak":null,"supabase":"current.new","sbGeneration":0}','native single credential');
+    perform verify(mcp_identity.apply_guarded('pat_claim',q||'{"provider":"keycloak"}') is null,
+        'no enterprise refresh in native mode');
+    perform verify(mcp_identity.apply_guarded('pat_open',q)->>'id'=q->>'id','native open');
+    perform verify(mcp_identity.apply_guarded('pat_revoke_all',p)='true','native retire');
 end $$;
 reset role;
 select verify(not exists(select from mcp_identity.personal_tokens) and
