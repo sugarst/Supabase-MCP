@@ -9,8 +9,10 @@ Generic MCP handles data access. Domain teams own their business rules and roll 
 - **Supabase** stores data and enforces access permissions.
 - **Generic MCP** provides reusable data access tools.
 - **Business MCP services** implement business rules that can evolve independently.
-- **Agent Router** aggregates tools behind a single endpoint and lets teams roll out new services gradually.
+- **Entry, Delegation and the MCP gateway** handle the public endpoint, identity and authorization, and aggregation of approved tools respectively.
 - **OpenTelemetry** provides optional observability. Enable it as needed.
+
+Deploy and verify Supabase first. Supabase Auth service is the default. Enterprise deployments also require a ready, independently managed Keycloak instance when selected. Teams can use any AI coding assistant with the [SDK and templates](templates/README.md). An [implementation release](deploy/k3s/overlays/README.md) patches just one registered business container. New tools, access changes and data projections require catalog review. The public MCP endpoint remains `/mcp`.
 
 For example, Order MCP calls Generic MCP to retrieve an order, then checks its amount and status. The same Order MCP could later add a shipping eligibility tool with its own permissions and data dependencies. Order is an independent example.
 

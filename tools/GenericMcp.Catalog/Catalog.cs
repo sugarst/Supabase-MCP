@@ -192,6 +192,16 @@ public static class Catalog
         var identity = bundle.Obj("identity-plan.json");
         var sdk = request.Obj("sdk");
         var images = Delivery.Images(bundle);
+        JsonObject? binding = null;
+        if (request.ContainsKey("runtime") || request.ContainsKey("runtimeSha256"))
+        {
+            var runtime = request.Obj("runtime");
+            Require(runtime.ContainsKey("foundations"), "independent releases require pre-existing foundations");
+            binding = ColdStart.Render(runtime,request.Text("environment"),objects,images,archive.Obj("sha256").Text("delegation.json"));
+            Require(Digest(binding) == request.Text("runtimeSha256"), "unapproved runtime configuration");
+            objects = new JsonArray(binding.Items("batches").SelectMany(b => b.Obj("resources").Items("items"))
+                .Select(o => o.DeepClone()).ToArray());
+        }
         var services = new JsonObject();
         var normalized = objects.DeepClone().AsArray();
         var deployments = normalized.Where(o => o!.Text("kind")=="Deployment").ToDictionary(o=>o!.Obj("metadata").Text("name"),o=>o!.Obj("spec"));
@@ -212,12 +222,12 @@ public static class Catalog
             Require(image.Split('@').Last()==images.Text(name) && app.Remove("image"),"image lock drift");
             services.Add(name,new JsonObject
             {
-                ["deployment"]=name, ["container"]=name, ["image"]=image, ["sdk"]=sdk.Text(name), ["spec"]=Digest(spec),
+                ["deployment"]=name, ["container"]=name, ["image"]=image, ["sdk"]=sdk.Text(name), ["spec"]=Observation.SpecDigest(spec),
                 ["contract"]=Digest(contracts), ["rights"]=Digest(new JsonObject { ["rules"]=rules, ["workload"]=workload.DeepClone() })
             });
         }
         Require(services.Count == sdk.Count && deployments.Keys.ToHashSet().SetEquals(services.Select(p=>p.Key)
-            .Concat(["generic","gateway","delegation"])),"unexpected services");
+            .Concat(["generic","gateway","delegation"]).Concat(binding == null ? [] : new[] {"entry","docs"})),"unexpected services");
         CheckWorkloadBindings(objects,policy);
         var state = new JsonObject
         {
@@ -225,6 +235,11 @@ public static class Catalog
             ["epoch"]=request["epoch"]?.DeepClone(), ["revision"]=policy.Number("revision"),
             ["active"]=archive.Obj("sha256").Text("delegation.json"), ["platform"]=Digest(normalized), ["services"]=services
         };
+        if (binding != null)
+        {
+            state["runtime"] = new JsonObject { ["sha256"]=request.Text("runtimeSha256"), ["serviceDomain"]=binding.Text("serviceDomain") };
+            state["platform"] = Observation.Platform(state,objects);
+        }
         Observation.Live(state,objects);
         if (approved != null)
         {
@@ -232,6 +247,8 @@ public static class Catalog
             {
                 var image = approved.Obj("services").Obj(name).Text("image");
                 Observation.Image(image);
+                if (binding != null)
+                    Require(Observation.Repository(image)==Observation.Repository(item!.Text("image")),"business repository drift");
                 item!["image"]=image;
                 var spec = objects.Single(o=>o!.Text("kind")=="Deployment" && o!.Obj("metadata").Text("name")==name)!.Obj("spec");
                 spec.Obj("template").Obj("spec").Items("containers").Single(c=>c.Text("name")==name)["image"]=image;

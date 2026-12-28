@@ -85,6 +85,48 @@ public sealed class CandidateTests
     }
 
     [Theory]
+    [InlineData("m4-isolated",false,true)]
+    [InlineData("supabase-mcp",false,false)]
+    [InlineData("m4-isolated",true,false)]
+    public void SyntheticApprovalOnlyAppliesToTheM4Rehearsal(string environment,bool bound,bool allowed)
+    {
+        var plan = Parse("""{"identity":{"workloads":[]},"record":{},"dirty":false}""");
+        plan.Obj("record")["environment"]=environment;
+        if (bound) plan["runtime"]=new JsonObject();
+        plan["isolation"]=Observation.Isolation([]);
+        plan["planSha256"]=Digest(plan);
+        var owner=Parse("""{"name":"mcp-verify-m4-0123abcd","uid":"fixture"}""");
+        if (allowed) Assert.Contains("publish_catalog",ReleasePlan.M4Transaction(plan,owner));
+        else Assert.Throws<InvalidDataException>(()=>ReleasePlan.M4Transaction(plan,owner));
+    }
+
+    [Theory]
+    [InlineData("complete")]
+    [InlineData("missing")]
+    [InlineData("invalid")]
+    [InlineData("other-mode")]
+    public void FoundationEvidenceMustCoverApprovedChecks(string mode)
+    {
+        var plan = Parse("""
+            {"identity":{"workloads":[]},"record":{"revision":1},"dirty":false,
+             "runtime":{"foundations":{"supabase":{}},"preflight":{"requiredBeforeApply":true,"checks":["rest","native-session-status"]}}}
+            """);
+        plan["runtimeSha256"] = Digest(plan["runtime"]);
+        plan["isolation"] = Observation.Isolation([]);
+        plan["planSha256"] = Digest(plan);
+        var proof = new JsonObject {["rest"]=Digest("rest"), ["native-session-status"]=Digest("native")};
+        if (mode == "missing") proof.Remove("rest");
+        if (mode == "invalid") proof["rest"]="passed";
+        if (mode == "other-mode") { proof.Remove("native-session-status"); proof["keycloak"]=Digest("events"); }
+        var approval = new JsonObject {
+            ["businessApproval"]="B/1", ["dataApproval"]="D/2", ["planSha256"]=plan.Text("planSha256"), ["preflight"]=proof
+        };
+        if (mode == "complete") Assert.DoesNotContain("preflight", ReleasePlan.Activation(plan,approval));
+        else Assert.Throws<InvalidDataException>(() => ReleasePlan.Activation(plan,approval));
+    }
+
+    [Theory]
+    [InlineData("unbound")]
     [InlineData("clean")]
     [InlineData("dirty")]
     [InlineData("shared")]
@@ -95,6 +137,7 @@ public sealed class CandidateTests
     public void ActivationBindsSourceAndTwoApprovals(string mode)
     {
         var plan = Parse("""{"identity":{"workloads":[]},"record":{"revision":1}}""");
+        if (mode != "unbound") plan["runtime"] = new JsonObject {["layout"]="IsolatedLab"};
         plan["registrySha256"] = Digest("approved");
         plan["dirty"] = mode == "dirty";
         plan["isolation"] = Observation.Isolation(mode == "isolation" ? ["order"] : []);

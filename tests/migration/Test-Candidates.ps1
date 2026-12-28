@@ -62,6 +62,11 @@ try {
         if (![System.Text.Json.Nodes.JsonNode]::DeepEquals($a,$b)) { throw "Plan drift: $Second" }
     }
 
+    function Assert-Rejected([string[]]$Options) {
+        $PSNativeCommandUseErrorActionPreference=$false
+        $null=dotnet $cat @Options 2>&1
+        if ($LASTEXITCODE -ne 1) { throw "Unexpected rejection status for $($Options[0])" }
+    }
     # Use the same immutable bundle and request for both replays.
     $env:MCP_CATALOG_OUTPUT=$candidate
     $request=Join-Path $box.FullName 'request.json'
@@ -75,9 +80,35 @@ try {
     $plan=Get-Content "$candidate/plan.json" -Raw | ConvertFrom-Json
     @{planSha256=$plan.planSha256;businessApproval='fixture/one';dataApproval='fixture/two'} |
         ConvertTo-Json | Set-Content $decision
+    Assert-Rejected @('activation',$request,$decision)
+    # Exercise the production binding with synthetic inputs only. Unbound plans
+    # have no activation authority, even when the checkout is clean.
+    $refs=@{docs='registry.example.org/team/docs@sha256:'+('2'*64)}
+    foreach ($pair in $plan.images.PSObject.Properties) {
+        if ($pair.Name -ne 'postgrest') { $refs[$pair.Name]="registry.example.org/team/$($pair.Name)@$($pair.Value)" }
+    }
+    $proposal.runtime=@{images=$refs;dns='10.43.0.10';clusterDomain='cluster.local'
+        origin='https://mcp.example.org';gatewayNamespace='kube-system';gatewayName='traefik'
+        listener='websecure';configRevision='test1';delegationCertificateSha256='3'*64
+        signingKid='offline';signingModulus='_'*512
+        foundations=@{supabase=@{namespace='supabase';issuer='https://project.example.org/auth/v1';databaseName='postgres'
+            api=@{service='api';app='gateway';port=443;targetPort=8443}
+            database=@{service='postgres';app='db';port=5432;targetPort=5432}}}}
+    $proposal | ConvertTo-Json -Depth 12 | Set-Content $request
+    $plan=dotnet $cat plan $request | ConvertFrom-Json -Depth 80
+    $approval=@{planSha256=$plan.planSha256;businessApproval='fixture/one';dataApproval='fixture/two'}
+    $approval | ConvertTo-Json | Set-Content $decision
+    Assert-Rejected @('activation',$request,$decision)
+    $approval.preflight=@{}
+    foreach ($check in $plan.runtime.preflight.checks) {
+        $approval.preflight[$check]=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+            [Text.Encoding]::UTF8.GetBytes("offline/$check"))).ToLowerInvariant()
+    }
+    $approval | ConvertTo-Json | Set-Content $decision
     if (!$plan.dirty) {
         $sql=dotnet $cat activation $request $decision
         $transaction=dotnet $cat activation $request $decision
+        if (($sql -join [char]10) -notmatch "publish_catalog") { throw "Missing activation SQL" }
         if (($sql -join [char]10) -cne ($transaction -join [char]10)) { throw 'Activation SQL drift' }
     }
     $env:MCP_CATALOG_OUTPUT=$replay
@@ -122,11 +153,6 @@ try {
     }
     # A valid resume must recheck the exact prefix, including approvals and owner.
     dotnet $cat governed "$candidate/partners-trial" $commit partners
-    function Assert-Rejected([string[]]$Options) {
-        $PSNativeCommandUseErrorActionPreference=$false
-        $null=dotnet $cat @Options 2>&1
-        if ($LASTEXITCODE -ne 1) { throw "Unexpected rejection status for $($Options[0])" }
-    }
     $archive=(Get-Content "$candidate/business-trial/plan-1.json" -Raw | ConvertFrom-Json -AsHashtable).archive
     $archive.epoch=$null
     $archive | ConvertTo-Json -Depth 10 | Set-Content "$candidate/archive.json"
@@ -136,7 +162,7 @@ try {
     Assert-Rejected @('implementation',"$candidate/archive.json")
     if ($plan.dirty) { Assert-Rejected @('activation',$request,$decision) }
     $proposal.visibility=@{unknown=$true}
-    $proposal | ConvertTo-Json | Set-Content $request
+    $proposal | ConvertTo-Json -Depth 12 | Set-Content $request
     Assert-Rejected @('plan',$request)
     # Generate a self-consistent inventory bundle from a changed deployment template.
     # A matching manifest and capacity record alone must not authorize extra replicas.

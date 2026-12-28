@@ -89,6 +89,7 @@ internal sealed class Ledger : IDisposable
             Observation.State(candidate);
             var services = observed.Obj("services");
             Observation.Isolation(services.Select(p => p.Key).Union(candidate.Obj("services").Select(p => p.Key)));
+            Require(candidate.ContainsKey("runtime") == observed.ContainsKey("runtime"),"cannot switch release layout");
             Require(candidate.Text("environment") == observed.Text("environment") &&
                 candidate.Number("revision") > observed.Number("revision") && candidate.Text("manifest") != observed.Text("manifest") &&
                 candidate.Text("active") != observed.Text("active") &&
@@ -99,6 +100,8 @@ internal sealed class Ledger : IDisposable
                 if (services[key] is not JsonObject old) continue;
                 foreach (var field in new[] { "deployment","container","contract","rights","sdk" })
                     Require(old.Text(field)==item!.Text(field),"incompatible platform");
+                if (observed.ContainsKey("runtime"))
+                    Require(Observation.Repository(old.Text("image")) == Observation.Repository(item!.Text("image")),"business repository drift");
                 item!["image"] = old.Text("image");
             }
             plan["kind"]="platform";
@@ -112,7 +115,10 @@ internal sealed class Ledger : IDisposable
             Observation.Image(image);
             Require(Regex.IsMatch(input.Text("commit"),@"\A[a-f0-9]{40}\z") && !string.IsNullOrWhiteSpace(input.Text("version")),"source or version");
             var after = observed.DeepClone().AsObject();
+            Require(after.Obj("services").ContainsKey(service),"expected registered business service");
             var item = after.Obj("services").Obj(service);
+            if (observed.ContainsKey("runtime"))
+                Require(Observation.Repository(image) == Observation.Repository(item.Text("image")),"business repository drift");
             Require(item.Text("image").Split('@')[1] != image.Split('@')[1],"same image");
             item["image"] = image;
             if (input["rollback"] != null)
@@ -141,7 +147,17 @@ internal sealed class Ledger : IDisposable
         var path = $"/spec/template/spec/containers/{index}/";
         var patch = new JsonArray();
         void Op(string op, string field, string value) => patch.Add(new JsonObject { ["op"]=op, ["path"]=field, ["value"]=value });
-        foreach (var field in new[] { "uid","resourceVersion" }) Op("test","/metadata/"+field,deployment.Obj("metadata").Text(field));
+        if (plan.Obj("before").ContainsKey("runtime"))
+        {
+            Op("test","/metadata/namespace",plan.Obj("before").Text("environment"));
+            Op("test","/metadata/name",item.Text("deployment"));
+        }
+        foreach (var field in new[] { "uid","resourceVersion" })
+        {
+            var value=deployment.Obj("metadata").Text(field);
+            Require(!string.IsNullOrWhiteSpace(value),"missing live metadata");
+            Op("test","/metadata/"+field,value);
+        }
         Op("test",path+"name",item.Text("container"));
         Op("test",path+"image",item.Text("image"));
         Op("replace",path+"image",plan.Obj("after").Obj("services").Obj(name).Text("image"));
@@ -171,12 +187,16 @@ internal sealed class Ledger : IDisposable
         {
             case "initialize":
                 Require(Last(tx)==null,"ledger already initialized");
+                Observation.VerifyRollout(observed,snapshot);
                 var initialization = new JsonObject { ["seq"]=1,["kind"]="initialization",["after"]=observed.DeepClone(),["previous"]=null };
                 Insert(tx,initialization,request.Text("approval"),Digest(observed));
                 return initialization;
             case "platform":
             case "propose":
                 var candidate = request.Obj("candidate");
+                if (action=="propose" && observed.ContainsKey("runtime"))
+                    Require(candidate.All(p=>p.Key is "service" or "image" or "commit" or "version" or "evidence" or "rollback"),
+                        "implementation release can only change the target image");
                 if (action=="platform") Observation.Live(candidate.Obj("candidate"),request["candidateObjects"]!.AsArray());
                 var proposed = Propose(tx,observed,candidate,action=="platform");
                 return new JsonObject { ["plan"]=proposed,["id"]=Digest(proposed) };
@@ -205,6 +225,7 @@ internal sealed class Ledger : IDisposable
                 Require(JsonNode.DeepEquals(observed,last.Plan["after"]),"conflict: freeze and investigate");
                 if (!last.Active)
                 {
+                    Observation.VerifyRollout(observed,snapshot,last.Plan["service"]?.GetValue<string>());
                     var receipt = request.Text("receipt");
                     Observation.Hash(receipt);
                     using var update = db.CreateCommand();

@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 using static Canonical;
 using static Candidate;
 
-// An optional, offline-only binding of an already verified catalog to one isolated namespace.
+// Bind a verified catalog offline. Normal releases consume existing provider Services.
 // The approval covers the final resources. Secret material is never read or rendered.
 internal sealed partial class ColdStart
 {
@@ -77,8 +77,8 @@ internal sealed partial class ColdStart
         foreach (var (name, _) in images)
         {
             var reference = images.Text(name);
-            Require(Regex.IsMatch(reference, @"\A[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?/(?:[a-z0-9]+(?:[._-][a-z0-9]+)*/)*[a-z0-9]+(?:[._-][a-z0-9]+)*(?::[\w.-]+)?@sha256:[a-f0-9]{64}\z")
-                && (!pins.ContainsKey(name) || reference.EndsWith("@"+pins.Text(name), StringComparison.Ordinal)),
+            Observation.Repository(reference);
+            Require(!pins.ContainsKey(name) || reference.EndsWith("@"+pins.Text(name), StringComparison.Ordinal),
                 "runtime image is not locked to the candidate");
         }
 
@@ -290,10 +290,15 @@ internal sealed partial class ColdStart
             });
         foreach (var app in Dependencies) Infrastructure(app);
         Policies(business);
+        // Only the isolated Keycloak lab also serves its issuer on the Entry hostname.
+        string[] exact = ["/", "/mcp", "/healthz", "/.well-known/oauth-protected-resource/mcp", "/link", "/session"];
+        string[] prefixes = external == null && !native ? ["/console","/docs","/realms/mcp","/resources"] : ["/console","/docs"];
+        var matches = exact.Select(value => new { path=new {type="Exact",value} })
+            .Concat(prefixes.Select(value => new { path=new {type="PathPrefix",value} }));
         Add("gateway.networking.k8s.io/v1","HTTPRoute","generic-mcp",new {
             parentRefs=new[]{new {name=config.Text("gatewayName"),@namespace=config.Text("gatewayNamespace"),sectionName=config.Text("listener")}},
             hostnames=new[]{origin.Host},
-            rules=new[]{new {matches=new[]{new {path=new {type="PathPrefix",value="/"}}},backendRefs=new[]{new {name="entry",port=8090}}}}
+            rules=new[]{new {matches,backendRefs=new[]{new {name="entry",port=8090}}}}
         });
         var ids=new HashSet<(string,string)>();
         foreach (var resource in resources)
@@ -310,6 +315,7 @@ internal sealed partial class ColdStart
             "Deployment" => r.Obj("metadata").Text("name") switch
             {
                 "docs" when external != null => "internal-entry",
+                var name when external != null && business.Contains(name) => "business-" + name,
                 "db"=>"database", "api" or "kc" or "docs"=>"identity", "entry"=>"internal-entry", _=>"platform"
             },
             "CronJob"=>"maintenance",
@@ -328,7 +334,8 @@ internal sealed partial class ColdStart
             steps = [
                 ("network","policies-enforced",60), ("prerequisites","services-and-external-config",120),
                 ("internal-entry","entry-docs-and-catalog-activation",180),
-                ("platform","workloads-ready-and-catalog-verified",300),
+                ("platform","shared-workloads-ready-and-catalog-verified",300),
+                .. business.Select(name => ("business-" + name,"business-ready-and-authorized",300)),
                 ("maintenance","cleanup-succeeded",240), ("public-entry","route-accepted-and-smoke-tested",180)
             ];
         var batches=steps.Select(s=>new {name=s.Name, gate=s.Gate, timeoutSeconds=s.Timeout,
@@ -336,6 +343,7 @@ internal sealed partial class ColdStart
         var result=ObjOf(new {configRevision=config.Text("configRevision"),batches});
         if (external != null)
         {
+            result["serviceDomain"] = suffix;
             result["foundations"] = config["foundations"]!.DeepClone();
             result["preflight"] = ObjOf(new {
                 requiredBeforeApply = true,
@@ -344,6 +352,7 @@ internal sealed partial class ColdStart
                     native ? "native-session-status" : "keycloak-realm-exchange-and-events" }
             });
         }
+        else result["layout"] = "IsolatedLab";
         Require(!Regex.IsMatch(Encode(result),@"__[A-Z][A-Z_]+__|mcp\.example\.invalid|registry\.example\.invalid/"),
             "unresolved runtime template");
         return result;

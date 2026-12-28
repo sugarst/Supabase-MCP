@@ -124,7 +124,41 @@ internal static class ReleasePlan
     // The caller supplies a recomputed plan. This function only renders the transaction.
     internal static string Activation(JsonObject proposal,JsonObject approval)
     {
-        Fields(approval,"planSha256 businessApproval dataApproval");
+        var bound = proposal["runtime"]?["foundations"] != null;
+        Require(bound || proposal["runtime"]?["layout"]?.ToString() == "IsolatedLab",
+            "unbound catalog is review-only");
+        Fields(approval,"planSha256 businessApproval dataApproval" + (bound ? " preflight" : ""));
+        if (bound)
+        {
+            // Evidence is supplied by the trusted release job. No cluster access here.
+            var runtime = proposal.Obj("runtime");
+            var checks = runtime.Obj("preflight");
+            var evidence = approval.Obj("preflight");
+            Require(Digest(runtime) == proposal.Text("runtimeSha256") && checks["requiredBeforeApply"]!.GetValue<bool>() &&
+                evidence.Count > 0 && evidence.Select(p => p.Key).ToHashSet().SetEquals(Strings(checks["checks"]!)),
+                "missing foundation preflight evidence");
+            foreach (var (name, _) in evidence) Observation.Hash(evidence.Text(name));
+        }
+        return RenderTransaction(proposal,approval);
+    }
+
+    // The isolated M4 rehearsal owns its own manifests. Never accept its synthetic
+    // approvals through the activation command or for a deployable runtime.
+    internal static void RequireM4Owner(JsonObject owner) =>
+        Require(Regex.IsMatch(owner.Text("name"),@"\Amcp-verify-m4-[a-f0-9]{8}\z") && !string.IsNullOrWhiteSpace(owner.Text("uid")),
+            "expected a disposable M4 owner");
+
+    internal static string M4Transaction(JsonObject proposal, JsonObject owner)
+    {
+        RequireM4Owner(owner);
+        Require(!proposal.ContainsKey("runtime") && proposal.Obj("record").Text("environment") == "m4-isolated",
+            "expected an isolated M4 rehearsal");
+        return RenderTransaction(proposal,ObjOf(new {planSha256=proposal.Text("planSha256"),
+            businessApproval="lab-business-"+owner.Text("name"),dataApproval="lab-data-"+owner.Text("name")}));
+    }
+
+    private static string RenderTransaction(JsonObject proposal, JsonObject approval)
+    {
         var plan=proposal.DeepClone().AsObject();
         var digest=plan.Text("planSha256");
         plan.Remove("planSha256");
@@ -135,7 +169,7 @@ internal static class ReleasePlan
             Require(Regex.IsMatch(approval.Text(key),@"\A[A-Za-z0-9._/-]{1,96}\z"),"invalid approval reference");
         Require(approval.Text("businessApproval")!=approval.Text("dataApproval"),"separate approvals required");
         var record=plan.Obj("record");
-        foreach (var (key,value) in approval) record.Add(key,value!.DeepClone());
+        foreach (var key in new[]{"planSha256","businessApproval","dataApproval"}) record.Add(key,approval[key]!.DeepClone());
         var json=Encode(record);
         Require(!json.Contains('\'') && !json.Contains('\\'),"invalid SQL literal");
         return "begin;\nselect mcp_private.publish_catalog('"+json+"'::jsonb);\ncommit;";

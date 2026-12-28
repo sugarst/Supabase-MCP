@@ -227,7 +227,11 @@ public static class Delivery
             plan["registrySha256"]=registrySha256;
         }
         if (runtime != null)
-            plan["runtime"] = ColdStart.Render(runtime, environment, rendered, images, record.Text("policySha256"));
+        {
+            var binding = ColdStart.Render(runtime, environment, rendered, images, record.Text("policySha256"));
+            plan["runtime"] = binding;
+            if (binding.ContainsKey("foundations")) plan["runtimeSha256"] = Digest(binding);
+        }
         plan["planSha256"]=Digest(plan);
         return Candidate.ObjOf(new {plan, tools=current["workbuddy.json"]!["tools"], renderedSha256,files=manifest.Obj("sha256").Count});
     }

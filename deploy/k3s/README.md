@@ -6,7 +6,7 @@
 
 使用现有目录编译器的 `plan` 命令。按[部署输入及放行条件](overlays/README.md)提供 `runtime`，只应用经审批的分批清单，公开 HTTPRoute 最后放行。
 
-- 常规部署通过 `foundations` 引用已就绪的独立 Supabase 和可选 Keycloak，六批资源全部属于 MCP 命名空间。底座由各自的维护方部署和升级。发布前须验证跨命名空间网络、TLS、身份配置以及专用 PostgREST 和数据库权限。发布计划只声明这些前置检查。
+- 常规部署通过 `foundations` 引用已就绪的独立 Supabase 和可选 Keycloak，六个固定批次和每个业务各自的部署批次全部属于 MCP 命名空间。底座由各自的维护方部署和升级。发布前须验证跨命名空间网络、TLS、身份配置以及专用 PostgREST 和数据库权限。计划列出前置检查，常规目录激活校验各项证据摘要。发布作业负责真实核验。已登记业务只改规则时使用现有 Release 账本生成单容器镜像补丁，禁止重放整套清单。
 - 全套隔离验收显式选择 `layout=IsolatedLab`，按八批自建数据库、Supabase Auth service、可选 Keycloak 和含 PostgREST 的应用。参照[冷启动验收标准](../../docs/Generic-MCP-数据库连接与K3s冷启动治理技术方案.md)记录启动与故障恢复结果。
 
 两种布局均默认 Supabase Auth service。企业模式必须显式设置 `authMode=Keycloak`。不要直接应用模板或手改已审批清单。
