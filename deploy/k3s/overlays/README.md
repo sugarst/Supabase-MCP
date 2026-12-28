@@ -47,6 +47,7 @@ dotnet $catalog plan artifacts/approval/request.json
 ## 2. 部署方负责的输入
 
 - 独立命名空间、固定 UID、资源预算、可用的 local-path 存储和预留地址。仅新建 2 GiB 的 RWO `pgdata`，已有卷核对归属和实际容量，禁止缩容或重新初始化。启用 NetworkPolicy，核对 Service DNAT 后目标端口、DNS 和外部 Gateway 标签。
+- 保留卷重新挂载时，`fsGroup` 可能为数据目录增加组写权限，导致 PostgreSQL 拒绝启动。每次启动都由数据库用户 UID 100 将 `/pg/data` 目录本身权限收紧至 `0700`，不递归修改数据文件。若属主不符或无法修改权限，停止发布，核对卷归属，禁止清空目录重试。
 - `harbor` 为拉取凭据。`identity-db-ca` 为含 `ca.crt` 的 ConfigMap。服务端证书 Secret 为各应用的 `<app>-tls`，包含 `tls.crt`、`tls.key`、`ca.crt`。SAN 要覆盖实际连接名，Entry 为公开域名，库为 db。核对 mTLS 客户端用途和 CN。独立环境应提供隔离的信任链。
 - `db-pass/pw` 只供空卷初始化。`auth-env` 包含 `DB_PASSWORD`、`GOTRUE_JWT_KEYS` 和该镜像要求的 `GOTRUE_JWT_SECRET`。密码使用高熵 Base64URL 无填充值。使用非对称签发密钥，显式声明签名用途，实测 ES256 的 `key_ops` 为 `["sign","verify"]`。核对公开 JWKS 非空和真实令牌的 kid、算法、issuer、aud 与普通角色，禁止旧 ANON_KEY 或本地对称验签回退。保留镜像定义的环境变量名称。
 - `kc-env/KC_DB_PASSWORD` 绑定 kc 库的 lab_kc。`realm` 以 Secret 挂载受控的 mcp realm 导入文件。校验客户端、回调地址、受众、事件读取权限及关闭事件详情。已有 realm 的更新由身份管理员单独执行。
