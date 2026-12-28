@@ -7,7 +7,7 @@ public sealed class DatabaseOptions
 
     /// <summary>
     /// 只读角色连接串（<c>mcp_readonly</c>），仅用于 Schema 内省与运维态查询。
-    /// <para>要求 <c>sslmode=require</c>；事务池（6543）场景需关闭 prepared statement。</para>
+    /// <para>生产宿主要求 <c>SSL Mode=VerifyFull</c> 并关闭 GSS 协商。事务池（6543）场景需关闭 prepared statement。</para>
     /// </summary>
     public string ReadOnlyConnectionString { get; set; } = string.Empty;
 

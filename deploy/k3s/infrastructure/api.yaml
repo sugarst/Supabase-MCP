@@ -1,0 +1,113 @@
+# Pod spec for the independent Supabase Auth service. Credentials never enter the rendered plan.
+initContainers:
+  - name: wait-db
+    env:
+      - {name: PGHOST, value: db}
+      - {name: PGPORT, value: "5432"}
+      - {name: PGDATABASE, value: postgres}
+      - {name: PGUSER, value: auth_admin}
+      - {name: PGSSLMODE, value: verify-full}
+      - {name: PGSSLROOTCERT, value: /db/ca.crt}
+      - {name: PGCONNECT_TIMEOUT, value: "3"}
+      - name: PGPASSWORD
+        valueFrom:
+          secretKeyRef: {name: auth-env, key: DB_PASSWORD}
+    volumeMounts:
+      - {name: ca, mountPath: /db, readOnly: true}
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {cpu: 100m, memory: 64Mi}
+    command:
+      - sh
+      - -ec
+      - |
+        # Bound DNS resolution and the query as well as TCP connect time.
+        export LC_ALL=C
+        started=$(date +%s)
+        status=0
+        timeout -k 2 60 sh -ec '
+          case "$PGPASSWORD" in ""|*[!A-Za-z0-9_-]*) echo "invalid auth password format" >&2; exit 1;; esac
+          for attempt in $(seq 1 30); do
+            if message=$(psql -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT 1" 2>&1); then
+              test "$message" = 1
+              echo "auth database ready"
+              exit 0
+            fi
+            case "$message" in
+              *certificate*|*"SSL error"*) echo "database TLS check failed" >&2; exit 1;;
+              *password*|*authentication*|*permission*|*"pg_hba.conf"*)
+                echo "database login check failed" >&2; exit 1;;
+            esac
+            echo "waiting for auth database (attempt $attempt)" >&2
+            sleep 2
+          done
+          exit 1
+        ' || status=$?
+        if [ "$status" -ge 124 ]; then echo "auth database wait timed out" >&2; fi
+        echo "auth database wait elapsed $(( $(date +%s) - started ))s" >&2
+        exit "$status"
+containers:
+  - name: auth
+    env:
+      - name: DB_PASSWORD
+        valueFrom:
+          secretKeyRef: {name: auth-env, key: DB_PASSWORD}
+      - {name: GOTRUE_DB_DATABASE_URL, value: "postgres://auth_admin:$(DB_PASSWORD)@db:5432/postgres?search_path=auth&sslmode=verify-full&sslrootcert=/db/ca.crt"}
+      - {name: GOTRUE_DB_DRIVER, value: postgres}
+      - {name: GOTRUE_API_HOST, value: "127.0.0.1"}
+      - {name: GOTRUE_API_PORT, value: "9999"}
+      - {name: API_EXTERNAL_URL, value: "https://api/auth/v1"}
+      - {name: GOTRUE_SITE_URL, value: "https://api"}
+      - {name: GOTRUE_JWT_ISSUER, value: "https://api/auth/v1"}
+      - {name: GOTRUE_JWT_AUD, value: authenticated}
+      - {name: GOTRUE_JWT_DEFAULT_GROUP_NAME, value: authenticated}
+      - {name: GOTRUE_EXTERNAL_EMAIL_ENABLED, value: "true"}
+      - {name: GOTRUE_DISABLE_SIGNUP, value: "true"}
+      - {name: GOTRUE_DB_MAX_POOL_SIZE, value: "8"}
+      - name: GOTRUE_JWT_SECRET
+        valueFrom:
+          secretKeyRef: {name: auth-env, key: GOTRUE_JWT_SECRET}
+      - name: GOTRUE_JWT_KEYS
+        valueFrom:
+          secretKeyRef: {name: auth-env, key: GOTRUE_JWT_KEYS}
+    volumeMounts:
+      - {name: ca, mountPath: /db, readOnly: true}
+    resources:
+      requests: {cpu: 20m, memory: 48Mi}
+      limits: {cpu: 1, memory: 256Mi}
+  - name: edge
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        awk 'NR == 1 && /^sb_publishable_[a-zA-Z0-9_-]+$/ {print "if ($http_apikey != " $0 ") { return 401; }"; ok=1}
+             END {if (!ok || NR != 1) exit 1}' /key/PUBLISHABLE_KEY > /tmp/check-key.conf
+        exec nginx -c /config/nginx.conf -g "daemon off;"
+    volumeMounts:
+      - {name: edge, mountPath: /config, readOnly: true}
+      - {name: tls, mountPath: /tls, readOnly: true}
+      - {name: key, mountPath: /key, readOnly: true}
+    resources:
+      requests: {cpu: 10m, memory: 16Mi}
+      limits: {cpu: 250m, memory: 96Mi}
+    startupProbe:
+      httpGet: {path: /live, port: 8098}
+      periodSeconds: 3
+      failureThreshold: 30
+    readinessProbe:
+      httpGet: {path: /ready, port: 8099}
+      periodSeconds: 5
+      timeoutSeconds: 3
+volumes:
+  - name: ca
+    configMap: {name: identity-db-ca}
+  - name: tls
+    secret: {secretName: api-tls, defaultMode: 288}
+  - name: key
+    secret:
+      secretName: adapter-env
+      defaultMode: 288
+      items: [{key: PUBLISHABLE_KEY, path: PUBLISHABLE_KEY}]
+  - name: edge
+    configMap: {name: api-nginx}

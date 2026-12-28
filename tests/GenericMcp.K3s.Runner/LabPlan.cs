@@ -124,7 +124,8 @@ internal static class LabPlan
         }
         phase="deploy";
         var names=new HashSet<string>();
-        foreach (var resource in workloads)
+        foreach (var resource in workloads.OrderBy(r=>r!.Text("kind") switch
+                 { "NetworkPolicy"=>0, "ConfigMap"=>1, "Service"=>2, _=>3 }))
         {
             var item=resource!.AsObject();
             Require(item.Text("kind") is "ConfigMap" or "Service" or "Deployment" or "NetworkPolicy","forbidden resource");

@@ -63,6 +63,76 @@ try {
         $request | ConvertTo-Json -Depth 5 | Set-Content "$work/request.json"
         $plan=dotnet $compiler plan "$work/request.json" | ConvertFrom-Json
         if (!$plan.planSha256 -or $plan.registrySha256 -cne $registryDigest) { throw 'Unbound registered plan' }
+        # Bind the same registered candidate to an isolated environment, without contacting Kubernetes.
+        $references=@{}
+        foreach ($pair in $plan.images.PSObject.Properties) {
+            $references[$pair.Name]="registry.example.org/team/$($pair.Name)@$($pair.Value)"
+        }
+        foreach ($key in 'db','auth','kc','docs') { $references[$key]="registry.example.org/team/$key@sha256:"+('2'*64) }
+        $bound=$request.Clone()
+        $bound.runtime=@{images=$references;dns='10.43.0.10';clusterDomain='cluster.local';entryIp='10.43.0.100'
+            origin='https://mcp.example.org:30443';gatewayNamespace='kube-system';gatewayName='traefik'
+            listener='websecure';configRevision='test1';delegationCertificateSha256='3'*64
+            signingKid='offline';signingModulus='_'*512}
+        $file="$work/runtime.json"
+        $bound | ConvertTo-Json -Depth 8 | Set-Content $file
+        $delivery=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
+        $steps=$delivery.runtime.batches
+        if (($steps.name -join ',') -cne 'network,prerequisites,database,identity,internal-entry,platform,maintenance,public-entry' -or
+            $delivery.planSha256 -eq $plan.planSha256 -or
+            ($steps.resources.items | Where-Object {$_.kind -eq 'Secret' -or $_.metadata.namespace -ne 'offline'})) {
+            throw 'Incorrect independent release batches'
+        }
+        $pods=@{}
+        foreach ($item in $steps.resources.items | Where-Object kind -eq Deployment) {
+            $pods[$item.metadata.name]=$item.spec.template.spec
+        }
+        if ($pods.api.initContainers[0].name -ne 'wait-db' -or
+            $pods.api.initContainers[0].image -ne $references.psql -or
+            $pods.api.initContainers[0].command[2] -notmatch 'timeout -k 2 60' -or
+            $pods.delegation.hostAliases[0].ip -ne $bound.runtime.entryIp -or
+            $pods.ContainsKey('orchid') -ne $active -or
+            $steps[-1].resources.items[0].kind -ne 'HTTPRoute') { throw 'Incorrect cold start dependencies' }
+        $config=$steps[1].resources.items | Where-Object {$_.metadata.name -like 'gateway-edge-*'}
+        if ($config.data.'nginx.conf' -notmatch 'resolver 10\.43\.0\.10 valid=10s' -or
+            $config.data.'nginx.conf' -notmatch 'proxy_connect_timeout 3s;' -or
+            $config.data.'nginx.conf' -notmatch 'proxy_next_upstream off;' -or
+            $config.data.'locations.conf' -notmatch 'delegation\.offline\.svc\.cluster\.local:8080 resolve' -or
+            ($config.data.'locations.conf' -match 'orchid\.offline\.svc\.cluster\.local:8443 resolve') -ne $active) {
+            throw 'Incomplete DNS configuration'
+        }
+        if ($active) {
+            $entry=$steps[0].resources.items | Where-Object {$_.metadata.name -eq 'entry'}
+            $issuerPeers=$entry.spec.ingress | Where-Object {$_.ports.port -contains 8443}
+            $keyPeers=$entry.spec.ingress | Where-Object {$_.ports.port -contains 8445}
+            if (($issuerPeers.from.podSelector.matchLabels.app -join ',') -ne 'delegation' -or
+                ($keyPeers.from.podSelector.matchLabels.app -join ',') -ne 'orchid' -or
+                $pods.orchid.initContainers -or $pods.generic.initContainers -or
+                $pods.api.initContainers.Count -ne 1 -or $pods.db.containers[0].image -ne $references.db -or
+                $pods.api.initContainers[0].env.valueFrom.secretKeyRef.key -notcontains 'DB_PASSWORD' -or
+                $pods.kc.containers[0].startupProbe.httpGet.port -ne 9000 -or
+                ($steps | Where-Object {$_.timeoutSeconds -le 0 -or !$_.gate})) {
+                throw 'Incorrect internal identity boundary or startup budget'
+            }
+            $repeat=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
+            if ($delivery.planSha256 -cne $repeat.planSha256) { throw 'Unstable independent plan' }
+            $bound.runtime.dns='10.43.0.11'
+            $bound | ConvertTo-Json -Depth 8 | Set-Content $file
+            $changed=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
+            if ($delivery.planSha256 -ceq $changed.planSha256) { throw 'Unbound cluster DNS' }
+            foreach ($bad in @(@{dns='127.0.0.1'},@{clusterDomain='svc;'},@{origin='https://user@mcp.example.org'},
+                    @{privateKey='forbidden'},@{entryIp='10.43.0.11'},@{signingModulus='bad'})) {
+                $copy=$bound.Clone()
+                $copy.runtime=$bound.runtime.Clone()
+                foreach ($key in $bad.Keys) { $copy.runtime[$key]=$bad[$key] }
+                $copy | ConvertTo-Json -Depth 8 | Set-Content $file
+                Assert-Rejected { dotnet $compiler plan $file }
+            }
+            $references.generic=$references.docs
+            $bound | ConvertTo-Json -Depth 8 | Set-Content $file
+            Assert-Rejected { dotnet $compiler plan $file }
+            Write-Output 'PASS independent release batches, DNS, image locks and drift rejection'
+        }
         $client=Get-Content "$directory/workbuddy.json" -Raw | ConvertFrom-Json
         $contracts=Get-Content "$directory/contracts.json" -Raw | ConvertFrom-Json -AsHashtable
         $tool='orchid__check_stock'
@@ -187,6 +257,7 @@ try {
     }
     $spec=@{profile='m4';archive=$approved;images=$refs;planSha256=$trace.planSha256
         server='https://test.invalid';configSha256='1'*64;resources=$resources
+        dns='10.43.0.10';clusterDomain='cluster.local'
         publicJwks=@{keys=@(@{kid='lab-1';kty='RSA';n=(ConvertTo-Base64Url $pub.Modulus);e=(ConvertTo-Base64Url $pub.Exponent)})}}
     $path="$work/lab.json"
     $spec | ConvertTo-Json -Depth 15 | Set-Content $path

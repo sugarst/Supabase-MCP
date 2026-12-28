@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <ItemGroup>
+    <Compile Include="../GenericMcp.Host/PostgresConnection.cs" Link="PostgresConnection.cs" />
     <EmbeddedResource Include="Portal/*" LogicalName="Portal.%(Filename)%(Extension)" />
     <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" />

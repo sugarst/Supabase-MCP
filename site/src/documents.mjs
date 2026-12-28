@@ -9,6 +9,7 @@ export const readmes = {
   'SECURITY.md': 'security',
   'THIRD_PARTY_NOTICES.md': 'licenses',
   'deploy/k3s/README.md': 'deployment',
+  'deploy/k3s/overlays/README.md': 'deployment/isolated',
   'src/GenericMcp.Core/README.md': 'core',
   'templates/README.md': 'business-templates',
   'src/GenericMcp.Tools/Generated/README.md': 'generated',

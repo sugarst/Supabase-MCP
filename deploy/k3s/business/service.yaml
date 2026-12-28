@@ -62,6 +62,15 @@ spec:
           resources:
             requests: {cpu: 10m, memory: 16Mi}
             limits: {cpu: 250m, memory: 64Mi}
+          startupProbe:
+            httpGet: {path: /live, port: 8098}
+            periodSeconds: 3
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /live, port: 8098}
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 4
           readinessProbe:
             httpGet: {path: /ready, port: 8099}
             periodSeconds: 5

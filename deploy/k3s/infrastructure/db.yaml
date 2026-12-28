@@ -1,0 +1,36 @@
+containers:
+  - name: db
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        export PGDATA=/pg/data
+        # initdb refuses a nonempty directory. Do not run platform SQL at container startup.
+        if [ ! -f "$PGDATA/PG_VERSION" ]; then
+          initdb -U postgres --pwfile=/init/pw --auth-local=trust --auth-host=scram-sha-256 --encoding=UTF8 --locale=C --no-instructions
+        fi
+        printf "local all all trust\nhostssl all all all scram-sha-256\n" > /tmp/mcp-hba.conf
+        cp /tls/tls.key /tmp/server.key
+        chmod 600 /tmp/server.key
+        exec postgres -c ssl=on -c ssl_cert_file=/tls/tls.crt -c ssl_key_file=/tmp/server.key \
+          -c hba_file=/tmp/mcp-hba.conf -c unix_socket_directories=/tmp -c listen_addresses='*' -c log_min_error_statement=panic
+    resources:
+      requests: {cpu: 100m, memory: 128Mi}
+      limits: {cpu: 1500m, memory: 768Mi}
+    volumeMounts:
+      - {name: pg, mountPath: /pg}
+      - {name: tls, mountPath: /tls, readOnly: true}
+      - {name: init, mountPath: /init, readOnly: true}
+    readinessProbe:
+      exec:
+        command: [pg_isready, -q, -h, /tmp, -U, postgres, -d, postgres, -t, "2"]
+      periodSeconds: 5
+      timeoutSeconds: 3
+volumes:
+  - name: pg
+    persistentVolumeClaim: {claimName: pgdata}
+  - name: tls
+    secret: {secretName: db-tls, defaultMode: 288}
+  - name: init
+    secret: {secretName: db-pass, defaultMode: 288}

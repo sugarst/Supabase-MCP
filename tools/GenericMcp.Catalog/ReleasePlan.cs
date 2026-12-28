@@ -72,8 +72,9 @@ internal static class ReleasePlan
     internal static JsonObject Build(JsonObject request,JsonObject images,string commit,bool dirty)
     {
         var profile=request.Text("profile");
+        var standalone = request.ContainsKey("runtime");
         Fields(request,"profile revision directory previous environment visibility"+
-            (profile=="registered"?" registry registrySha256":""));
+            (profile=="registered"?" registry registrySha256":"")+(standalone?" runtime":""));
         var revision=request.Number("revision");
         var directory=request.Text("directory");
         var compiler=profile=="registered"
@@ -96,7 +97,8 @@ internal static class ReleasePlan
         if (profile=="registered" && index>0)
             Require(prior==Sha(builds[index-1].Files["manifest.json"]),"unexpected registration predecessor");
         var stage=Delivery.Build(directory,current,hash,previous,prior,profile,revision,commit,request.Text("environment"),dirty,
-            request.Obj("visibility"),profile=="registered"?request.Text("registrySha256"):null);
+            request.Obj("visibility"),profile=="registered"?request.Text("registrySha256"):null,
+            standalone ? request.Obj("runtime") : null);
         var plan=stage.Obj("plan");
         if (profile=="partners")
         {

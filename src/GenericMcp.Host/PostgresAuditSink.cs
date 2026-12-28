@@ -15,8 +15,10 @@ internal sealed class PostgresAuditSink : IDurableAuditSink, IWorkloadAuditSink,
 
     internal PostgresAuditSink(string connection, string? key, bool development, LoggingAuditSink log)
     {
-        var options = new NpgsqlConnectionStringBuilder(connection) { MaxPoolSize = 3, Timeout = 2, CommandTimeout = 2 };
-        if (options.Username != "mcp_audit_login" || (!development && options.SslMode != SslMode.VerifyFull) ||
+        var options = PostgresConnection.Configure(connection, development);
+        options.MaxPoolSize = 3;
+        options.Timeout = options.CommandTimeout = 2;
+        if (options.Username != "mcp_audit_login" ||
             string.IsNullOrWhiteSpace(key) || key.Length < 32)
             throw new InvalidOperationException("审计需要专用登录、生产 VerifyFull 和至少 32 字符的独立关联密钥。");
         _key = Encoding.UTF8.GetBytes(key);

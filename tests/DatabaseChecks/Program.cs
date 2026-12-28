@@ -34,7 +34,9 @@ foreach (var scenario in new[] { "inventory", "extension", "governed", "nonempty
         var connection = new NpgsqlConnectionStringBuilder
         {
             Host = "127.0.0.1", Port = port, Database = "postgres", Username = "postgres",
-            Password = password, Pooling = false, SslMode = SslMode.Disable
+            Password = password, Pooling = false, SslMode = SslMode.Disable,
+            // This isolated loopback fixture authenticates with SCRAM and has no Kerberos service.
+            GssEncryptionMode = GssEncryptionMode.Disable
         };
         await using var db = new NpgsqlConnection(connection.ConnectionString);
         await db.OpenAsync();

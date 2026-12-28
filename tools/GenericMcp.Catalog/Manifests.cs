@@ -45,7 +45,9 @@ internal static class Manifests
             rules.Add(rule);
             backends.Add(ObjOf(new {apiVersion="gateway.envoyproxy.io/v1alpha1",kind="Backend",metadata=new {name,@namespace="default"},
                 spec=new {endpoints=new[]{new {ip=new {address="127.0.0.1",port}}}}}));
-            pools.Append($"upstream {peer}_pool {{\n server {peer}:{(generic?8080:8443)};\n keepalive 16;\n keepalive_timeout 30s;\n keepalive_time 2m;\n}}\n");
+            pools.Append($"upstream {peer}_pool {{\n zone {peer}_pool 64k;\n")
+                .Append($" server {peer}.__SERVICE_DOMAIN__:{(generic?8080:8443)} resolve;\n")
+                .Append(" keepalive 16;\n keepalive_timeout 30s;\n keepalive_time 2m;\n}\n");
             listeners.Append($"server {{\n listen 127.0.0.1:{port};\n location = {path} {{\n   proxy_ssl_name {peer};\n   proxy_pass https://{peer}_pool;\n }}\n}}\n");
         }
         var route=ObjOf(new {apiVersion="aigateway.envoyproxy.io/v1beta1",kind="MCPRoute",metadata=new {name="phase2",@namespace="default"},

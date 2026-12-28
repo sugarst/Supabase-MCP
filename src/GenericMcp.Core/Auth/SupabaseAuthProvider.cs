@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 namespace GenericMcp.Core.Auth;
 
 /// <summary>
-/// 模式 A：Supabase Auth。JWT 由 Gotrue 签发，验签后原样透传给 PostgREST，
+/// 模式 A：Supabase Auth。JWT 由 Supabase Auth service 签发，验签后原样透传给 PostgREST，
 /// RLS 自动生效，通用层无需任何 per-tool 授权代码。
 /// </summary>
 public sealed class SupabaseAuthProvider : IAuthProvider

@@ -160,7 +160,8 @@ public static class Delivery
     }
 
     internal static JsonObject Build(string dir,JsonObject current,string hash,JsonObject? previous,string? priorDigest,
-        string profile,int revision,string commit,string environment,bool dirty,JsonObject? requested=null,string? registrySha256=null)
+        string profile,int revision,string commit,string environment,bool dirty,JsonObject? requested=null,string? registrySha256=null,
+        JsonObject? runtime=null)
     {
         Require(Regex.IsMatch(commit,@"\A[0-9a-f]{40}\z") && Regex.IsMatch(environment,@"\A[a-z][a-z0-9-]{0,47}\z"),
             "invalid commit or environment");
@@ -225,6 +226,8 @@ public static class Delivery
             Observation.Hash(registrySha256 ?? throw new InvalidDataException("missing registration approval"));
             plan["registrySha256"]=registrySha256;
         }
+        if (runtime != null)
+            plan["runtime"] = ColdStart.Render(runtime, environment, rendered, images, record.Text("policySha256"));
         plan["planSha256"]=Digest(plan);
         return Candidate.ObjOf(new {plan, tools=current["workbuddy.json"]!["tools"], renderedSha256,files=manifest.Obj("sha256").Count});
     }

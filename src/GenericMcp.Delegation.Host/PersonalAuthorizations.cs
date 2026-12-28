@@ -4,7 +4,7 @@ using static GenericMcp.Delegation.Rejected;
 
 namespace GenericMcp.Delegation;
 
-// Only server-side OAuth and GoTrue exchanges supply these credentials.
+// Only server-side OAuth and Supabase Auth service exchanges supply these credentials.
 internal sealed class PersonalAuthorizations(Settings cfg, Identity identity, State state, Vault vault)
 {
     internal sealed record Envelopes(string Keycloak, string Supabase, long Until);
@@ -23,7 +23,7 @@ internal sealed class PersonalAuthorizations(Settings cfg, Identity identity, St
         Vault.Key("personal/v1", cfg.Resource, cfg.Agent!, owner.Principal, session.Actor,
                   id.ToString("D"), until.ToString(System.Globalization.CultureInfo.InvariantCulture), source);
 
-    // Only use this extra restriction on tokens authenticated by GoTrue. Different
+    // Only use this extra restriction on tokens authenticated by Supabase Auth service. Different
     // access/refresh bytes alone might be a rotation of the same desktop session.
     internal static Guid SessionId(string access)
     {
