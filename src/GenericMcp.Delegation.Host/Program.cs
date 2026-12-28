@@ -9,12 +9,18 @@ using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
+string[] bound = ["AUTH_MODE", "AUTH_URL", "SUPABASE_ISSUER", "ISSUER", "KEYCLOAK_BACKCHANNEL",
+    "EXCHANGE_CLIENT", "WORKLOAD_TOKEN_ISSUER", "RESOURCE", "MCP_DATABASE_HOST", "MCP_DATABASE_PORT", "MCP_DATABASE_NAME"];
+var approved = bound.Where(key => config[key] != null).ToDictionary(key => key, key => config[key]);
 if (config["SecretsDirectory"] is { } path) config.AddKeyPerFile(path, optional: false, reloadOnChange: false);
+if (approved.Any(pair => config[pair.Key] != pair.Value))
+    throw new InvalidOperationException("A secret conflicts with the approved identity or database configuration.");
 var cfg = new Settings(config);
 cfg.Validate();
 var certDir = cfg.Required("CERTIFICATE_DIRECTORY");
 var cert = X509Certificate2.CreateFromPemFile(Path.Combine(certDir, "tls.crt"), Path.Combine(certDir, "tls.key"));
 var db = PostgresConnection.Configure(cfg.Required("IDENTITY_DB"));
+PostgresConnection.VerifyTarget(db, config["MCP_DATABASE_HOST"], config["MCP_DATABASE_PORT"], config["MCP_DATABASE_NAME"]);
 db.MaxPoolSize = 8;
 db.Timeout = 3;
 db.CommandTimeout = 4;
@@ -36,9 +42,17 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(new Vault(cfg.Required("SEAL_KEY"), config["PREVIOUS_SEAL_KEY"]));
 builder.Services.AddSingleton(_ => NpgsqlDataSource.Create(db.ConnectionString));
 builder.Services.AddSingleton<State, PostgresState>();
-builder.Services.AddSingleton<IdentityGuard>();
-builder.Services.AddSingleton<IIdentityGuard>(sp => sp.GetRequiredService<IdentityGuard>());
-builder.Services.AddHostedService(sp => sp.GetRequiredService<IdentityGuard>());
+if (cfg.Native)
+{
+    builder.Services.AddSingleton<IIdentityGuard, SupabaseGuard>();
+    if (cfg.Rules.Length > 0) builder.Services.AddSingleton<WorkloadTokens>();
+}
+else
+{
+    builder.Services.AddSingleton<IdentityGuard>();
+    builder.Services.AddSingleton<IIdentityGuard>(sp => sp.GetRequiredService<IdentityGuard>());
+    builder.Services.AddHostedService(sp => sp.GetRequiredService<IdentityGuard>());
+}
 builder.Services.AddSingleton<Identity>();
 builder.Services.AddSingleton<GatewayTokens>();
 if (cfg.Portal)
@@ -72,5 +86,6 @@ if (config.GetValue<bool>("Telemetry:Enabled"))
         .WithMetrics(m => m.AddMeter(source).AddOtlpExporter());
 
 var app = builder.Build();
+if (cfg.Native && cfg.Rules.Length > 0) _ = app.Services.GetRequiredService<WorkloadTokens>();
 app.Run(DelegationEndpoint.Create(app));
 app.Run();

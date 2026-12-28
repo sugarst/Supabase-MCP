@@ -26,7 +26,7 @@ public sealed class IdentityTests
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["ISSUER"] = Issuer, ["RESOURCE"] = Resource, ["AUTH_URL"] = "https://auth.invalid",
+            ["AUTH_MODE"] = "Keycloak", ["ISSUER"] = Issuer, ["RESOURCE"] = Resource, ["AUTH_URL"] = "https://auth.invalid",
             ["EXCHANGE_CLIENT"] = "exchange", ["EXCHANGE_SECRET"] = Guid.NewGuid().ToString(),
             ["WEB_CLIENT"] = "desktop", ["RENEW_SESSIONS"] = renew.ToString(),
             ["GATEWAY_TOKEN_AUDIENCE"] = "https://router.invalid/mcp"

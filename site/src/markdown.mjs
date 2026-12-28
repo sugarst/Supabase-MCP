@@ -37,7 +37,7 @@ export const projectMarkdown = {
   definition: rewriteLink,
   code(node, { fileURL }) {
     if (base && process.env.MCP_DOCS_ORIGIN && fileURL.pathname.endsWith('/docs/access.md') &&
-        node.lang === 'powershell' && node.value.includes('Start-WorkBuddy.ps1')) {
+        node.lang === 'powershell' && node.value.includes('GenericMcp.WorkBuddy.exe -Origin ')) {
       return { ...node, value: node.value.replace('https://mcp.example.invalid:30443', new URL(process.env.MCP_DOCS_ORIGIN).origin) };
     }
     if (node.lang !== 'mermaid') return;

@@ -4,6 +4,8 @@
 
 **[连接现有 MCP 服务 · 登录、WorkBuddy 自动续期与模拟订单验收](docs/access.md)**
 
+统一入口支持[两种认证模式](docs/MCP-统一认证-双模式接入.md)。默认使用 Supabase Auth service，企业环境显式选择 Keycloak。[K3s 常规发布](deploy/k3s/overlays/README.md) 通过 `runtime.foundations` 复用独立 Supabase 底座。企业模式显式设置 `runtime.authMode=Keycloak` 并绑定独立 Keycloak。只有自建全套隔离验收环境使用 `runtime.layout=IsolatedLab`。
+
 试点环境另见 [PAT 自助管理](docs/MCP-统一认证-M3-开发者门户.md)与 [OAuth 自动发现及客户端接入](docs/MCP-统一认证-M4-OAuth自动发现与客户端接入.md)。两项功能默认关闭。
 
 **一个基础设施型通用 MCP + N 个业务领域 MCP，每个业务领域 MCP 可以提供多个业务工具。**
@@ -35,7 +37,7 @@ dotnet test GenericMcp.slnx -c Release --no-restore
 
 ## 统一入口与工具权限
 
-客户端使用公开的 `/mcp`。委托服务校验登录、绑定、身份事件和活动目录，并为内部网关单独签发短期令牌。业务服务只接收本服务的凭据，逐工具验证审计身份。部署边界、验证进度和历史说明见[全新架构清理方案](docs/Generic-MCP-全新架构与历史兼容清理技术方案.md)。此前环境的验收报告不能用于本轮发布。
+客户端使用公开的 `/mcp`。委托服务校验登录和活动目录，原生模式实时复核 Supabase 会话，企业模式核对绑定与 Keycloak 身份事件，并为内部网关单独签发短期令牌。业务服务只接收本服务的凭据，逐工具验证审计身份。部署边界、验证进度和历史说明见[全新架构清理方案](docs/Generic-MCP-全新架构与历史兼容清理技术方案.md)。此前环境的验收报告不能用于本轮发布。
 
 ## 数据库基础配置
 

@@ -41,7 +41,10 @@ internal static class LabDeployment
                     }
                     if (config.ContainsKey("delegation.json")) { config["delegation.json"]=policy; policies++; }
                     if (config.ContainsKey("PERMITS_PER_MINUTE"))
+                    {
+                        config["AUTH_MODE"]="Keycloak";
                         Require(config.Text("RENEW_SESSIONS")=="true" && config.Text("IDENTITY_GUARD")=="true","unexpected session settings");
+                    }
                     break;
                 case "Deployment":
                     Require(pods.Add(name),"duplicate deployment");

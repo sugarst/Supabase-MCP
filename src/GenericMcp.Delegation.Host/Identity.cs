@@ -19,7 +19,8 @@ internal static class Fields
             ? value.Field("aud").EnumerateArray().Select(a => a.GetString() ?? "").ToArray() : [value.Need("aud")];
 }
 
-internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimeProvider clock, IIdentityGuard guard)
+internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimeProvider clock, IIdentityGuard guard,
+    WorkloadTokens? workloads = null)
 {
     internal long Now => clock.GetUtcNow().ToUnixTimeSeconds();
 
@@ -42,7 +43,7 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
     {
         parameters.Add("client_id", cfg.Exchange);
         parameters.Add("client_secret", cfg.Required("EXCHANGE_SECRET"));
-        return Request(cfg.Issuer + "/protocol/openid-connect/" + path, new FormUrlEncodedContent(parameters), ct);
+        return Request(cfg.KeycloakEndpoint + "/protocol/openid-connect/" + path, new FormUrlEncodedContent(parameters), ct);
     }
 
     internal async Task<Credentials> AgentToken(Dictionary<string, string> fields, string principal, CancellationToken ct)
@@ -50,7 +51,7 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
         Require(cfg.Personal);
         fields.Add("client_id", cfg.Agent!);
         fields.Add("client_secret", cfg.Required("DELEGATED_SECRET"));
-        var result = await Request(cfg.Issuer + "/protocol/openid-connect/token",
+        var result = await Request(cfg.KeycloakEndpoint + "/protocol/openid-connect/token",
             new FormUrlEncodedContent(fields), ct);
         var access = result.Need("access_token");
         var login = await InspectDelegated(access, principal, ct);
@@ -67,7 +68,7 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
     internal async Task<(string Access, Login Login)> PortalCode(string code, string verifier, string nonce, CancellationToken ct)
     {
         Require(cfg.Portal);
-        var endpoint = cfg.Issuer + "/protocol/openid-connect/";
+        var endpoint = cfg.KeycloakEndpoint + "/protocol/openid-connect/";
         var result = await Request(endpoint + "token", new FormUrlEncodedContent(new Dictionary<string,string>
         {
             ["client_id"] = cfg.PortalClient, ["client_secret"] = cfg.Required("PORTAL_SECRET"),
@@ -104,6 +105,11 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
     private async Task<Login> AuthenticateUser(string token, AuthenticationSource source, CancellationToken ct, bool management = false)
     {
         Require(!token.StartsWith("mcp_pat_", StringComparison.OrdinalIgnoreCase), 401);
+        if (cfg.Native)
+        {
+            Require(token.Length is > 0 and < 16384 && !token.Any(char.IsWhiteSpace), 401);
+            return await ((SupabaseGuard)guard).Authenticate(token, source, ct);
+        }
         var client = source switch
         {
             AuthenticationSource.OAuth => cfg.Web,
@@ -128,7 +134,7 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
         Require(aud.Contains(cfg.Resource) && aud.Contains(cfg.Exchange) && !cfg.Rules.Any(r => aud.Contains(r.Audience)) &&
             !aud.Contains(cfg.Required("GATEWAY_TOKEN_AUDIENCE")), invalid);
         var sub = c.Need("sub");
-        var principal = Vault.Key(cfg.Issuer, sub, cfg.Auth);
+        var principal = Vault.Key(cfg.Issuer, sub, cfg.DataIssuer);
         var authTime = c.Field("mcp_auth_time");
         long timestamp = 0;
         Require(authTime.ValueKind == JsonValueKind.Number && authTime.TryGetInt64(out timestamp) &&
@@ -144,9 +150,13 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
 
     internal async Task<(string Account, string Actor, string Subject)> Account(string access, CancellationToken ct)
     {
-        var c = await Request(cfg.Auth + "/user", null, ct, true, access);
+        return ResolveAccount(cfg.DataIssuer, await Request(cfg.Auth + "/user", null, ct, true, access));
+    }
+
+    internal static (string Account, string Actor, string Subject) ResolveAccount(string issuer, JsonElement c)
+    {
         Require(c.Text("role") == "authenticated");
-        var account = Vault.Key(cfg.Auth, c.Need("id"));
+        var account = Vault.Key(issuer, c.Need("id"));
         var tenant = c.Field("app_metadata").Field("tenant_id");
         return (account, Vault.Key(account, tenant.ValueKind == JsonValueKind.Undefined ? "null" : tenant.GetRawText()), c.Need("id"));
     }
@@ -170,6 +180,7 @@ internal sealed class Identity(Settings cfg, IHttpClientFactory clients, TimePro
 
     internal async Task<(string Token, string Reference, long Exp)> Exchange(Login user, string token, Rule rule, CancellationToken ct)
     {
+        if (cfg.Native) return workloads!.Issue(user, rule, Now);
         var grant = await OAuth("token", new()
         {
             ["grant_type"] = "urn:ietf:params:oauth:grant-type:token-exchange",

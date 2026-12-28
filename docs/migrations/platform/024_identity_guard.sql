@@ -27,7 +27,7 @@ create table mcp_identity.personal_authorizations (
     binding_id uuid not null references mcp_identity.bindings(id) on delete cascade,
     resource text not null check (length(resource) between 1 and 2048),
     expires timestamptz not null,
-    keycloak_sealed text not null,
+    keycloak_sealed text,
     supabase_sealed text not null,
     unique(binding_id,resource)
 );
@@ -100,7 +100,7 @@ begin
     if op='keys' then
         if jsonb_typeof(p->'ids') is distinct from 'array' then return 'false'; end if;
         if exists(select from personal_authorizations where expires>clock_timestamp() and
-            (not (p->'ids' ? split_part(keycloak_sealed,'.',1)) or
+            ((keycloak_sealed is not null and not (p->'ids' ? split_part(keycloak_sealed,'.',1))) or
              not (p->'ids' ? split_part(supabase_sealed,'.',1)))) then return 'false'; end if;
         return dispatch_catalog(op,p);
     end if;
@@ -132,6 +132,7 @@ begin
               and least(y.expires,y.idle_until)>clock_timestamp() for update of x;
         if not found then return null; end if;
         if op='authorize' then
+            if (p->>'keycloak' is null) is distinct from coalesce((p->>'native')::boolean,false) then return null; end if;
             if (p->>'until')::bigint not between extract(epoch from clock_timestamp())+1
                    and extract(epoch from clock_timestamp())+2592000 then return null; end if;
             delete from personal_authorizations where binding_id=b and resource=p->>'resource'

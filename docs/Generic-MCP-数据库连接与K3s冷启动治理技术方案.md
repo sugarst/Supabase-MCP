@@ -2,6 +2,8 @@
 
 > 依据 [main 基线 c67985afadd6](https://github.com/sugarst/Supabase-MCP/commit/c67985afadd64ec008c4b2cba062e778c94e33c1) 和 2026-12-28 的独立 K3s 环境记录编写。基线记录不计入新版本验收。代码实施、本地验证、集群验证分开记账，等待时间均为起始预算。
 
+> 本文中同命名空间自建数据库、身份服务和 PostgREST 的八批流程适用于 `runtime.layout=IsolatedLab`。常规发布复用已就绪的独立底座，六批流程和前置检查见[部署输入](../deploy/k3s/overlays/README.md)。
+
 ## 1. 决策与范围
 
 目标是让全新部署从第一次启动就能进入服务状态，同时消除 `libgssapi_krb5.so.2` 加载错误。两件事分开验证。

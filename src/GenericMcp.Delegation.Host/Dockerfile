@@ -5,6 +5,7 @@ COPY src/GenericMcp.Delegation.Host/*.csproj src/GenericMcp.Delegation.Host/pack
 RUN dotnet restore src/GenericMcp.Delegation.Host --locked-mode
 COPY Directory.Build.targets ./
 COPY src/GenericMcp.Delegation.Host/ src/GenericMcp.Delegation.Host/
+COPY src/GenericMcp.Core/Auth/JwksTokenValidator.cs src/GenericMcp.Core/Auth/
 COPY src/GenericMcp.Host/PostgresConnection.cs src/GenericMcp.Host/
 RUN dotnet publish src/GenericMcp.Delegation.Host -c Release --no-restore -p:UseAppHost=false -o /output
 

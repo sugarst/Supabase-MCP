@@ -20,6 +20,21 @@ declare
     sid uuid;
     held uuid;
 begin
+    -- The Supabase Auth service owns auth.sessions. The runtime has no direct table access.
+    -- Resolve at execution time so a Keycloak-only identity store needs no auth schema.
+    if op in ('native_ready','native_session') then
+        if not exists(select from guard_policy where required) then return null; end if;
+        if op='native_ready' then
+            perform id,user_id,created_at,not_after from auth.sessions where false;
+            perform id,banned_until,deleted_at from auth.users where false;
+            return 'true';
+        end if;
+        return (select to_jsonb(floor(extract(epoch from s.created_at))::bigint)
+            from auth.sessions s join auth.users u on u.id=s.user_id
+            where s.id=(p->>'session')::uuid and s.user_id=(p->>'subject')::uuid
+                and (s.not_after is null or s.not_after>clock_timestamp())
+                and u.deleted_at is null and (u.banned_until is null or u.banned_until<=clock_timestamp()));
+    end if;
     if op='finish' then
         delete from read_reservations where reservation=pin and session_id=(p->>'id')::uuid;
         return to_jsonb(found);

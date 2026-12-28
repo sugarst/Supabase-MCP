@@ -60,7 +60,7 @@ public sealed class IdentityGuardTests
         internal readonly IConfiguration Config = new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?>
             {
-                ["ISSUER"] = Issuer, ["RESOURCE"] = Resource, ["AUTH_URL"] = Auth,
+                ["AUTH_MODE"] = "Keycloak", ["ISSUER"] = Issuer, ["RESOURCE"] = Resource, ["AUTH_URL"] = Auth,
                 ["GATEWAY_TOKEN_AUDIENCE"] = "https://internal.invalid", ["GATEWAY"] = Resource, ["GENERIC"] = "https://generic.invalid/mcp",
                 ["GATEWAY_TOKEN_ISSUER"] = "https://signer.invalid", ["GATEWAY_SIGNING_KID"] = "test",
                 ["GATEWAY_SIGNING_PEM"] = "test", ["ORDER_WORKLOAD_KEY"] = new string('e',64),
@@ -116,7 +116,13 @@ public sealed class IdentityGuardTests
             var uri = request.RequestUri!;
             const string admin = "https://example.invalid/admin/realms/mcp";
             object result;
-            switch (uri.GetLeftPart(UriPartial.Path))
+            var target = uri.GetLeftPart(UriPartial.Path);
+            if (Config["KEYCLOAK_BACKCHANNEL"] != null && !target.StartsWith(Auth + "/", StringComparison.Ordinal))
+            {
+                Assert.Equal("iam.keycloak.svc.cluster.local:9443", uri.Authority);
+                target = "https://example.invalid" + uri.AbsolutePath;
+            }
+            switch (target)
             {
                 case Issuer + "/protocol/openid-connect/token/introspect":
                     result = new {
@@ -158,6 +164,9 @@ public sealed class IdentityGuardTests
     [InlineData("PAT_ACCEPT_ENABLED", "true")]
     [InlineData("PAT_ISSUANCE_ENABLED", "true")]
     [InlineData("DELEGATED_CLIENT", "exchange")]
+    [InlineData("KEYCLOAK_BACKCHANNEL", "https://sso.internal/realms/other")]
+    [InlineData("KEYCLOAK_BACKCHANNEL", "http://sso.internal/realms/mcp")]
+    [InlineData("WORKLOAD_SIGNING_KID", "supabase-only")]
     [InlineData("EVENTS_CLIENT", "desktop")]
     [InlineData("EVENTS_SECRET", "exchange-test")]
     [InlineData("ISSUER", "https://example.invalid/no-realm")]
@@ -194,6 +203,20 @@ public sealed class IdentityGuardTests
         await Assert.ThrowsAsync<Rejected>(() => f.Identity.Inspect("active", Ct));
         Assert.Equal(Now - 10, f.State.Observed.GetProperty("authTime").GetInt64());
         Assert.Equal((Now - 12) * 1000, f.State.Observed.GetProperty("eventMs").GetInt64());
+    }
+
+    [Fact]
+    public async Task IndependentBackchannelPreservesPublicIssuersAcrossLoginAndEvents()
+    {
+        using var f = new Fixture();
+        f.Config["KEYCLOAK_BACKCHANNEL"] = "https://iam.keycloak.svc.cluster.local:9443/realms/mcp";
+        f.Config["SUPABASE_ISSUER"] = "https://project.example.org/auth/v1";
+        f.Settings.Validate();
+        var user = await f.Identity.Inspect("active", Ct);
+        Assert.Equal(Vault.Key(Issuer, "person", f.Config["SUPABASE_ISSUER"]!), user.Principal);
+        Assert.Equal(Vault.Key(f.Config["SUPABASE_ISSUER"]!, "employee"), (await f.Identity.Account("data", Ct)).Account);
+        await f.Guard.Reconcile(Ct);
+        Assert.Equal(user.Principal, f.State.Observed.Need("principal"));
     }
 
     [Fact]

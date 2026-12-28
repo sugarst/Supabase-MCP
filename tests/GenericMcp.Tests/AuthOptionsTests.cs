@@ -32,6 +32,20 @@ public class AuthOptionsTests
     public void RejectsConflictingTransportPolicy(string value) =>
         Assert.Throws<InvalidOperationException>(() => PostgresConnection.Configure(value));
 
+    [Fact]
+    public void ExternalDatabaseTargetIsPinnedForAllRuntimeLogins()
+    {
+        const string host = "postgres.supabase.svc.cluster.local";
+        var db = PostgresConnection.Configure($"Host={host};Port=5432;Database=postgres;SSL Mode=VerifyFull");
+        PostgresConnection.VerifyTarget(db, host, "5432", "postgres");
+        Assert.Throws<InvalidOperationException>(() => PostgresConnection.VerifyTarget(db, "db", "5432", "postgres"));
+        Assert.Throws<InvalidOperationException>(() => PostgresConnection.VerifyTarget(db, host, "6432", "postgres"));
+        Assert.Throws<InvalidOperationException>(() => PostgresConnection.VerifyTarget(db, host, "5432", "other"));
+        Assert.Throws<InvalidOperationException>(() => PostgresConnection.VerifyTarget(db, host, null, "postgres"));
+        db.SslMode = Npgsql.SslMode.Require;
+        Assert.Throws<InvalidOperationException>(() => PostgresConnection.VerifyTarget(db, host, "5432", "postgres"));
+    }
+
     public static bool HasTlsFixture => Environment.GetEnvironmentVariable("MCP_TEST_POSTGRES_TLS") == "1";
 
     [Fact(Skip = "Requires the isolated PostgreSQL TLS fixture", SkipUnless = nameof(HasTlsFixture))]

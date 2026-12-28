@@ -82,6 +82,9 @@ begin
         join personal_tokens t on t.id=s.token_id where t.authorization_id=a.id);
     delete from transport_links where token_id in (select id from personal_tokens where authorization_id=a.id);
     update personal_refresh set generation=0,lease=null,started=null where authorization_id=a.id;
+    if (a.keycloak_sealed is null) is distinct from (p->>'keycloak' is null) then
+        raise exception 'Identity provider mismatch';
+    end if;
     update personal_authorizations set keycloak_sealed=p->>'keycloak',supabase_sealed=p->>'supabase',
         interrupted=false,permitted=p->'permitted',expires=to_timestamp((p->>'until')::bigint) where id=a.id;
     insert into personal_events(principal,authorization_id,action) values(subject,a.id,'renew');

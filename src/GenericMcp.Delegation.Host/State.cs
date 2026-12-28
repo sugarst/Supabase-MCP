@@ -22,9 +22,11 @@ internal enum AuthenticationSource { OAuth, Delegated, Portal }
 internal sealed record Login(string Principal, string LoginKey, string Subject, long Exp, string Scope, bool Pilot, bool Writer,
     long AuthTime = 0, AuthenticationSource Source = AuthenticationSource.OAuth, Guid? Pat = null, TokenRight[]? Rights = null)
 {
+    internal NativeSession? NativeData { get; init; }
     internal bool Has(string scope) => Scope.Split(' ').Contains(scope);
     internal bool CanWrite => Pilot && Writer && Has("generic.write");
 }
+internal sealed record NativeSession(string Account, string Actor, Credentials Data);
 internal sealed record Credentials(string Access, string? Refresh, long Exp)
 {
     public override string ToString() => "[credentials]";

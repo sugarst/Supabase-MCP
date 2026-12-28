@@ -50,7 +50,7 @@ internal sealed class PlatformCheck : IAuthProvider
                 ["CATALOG_MODE"] = "enforce", ["CATALOG_FILE"] = file,
                 ["CATALOG_SHA256"] = digest, ["CATALOG_APPROVED_SHA256"] = digest,
                 ["GENERIC"] = "https://generic/mcp", ["CAPABILITIES"] = "https://generic/internal/capabilities",
-                ["GATEWAY"] = "https://gateway/mcp", ["ISSUER"] = "https://issuer/realms/test",
+                ["GATEWAY"] = "https://gateway/mcp", ["AUTH_MODE"] = "Keycloak", ["ISSUER"] = "https://issuer/realms/test",
                 ["RESOURCE"] = "https://gateway/mcp", ["AUTH_URL"] = "https://auth",
                 ["IDENTITY_GUARD"] = "true", ["RENEW_SESSIONS"] = "true", ["EVENTS_CLIENT"] = "events",
                 ["EVENTS_SECRET"] = "fixture-4", ["GATEWAY_TOKEN_ISSUER"] = "https://signer",

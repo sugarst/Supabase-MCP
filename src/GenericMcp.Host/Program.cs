@@ -53,7 +53,12 @@ supabase.Validate();
 database.Validate();
 rateLimit.Validate();
 
+void VerifyTarget(Npgsql.NpgsqlConnectionStringBuilder connection) =>
+    PostgresConnection.VerifyTarget(connection, builder.Configuration["MCP_DATABASE_HOST"],
+        builder.Configuration["MCP_DATABASE_PORT"], builder.Configuration["MCP_DATABASE_NAME"]);
+
 var connection = PostgresConnection.Configure(database.ReadOnlyConnectionString, builder.Environment.IsDevelopment());
+VerifyTarget(connection);
 if (string.IsNullOrWhiteSpace(connection.Host) || connection.Host.Contains('<') ||
     string.IsNullOrWhiteSpace(connection.Username) || connection.Username.Contains('<') ||
     connection.Password == "<password>")
@@ -97,6 +102,7 @@ if (auditConnection is not null || auditKey is not null || builder.Configuration
 {
     if (string.IsNullOrWhiteSpace(auditConnection))
         throw new InvalidOperationException("持久审计缺少独立连接配置。");
+    VerifyTarget(PostgresConnection.Configure(auditConnection, builder.Environment.IsDevelopment()));
     builder.Services.AddSingleton<IAuditSink>(sp => new PostgresAuditSink(auditConnection, auditKey,
         builder.Environment.IsDevelopment(), sp.GetRequiredService<LoggingAuditSink>()));
 }

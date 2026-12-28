@@ -11,6 +11,8 @@ const activities = {
   pat_abort_keycloak:'登录凭据续期中断', pat_abort_supabase:'数据凭据续期中断',
   abandoned:'需要重新授权', tenant_change:'租户已变化'
 };
+const nativeLogin = document.body.dataset.login;
+let challenge;
 let me, catalog, tokens = [], expected = [], busy = false;
 const notice = value => text('notice', value);
 function append(parent, tag, value, cls) {
@@ -31,7 +33,9 @@ async function api(path, method = 'GET', data, unique = false) {
   if (res.status !== 204) return res.json();
 }
 function signedOut() {
-  me = catalog = null;
+  me = catalog = challenge = null;
+  show('enterpriseLogin',!nativeLogin);
+  show('nativeLogin',!!nativeLogin);
   tokens = [];
   el('secret').close();
   text('value','');
@@ -89,6 +93,7 @@ function canIssue() {
 }
 async function load() {
   me = await api('me');
+  challenge = null;
   catalog = null;
   const info = me.info;
   text('environment',me.environment);
@@ -219,8 +224,27 @@ el('copyUrl').onclick = () => run(async () => {
   notice('已复制 MCP 地址。');
 });
 el('refresh').onclick = () => run(load);
-el('logout').onclick = () => run(async () => { await api('logout','DELETE'); signedOut(); });
+el('logout').onclick = () => run(async () => {
+  await api('logout','DELETE');
+  signedOut();
+  if (nativeLogin) location.reload();
+});
 for (const btn of document.querySelectorAll('nav button')) btn.onclick = () => run(()=>page(btn.dataset.page));
+if (nativeLogin) {
+  el('fresh').onclick = event => { event.preventDefault(); el('logout').click(); };
+  el('nativeLogin').onsubmit = event => {
+    event.preventDefault();
+    run(async () => {
+      const form = event.target.elements;
+      const body = JSON.stringify({email:form.email.value.trim(),password:form.password.value});
+      form.password.value = '';
+      const result = await fetch('/console/login',{method:'POST',credentials:'same-origin',redirect:'error',
+        headers:{'content-type':'application/json','X-Mcp-Csrf':nativeLogin},body});
+      if (!result.ok) throw new Error(String(result.status));
+      location.reload();
+    });
+  };
+}
 el('credentials').onsubmit = event => {
   event.preventDefault();
   run(async () => {
@@ -231,6 +255,7 @@ el('credentials').onsubmit = event => {
       data.reverify = confirm('确认绑定此账号？如需恢复旧绑定，旧会话和相关令牌将一并失效。');
     if (data.reverify === false) return;
     if (me.ready) {
+      if (nativeLogin) data.state = challenge;
       try { await api('authorization/complete','POST',data); }
       catch (error) { await load(); throw error; }
     } else await api('bind','POST',data);
@@ -240,7 +265,11 @@ el('credentials').onsubmit = event => {
 el('authorize').onclick = el('renew').onclick = () => run(async () => {
   if (me.info.until && !confirm('重新授权将断开 ' + tokens.length + ' 枚令牌的现有连接，继续吗？')) return;
   const result = await api('authorization/start','POST',{});
-  location.assign(result.url);
+  if (nativeLogin) {
+    challenge = result.state;
+    me.ready = true;
+    await page('tokens');
+  } else location.assign(result.url);
 });
 el('mint').oninput = selection;
 el('mint').onsubmit = event => {

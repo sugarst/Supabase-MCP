@@ -29,7 +29,11 @@ dotnet test GenericMcp.slnx -c Release --no-restore
 
 ## Architecture and deployment
 
-Clients connect to the public `/mcp` endpoint. Delegation enforces the approved catalog and checks identity events before issuing internal gateway tokens. Each business tool has a separate audit credential. Use an empty database and the [platform installer](docs/migrations/platform/install.sql). Review the [deployment guide](deploy/k3s/README.md) before providing secrets.
+[Supabase Auth service is the default](docs/MCP-统一认证-双模式接入.md). Users connect with a Supabase user access token or an enabled MCP PAT. For enterprise login, set `runtime.authMode` to `Keycloak` and link a Supabase data account. The WorkBuddy OAuth bridge takes both `-Origin` and `-Issuer`.
+
+[Standard K3s deployments](deploy/k3s/overlays/README.md) reference an existing Supabase foundation and optional Keycloak through `runtime.foundations` in separate namespaces. PostgREST belongs to the Supabase foundation. Only `runtime.layout=IsolatedLab` provisions a self-contained stack.
+
+Clients connect to the public `/mcp` endpoint. Delegation enforces the approved catalog and checks the active session or Keycloak identity events before issuing internal gateway tokens. Each business tool has a separate audit credential. Use an empty database and the [platform installer](docs/migrations/platform/install.sql). Review the [deployment guide](deploy/k3s/README.md) before providing secrets.
 
 Build the Windows connector with `./tools/GenericMcp.WorkBuddy/Publish.ps1 -Bundle <directory> -ManifestSha256 <approved-digest>` and verify it with `GenericMcp.WorkBuddy.exe --check-policy`. See the [architecture plan](docs/Generic-MCP-全新架构与历史兼容清理技术方案.md) for outstanding environment checks. The [order](samples/OrderMcp) and [inventory](samples/InventoryMcp) solutions are tested separately.
 

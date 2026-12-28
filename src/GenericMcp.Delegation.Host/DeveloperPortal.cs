@@ -104,6 +104,12 @@ internal sealed class DeveloperPortal(Settings cfg, State state, Identity identi
         var saved = await state.Execute<string>("portal_take", new { digest = pending }, ct) ?? throw new Rejected();
         var challenge = vault.Open<Challenge>(Context("login", pending), saved);
         var (access, login) = await identity.PortalCode(code.Value, challenge.Verifier, challenge.Nonce, ct);
+        await Open(req, res, login, access, ct);
+        Redirect(res);
+    }
+
+    private async Task Open(HttpRequest req, HttpResponse res, Login login, string access, CancellationToken ct)
+    {
         Require(login.AuthTime >= identity.Now - 300 && login.Pilot);
         var value = Random();
         var digest = Vault.Hash(value);
@@ -114,7 +120,6 @@ internal sealed class DeveloperPortal(Settings cfg, State state, Identity identi
             await state.Check("portal_close", new { digest = Vault.Hash(old) }, ct);
         res.Cookies.Delete(Pending, Options(0));
         res.Cookies.Append(Cookie, value, Options(Math.Min(login.Exp - identity.Now, 600)));
-        Redirect(res);
     }
 
     private static async Task<JsonElement> Input(HttpRequest req, CancellationToken ct)
@@ -140,6 +145,24 @@ internal sealed class DeveloperPortal(Settings cfg, State state, Identity identi
             !req.Headers.ContainsKey("Content-Encoding") && !req.Headers.Keys.Any(k =>
                 k.StartsWith("x-", StringComparison.OrdinalIgnoreCase) &&
                 !k.Equals("X-Mcp-Csrf", StringComparison.OrdinalIgnoreCase)), 400);
+        if (cfg.Native)
+        {
+            Require(path is not (LoginPath or AgentPath or "/console/ui/bind"), 404);
+            if (path == "/console/login")
+            {
+                Require(!req.QueryString.HasValue, 400);
+                if (req.Method == "GET") { Redirect(res); return; }
+                Require(req.Method == "POST", 405);
+                // A pending cookie and a same-origin custom header are required before password login.
+                CheckOrigin(req, cfg.Origin, ReadCookie(req, Pending));
+                var input = await Input(req, ct);
+                var data = await identity.Authenticate(new { email = input.Need("email"), password = input.Need("password") }, false, ct);
+                var login = await identity.InspectPortal(data.Access, ct);
+                await Open(req, res, login, data.Access, ct);
+                res.StatusCode = 204;
+                return;
+            }
+        }
         Require(!req.QueryString.HasValue || path is LoginPath or AgentPath, 400);
         Require(req.Method == "GET" || path.StartsWith("/console/ui/", StringComparison.Ordinal)
             && req.Method is "POST" or "DELETE", 405);
@@ -150,6 +173,17 @@ internal sealed class DeveloperPortal(Settings cfg, State state, Identity identi
             res.ContentType = file switch { "app.js" or "permissions.mjs" => "text/javascript", "app.css" => "text/css",
                 _ => "text/html; charset=utf-8" };
             await using var stream = typeof(DeveloperPortal).Assembly.GetManifestResourceStream("Portal." + file)!;
+            if (cfg.Native && file == "index.html")
+            {
+                var nonce = Random();
+                res.Cookies.Append(Pending, nonce, Options(600));
+                using var reader = new StreamReader(stream);
+                var page = (await reader.ReadToEndAsync(ct)).Replace("data-login=\"\"", $"data-login=\"{nonce}\"")
+                    .Replace("使用企业账号登录，验证数据身份", "使用 Supabase 账号登录")
+                    .Replace("前往 Keycloak 授权", "授权独立会话");
+                await res.WriteAsync(page, ct);
+                return;
+            }
             await stream.CopyToAsync(res.Body, ct);
             return;
         }
@@ -179,6 +213,7 @@ internal sealed class DeveloperPortal(Settings cfg, State state, Identity identi
         Require(user.Pilot);
         // Keep multiple browser logins distinct even if Keycloak reuses the same SSO session.
         var owner = user with { LoginKey = Vault.Key("portal", digest, user.LoginKey) };
+        if (cfg.Native && path != "/console/ui/logout") await service.EnsureNativeSession(owner, ct);
         var login = owner.LoginKey;
         var recent = owner.AuthTime >= identity.Now - 300;
         if (path == AgentPath)
@@ -215,7 +250,7 @@ internal sealed class DeveloperPortal(Settings cfg, State state, Identity identi
             return;
         }
         var body = req.Method == "POST" ? await Input(req, ct) : default;
-        if (path is "/console/ui/bind" or "/console/ui/authorization/complete")
+        if (!cfg.Native && path is ("/console/ui/bind" or "/console/ui/authorization/complete"))
         {
             Require(req.Method == "POST" && recent && cfg.IssuePat);
             Proof proof;

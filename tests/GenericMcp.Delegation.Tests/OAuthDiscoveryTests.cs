@@ -19,7 +19,7 @@ public sealed class OAuthDiscoveryTests
     {
         var digest = Vault.Hash(File.ReadAllText(HttpFixture.ReleaseFile));
         var values = new Dictionary<string, string?> {
-            ["RESOURCE"] = Resource, ["ISSUER"] = Issuer, ["WEB_CLIENT"] = "desktop", ["EXCHANGE_CLIENT"] = "exchange",
+            ["RESOURCE"] = Resource, ["AUTH_MODE"] = "Keycloak", ["ISSUER"] = Issuer, ["WEB_CLIENT"] = "desktop", ["EXCHANGE_CLIENT"] = "exchange",
             ["EVENTS_CLIENT"] = "events", ["IDENTITY_GUARD"] = "true", ["RENEW_SESSIONS"] = "true",
             ["CATALOG_MODE"] = "enforce", ["CATALOG_FILE"] = HttpFixture.ReleaseFile,
             ["CATALOG_SHA256"] = digest, ["CATALOG_APPROVED_SHA256"] = digest, ["GENERIC"] = "https://generic/mcp",

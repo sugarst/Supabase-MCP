@@ -7,7 +7,7 @@ namespace GenericMcp.Delegation;
 
 internal interface IIdentityGuard
 {
-    bool Ready { get; }
+    Task CheckReady(CancellationToken ct);
     Task Check(Login login, CancellationToken ct);
 }
 
@@ -20,6 +20,12 @@ internal sealed partial class IdentityGuard(Settings cfg, State state, IHttpClie
     private string? credential;
     private long renewAt;
     private long lastSync;
+    public Task CheckReady(CancellationToken ct)
+    {
+        Require(Ready, 503);
+        return Task.CompletedTask;
+    }
+
     public bool Ready => Volatile.Read(ref lastSync) > Now - 60;
     private long Now => clock.GetUtcNow().ToUnixTimeSeconds();
 
@@ -48,7 +54,7 @@ internal sealed partial class IdentityGuard(Settings cfg, State state, IHttpClie
                 ["client_id"] = cfg.Required("EVENTS_CLIENT"), ["client_secret"] = cfg.Required("EVENTS_SECRET"),
                 ["grant_type"] = "client_credentials"
             });
-            using var result = await client.PostAsync(cfg.Issuer + "/protocol/openid-connect/token", form, ct);
+            using var result = await client.PostAsync(cfg.KeycloakEndpoint + "/protocol/openid-connect/token", form, ct);
             Require(result.IsSuccessStatusCode, 503);
             var data = await result.Content.ReadFromJsonAsync<JsonElement>(ct);
             var token = data.Text("access_token");
@@ -62,7 +68,7 @@ internal sealed partial class IdentityGuard(Settings cfg, State state, IHttpClie
     private async Task<JsonElement> Read(string path, CancellationToken ct)
     {
         using var client = http.CreateClient("identity");
-        using var request = new HttpRequestMessage(HttpMethod.Get, AdminRoot(cfg.Issuer) + path);
+        using var request = new HttpRequestMessage(HttpMethod.Get, AdminRoot(cfg.KeycloakEndpoint) + path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await Reader(ct));
         using var response = await client.SendAsync(request, ct);
         Require(response.IsSuccessStatusCode, 503);
@@ -109,7 +115,7 @@ internal sealed partial class IdentityGuard(Settings cfg, State state, IHttpClie
     {
         foreach (var (subject, eventMs) in await Changes(null, ct))
             await state.Execute<long?>("observe", new {
-                principal = Vault.Key(cfg.Issuer, subject, cfg.Auth), eventMs
+                principal = Vault.Key(cfg.Issuer, subject, cfg.DataIssuer), eventMs
             }, ct);
         Volatile.Write(ref lastSync, Now);
     }

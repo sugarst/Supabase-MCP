@@ -36,17 +36,18 @@ N 表示接入网关的业务领域 MCP 数量。增加一个领域和给已有�
 
 ## 2. 一次请求经过哪些服务
 
-客户端只需连接一个逻辑入口 `/mcp`。身份委托服务校验登录和绑定，网关根据授权选择工具，Generic MCP 在用户可见的数据范围内执行查询。
+客户端只需连接一个逻辑入口 `/mcp`。身份委托服务按[选定的认证模式](MCP-统一认证-双模式接入.md)校验会话或企业绑定，网关根据授权选择工具，Generic MCP 在用户可见的数据范围内执行查询。
 
 ```mermaid
 flowchart TB
     C["WorkBuddy 或其他 MCP 客户端"] -->|HTTPS 直连| E["统一入口 mcp-entry"]
     C -->|可选| L["本机连接工具"]
     L -->|自动换发上游令牌| E
-    E -->|业务登录| K["Keycloak"]
+    C -.->|默认登录| S["Supabase Auth service"]
+    C -.->|企业登录| K["独立 Keycloak"]
     E -->|绑定与 MCP 请求| A["身份委托 · 入口校验"]
-    A -->|内省与换票| K
-    A -->|登录及身份复核| S["Supabase Auth"]
+    A -.->|仅企业模式内省与换票| K
+    A -->|登录及身份复核| S
     A -->|共享绑定与会话| I["PostgreSQL · 身份状态"]
     A --> G["独立网关 · Agent Router + Envoy"]
     G -->|generic__ 工具| D["身份委托 · 内部兑换"]
@@ -54,7 +55,7 @@ flowchart TB
     O -->|仅限指定订单| D
     D -->|用户数据身份| M["Generic MCP"]
     M -->|结构与白名单| DB["PostgreSQL · 元数据与业务表"]
-    M --> P["PostgREST"]
+    M --> P["Supabase 底座专用 PostgREST"]
     P -->|按用户及租户执行 RLS| DB
     O -.->|业务审计| M
     M -.-> AU["PostgreSQL · 审计事件"]
@@ -65,14 +66,13 @@ flowchart TB
 | 所在位置 | 组件 | 职责 |
 | --- | --- | --- |
 | 用户电脑 | WorkBuddy、可选的本机连接工具 | 发起 MCP 请求，为固定 Bearer 客户端处理令牌轮换和重连 |
-| `supabase` | `mcp-entry`、Supabase Auth、PostgreSQL | 入口代理、数据身份验证、业务数据与行级访问控制 |
-| `infra` | Keycloak 的 `mcp-pilot` 域 | 用户登录、颁发和校验入口令牌 |
-| `mcp-runtime` | `delegation`，2 个副本 | 关联两侧身份，管理共享会话，签发与兑换受限委托 |
-| `mcp-runtime` | `gateway`，1 个副本 | 聚合工具，添加服务前缀，按作用域和工具白名单路由 |
-| `mcp-runtime` | `generic`，2 个副本 | 提供通用工具，每个 Pod 内配套 PostgREST |
-| `mcp-runtime` | `order`，1 个副本 | 核对订单金额和状态，提交业务审计事件 |
+| `supabase` | Supabase Auth service、PostgREST、PostgreSQL | 默认登录、数据身份复核、业务数据与行级权限 |
+| `keycloak`（可选） | 独立 Keycloak realm | 企业登录、内省、事件与令牌交换 |
+| `supabase-mcp` | Entry、Delegation、Gateway | 统一入口、身份委托、目录授权及工具路由 |
+| `supabase-mcp` | Generic MCP | 复用底座 REST 路由，独立进行元数据读取与审计 |
+| `supabase-mcp` | 已登记的业务 MCP | 例如订单核对，通过短期票据申请受限读取 |
 
-当前集群为单节点。双副本支持部分服务滚动替换和跨副本会话复用，尚不能覆盖节点故障。入口、网关和 Order MCP 也仍为单副本。
+上述命名空间为示例。常规[部署计划](../deploy/k3s/overlays/README.md)只交付 MCP 侧资源。底座需预先就绪，业务服务只读取内部公钥并使用受限调用和审计通道。只有显式选择 `IsolatedLab` 才在同一命名空间自建底座并在 Generic Pod 内运行 PostgREST。
 
 ### 两条数据访问路径
 
@@ -81,9 +81,9 @@ flowchart TB
 
 因此，`list_tables` 能看到表、`tools/list` 能看到查询工具、`list_orders` 能返回记录，是三个不同的检查点。即使前两项成功，当前用户的查询结果也可能为空。
 
-## 3. 当前开放的工具
+## 3. 订单示例的工具
 
-网关对外使用 `服务名__工具名`。下表前 7 项属于 Generic MCP，最后一项属于 Order MCP。当前版本的 8 项工具均声明 `readOnlyHint: true`。
+网关对外使用 `服务名__工具名`。下表前 7 项属于 Generic MCP，最后一项属于 Order MCP。空平台只有三个发现工具。以下订单示例的 8 项工具均声明 `readOnlyHint: true`。
 
 | 工具 | 用途 | 参数与行为 |
 | --- | --- | --- |
@@ -143,7 +143,7 @@ Generic Host 支持按配置注册受控 SQL、通用导出、存储桶和文件
 }
 ```
 
-1. **入口校验身份。** 委托服务检查 Keycloak 令牌是否仍有效，以及当前登录是否已绑定 Supabase 用户。订单核对还需 `order.check` 和 `pilot=enabled`。
+1. **入口校验身份。** 原生模式复核 Supabase 会话，企业模式检查 Keycloak 令牌、身份事件和数据绑定。订单核对还需 `order.check`，以及原生 `mcp_pilot=true` 或企业 `pilot=enabled`。
 2. **网关选择业务工具。** Order MCP 收到面向本服务的短期授权。它不需要取得用户的 Supabase 密码。
 3. **限定此次读取。** Order MCP 通过内部双向 TLS（mTLS）连接提交工作负载证明。委托服务核对主体、规则、目标工具和订单 ID，消费一次性委托。当前[业务委托规则](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/phase2/rules.json)只允许这次核对使用指定 ID 调用 `get_orders`。
 4. **Generic MCP 获取记录。** Generic 通过用户身份读取订单，RLS 决定该行是否可见。
@@ -163,12 +163,13 @@ Generic Host 支持按配置注册受控 SQL、通用导出、存储桶和文件
 
 | 对象 | 有效范围与处理方式 |
 | --- | --- |
-| Keycloak 访问令牌 | `desktop` 客户端通过授权码和 PKCE S256 获取，当前寿命 600 秒。直连客户端需要自行换发令牌 |
-| Supabase 绑定会话 | 首次通过 `POST /pilot/link` 建立。启用 `RENEW_SESSIONS=true` 后，同一主体、客户端、资源及登录 `sid` 可复用绑定。空闲上限 30 分钟，累计上限 8 小时，上游会话可能更早失效 |
+| Supabase 用户令牌 | 默认模式由客户端取得并续期，首次调用自动建会话。两种模式均可按部署开关使用 PAT |
+| Keycloak 访问令牌 | `desktop` 客户端通过授权码和 PKCE S256 获取，有效期以签发响应为准。直连客户端需要自行换发令牌 |
+| 企业模式的数据绑定 | 首次通过 `POST /link` 建立。启用 `RENEW_SESSIONS=true` 后，同一主体、客户端、资源及登录 `sid` 可复用绑定。空闲上限 30 分钟，累计上限 8 小时，上游会话可能更早失效 |
 | MCP 协议会话 | 用 `Mcp-Session-Id` 关联请求。会话失效时重新握手，不能跨账号复用 |
 | 本机连接令牌 | 仅用于 `http://127.0.0.1:18764/mcp`，每次启动重新生成。不得把它填到远程 HTTPS 入口 |
 
-使用固定 Bearer 的 WorkBuddy 可以通过[本机启动脚本](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/workbuddy/Start-WorkBuddy.ps1)接入。收到请求时，若上游令牌剩余不超过 75 秒，[本机连接程序](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/tools/workbuddy/relay.mjs)会刷新令牌并重建上游会话。对已登记的读取请求，遇到上游会话 404 时重连并重试一次。403 不自动重试。刷新结果不确定时停止使用旧刷新令牌，要求重新登录。
+WorkBuddy 固定 Bearer 可使用 PAT。企业模式可启用 OAuth 发现并配置 `-Origin` 和 `-Issuer`。收到请求时，若上游令牌剩余不超过 75 秒，[本机连接程序](../tools/GenericMcp.WorkBuddy/Bridge.cs)会刷新令牌并重建上游会话。对已登记的读取请求，遇到上游会话 404 时重连并重试一次。403 不自动重试。刷新结果不确定时停止使用旧刷新令牌，要求重新登录。
 
 登录回调临时使用 `127.0.0.1:18763`，与本机 MCP 端口 `18764` 用途不同。具体操作和故障排查见[接入指南](access.md)。
 
