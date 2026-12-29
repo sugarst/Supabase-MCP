@@ -27,9 +27,21 @@ internal sealed class SupabaseGuard : IIdentityGuard, IDisposable
 
     public void Dispose() => client.Dispose();
 
-    public async Task CheckReady(CancellationToken ct)
+    public Task InitializeAsync(Action<string> stage, CancellationToken ct) => Ready(stage, true, ct);
+    public Task CheckReady(Action<string> stage, CancellationToken ct) => Ready(stage, false, ct);
+
+    private async Task<string> FetchKeys(string url, CancellationToken ct)
     {
-        await validator.WarmUpAsync(ct);
+        using var response = await client.GetAsync(url, ct);
+        if (!response.IsSuccessStatusCode) throw new IdentityResponseError(response, clock);
+        return await response.Content.ReadAsStringAsync(ct);
+    }
+
+    private async Task Ready(Action<string> stage, bool cold, CancellationToken ct)
+    {
+        stage("jwks");
+        await validator.WarmUpAsync(ct, cold ? FetchKeys : null);
+        stage("native_ready");
         await state.Check("native_ready", new { }, ct, 503);
     }
 

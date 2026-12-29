@@ -85,6 +85,8 @@ dotnet $catalog plan artifacts/approval/request.json
 
 ### MCP 侧配置及发布
 
+两种布局共用 Delegation 的[探针模板](../phase2/delegation.yaml)。启动只检查 TCP 8081。HTTPS `8081/healthz` 初始延迟 5 秒，周期 5 秒，超时 3 秒。各副本独立检查活动目录、密钥和当前身份源，首次成功前不接业务。默认预热 JWKS 和会话检查，Keycloak 模式先完成事件对账。仅采信 204 的目录确认头。禁止让 Delegation 依赖 Gateway、Generic、业务或可观测服务就绪。排查步骤见[冷启动方案第 4.5 节](../../../docs/Generic-MCP-数据库连接与K3s冷启动治理技术方案.md)。
+
 - `generic-env` 提供 `Supabase__PublishableKey`、只读与审计连接、审计关联密钥。`adapter-env` 提供 `IDENTITY_DB`、`PUBLISHABLE_KEY`、委托与所选身份源的凭据。三个连接字符串的主机、端口和库名必须匹配批准目标，使用 `SSL Mode=VerifyFull;Root Certificate=/tls/ca.crt;GSS Encryption Mode=Disable`。清理任务仅从 `maintenance-env` 读取 `PGUSER`、`PGPASSWORD`，通过 `identity-db-ca/ca.crt` 校验服务端。仅业务容器持有自己的工作负载和逐工具审计密钥。
 - 编译器绑定身份源、签发者、资源、内部服务地址和数据库目标，Secret 不得覆盖。业务 Pod 从 `workload-identity` ConfigMap 获取三个验证字段，统一使用 `https://entry:8445/internal/workload/jwks`。原生模式在零业务阶段也要备好独立的 `WORKLOAD_SIGNING_KID` 和 `WORKLOAD_SIGNING_PEM`，由 Delegation 持有，`WORKLOAD_TOKEN_ISSUER` 由计划绑定。企业模式使用批准的 realm 和 `exchangeClient`。
 - 候选镜像锁 `MCP_CATALOG_IMAGES` 仍覆盖完整的基础模板，包括 PostgREST。实际部署只使用 `runtime.batches`，默认没有底座镜像、PostgREST 边车、存储卷申请、固定 Entry IP 或 hostAliases。

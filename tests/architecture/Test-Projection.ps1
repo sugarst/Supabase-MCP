@@ -31,6 +31,19 @@ function Assert-StartupLayout($Objects, [bool]$IsLab) {
         $ready.initialDelaySeconds -ne 3 -or $ready.httpGet.path -cne '/docs/' -or $ready.httpGet.port -ne 8080) {
         throw 'Docs must keep the previous replica until the new homepage is available'
     }
+    $delegation=($deployments | Where-Object { $_.metadata.name -eq 'delegation' }).spec.template.spec
+    $hostContainer=$delegation.containers | Where-Object name -eq delegation
+    $start=$hostContainer.startupProbe
+    $ready=$hostContainer.readinessProbe
+    if ($delegation.initContainers -or $hostContainer.livenessProbe -or
+        $start.tcpSocket.port -ne 8081 -or $start.periodSeconds -ne 3 -or
+        $start.timeoutSeconds -ne 2 -or $start.failureThreshold -ne 40 -or
+        $ready.httpGet.path -cne '/healthz' -or $ready.httpGet.scheme -cne 'HTTPS' -or
+        $ready.httpGet.port -ne 8081 -or $ready.initialDelaySeconds -ne 5 -or
+        $ready.periodSeconds -ne 5 -or $ready.timeoutSeconds -ne 3 -or
+        $ready.failureThreshold -ne 3 -or $ready.successThreshold -ne 1) {
+        throw 'Delegation must separate local startup from dependency readiness'
+    }
     $initializers=@($deployments | Where-Object { $_.spec.template.spec.initContainers })
     $generic=($deployments | Where-Object { $_.metadata.name -eq 'generic' }).spec.template.spec
     $rest=$generic.containers | Where-Object name -eq postgrest

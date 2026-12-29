@@ -10,11 +10,14 @@
 | 入口 | Supabase 用户访问令牌或已开通的 MCP PAT | Keycloak OIDC 或已开通的 MCP PAT |
 | 数据身份 | 同一 Supabase 账号，首次调用自动建立 MCP 会话 | 通过 `/link` 验证并绑定 Supabase 账号 |
 | 会话校验 | JWKS、当前用户、数据库会话和平台撤权记录 | OIDC 内省、管理员事件和平台撤权记录 |
+| Delegation 首次就绪 | 预热非对称 JWKS，确认 `native_ready` | 核验事件配置，读取管理员事件并完成首次对账 |
 | 业务票据 | Delegation 专用签名，最长 45 秒 | Keycloak Token Exchange，最长 60 秒 |
 | 浏览器门户 | Supabase 邮箱密码登录，独立授权会话 | 企业登录、账号绑定和离线授权 |
 | 客户端接入 | 客户端自备用户令牌或 PAT | 按配置提供 OAuth 自动发现 |
 
 两种模式均保留批准目录、工具范围、配额、逐工具审计、票据单次消费和兑换前撤权检查。失败时拒绝请求，不尝试另一个提供方。配置入口见 [Settings](../src/GenericMcp.Delegation.Host/Settings.cs)。Generic Host 的 `Auth:Mode` 控制数据令牌验证，在以上两条委托链路中均使用 `Supabase`。
+
+两个模式均由 Delegation 在每个副本内独立确认活动目录和所需密钥。首次成功后，默认模式继续核验公钥缓存与会话函数。企业模式通常每轮结束后 15 秒再次对账，上次成功已满 60 秒时就绪失败。身份源就绪不能替代这些检查。异常定位与恢复见[冷启动治理方案第 4.5 节](Generic-MCP-数据库连接与K3s冷启动治理技术方案.md)。
 
 ## Supabase Auth service 接入
 

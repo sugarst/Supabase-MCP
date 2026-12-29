@@ -83,6 +83,7 @@ public sealed class IdentityGuardTests
         internal readonly PersonalAuthorizations Consents;
         internal int Requests;
         internal int ReaderTokens;
+        internal int ConfigUnauthorized;
         internal object? AuthTime = Now - 10;
         internal string Client = "desktop";
         internal string Tenant = "north";
@@ -141,6 +142,11 @@ public sealed class IdentityGuardTests
                     break;
                 case admin + "/events/config":
                     Assert.Equal("Bearer reader-access", request.Headers.Authorization?.ToString());
+                    if (ConfigUnauthorized > 0)
+                    {
+                        ConfigUnauthorized--;
+                        return new(HttpStatusCode.Unauthorized);
+                    }
                     result = new {adminEventsEnabled = Events, adminEventsDetailsEnabled = Details};
                     break;
                 case admin + "/admin-events":
@@ -217,6 +223,31 @@ public sealed class IdentityGuardTests
         Assert.Equal(Vault.Key(f.Config["SUPABASE_ISSUER"]!, "employee"), (await f.Identity.Account("data", Ct)).Account);
         await f.Guard.Reconcile(Ct);
         Assert.Equal(user.Principal, f.State.Observed.Need("principal"));
+    }
+
+    [Fact]
+    public async Task OnlyCachedReaderCanBeRefreshedOnceForBackgroundReads()
+    {
+        using var f = new Fixture { ConfigUnauthorized = 1 };
+        Task Sync() => f.Guard.InitializeAsync(_ => { }, Ct);
+        await Assert.ThrowsAsync<IdentityResponseError>(Sync);
+        Assert.Equal(1, f.ReaderTokens);
+        Assert.False(f.Guard.Ready);
+        f.ConfigUnauthorized = 1;
+        await Sync();
+        Assert.Equal(2, f.ReaderTokens);
+        Assert.True(f.Guard.Ready);
+        f.Clock.Seconds += 59;
+        f.ConfigUnauthorized = 3;
+        await Assert.ThrowsAsync<IdentityResponseError>(Sync);
+        Assert.Equal(3, f.ReaderTokens);
+        Assert.True(f.Guard.Ready);
+        f.Clock.Seconds++;
+        Assert.False(f.Guard.Ready);
+        await Assert.ThrowsAsync<Rejected>(() => f.Identity.Inspect("active", Ct));
+        Assert.Equal(3, f.ReaderTokens);
+        await Sync();
+        Assert.True(f.Guard.Ready);
     }
 
     [Fact]

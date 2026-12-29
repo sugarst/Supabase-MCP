@@ -40,21 +40,29 @@ internal static class LivePolicy
             policy => CatalogVerifiers.Load("/proofs", policy.Rules.Select(r => r.Service)));
     }
 
+    private static Task<CatalogVersion<ReleasePolicy>> Resolve(Settings settings, CatalogFiles<ReleasePolicy> files,
+        State state, CancellationToken token) =>
+        files.ResolveAsync(async (v, ct) =>
+            await state.Execute<CatalogStatus>("catalog", new
+            {
+                environment = settings.EnvironmentName, policy = v.Policy, projection = v.Projection, subject = new string('0', 64)
+            }, ct) is { Epoch: > 0, Denied: not null }, token);
+
+    internal static VerifyCatalog Verifier(Settings settings, CatalogFiles<ReleasePolicy> files, State state) =>
+        async (headers, ct) =>
+        {
+            var current = await Resolve(settings, files, state, ct);
+            if (headers != null) files.Report(headers, current);
+        };
+
     internal static void UseLivePolicy(this WebApplication app, Settings settings, CatalogFiles<ReleasePolicy> files)
     {
         var state = app.Services.GetRequiredService<State>();
-        var environment = settings.EnvironmentName;
         app.Use(async (context, next) =>
         {
             try
             {
-                var current = await files.ResolveAsync(async (v, ct) =>
-                    await state.Execute<CatalogStatus>("catalog", new
-                    {
-                        environment, policy = v.Policy, projection = v.Projection, subject = new string('0', 64)
-                    }, ct) is { Epoch: > 0, Denied: not null }, context.RequestAborted);
-                settings.Pin(current);
-                if (context.Request.Path == "/healthz") files.Report(context.Response.Headers, current);
+                settings.Pin(await Resolve(settings, files, state, context.RequestAborted));
             }
             catch (Exception) when (!context.RequestAborted.IsCancellationRequested)
             {

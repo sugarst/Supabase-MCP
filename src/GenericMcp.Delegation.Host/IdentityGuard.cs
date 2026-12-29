@@ -7,26 +7,35 @@ namespace GenericMcp.Delegation;
 
 internal interface IIdentityGuard
 {
-    Task CheckReady(CancellationToken ct);
+    Task InitializeAsync(Action<string> stage, CancellationToken ct);
+    Task CheckReady(Action<string> stage, CancellationToken ct);
     Task Check(Login login, CancellationToken ct);
 }
 
 // A successful introspection only describes the current instant. Keycloak admin events
 // supply the history needed to distinguish a fresh login from a restored old session.
 internal sealed partial class IdentityGuard(Settings cfg, State state, IHttpClientFactory http, TimeProvider clock)
-    : BackgroundService, IIdentityGuard
+    : IIdentityGuard
 {
     private readonly SemaphoreSlim gate = new(1);
     private string? credential;
     private long renewAt;
     private long lastSync;
-    public Task CheckReady(CancellationToken ct)
+    public Task CheckReady(Action<string> stage, CancellationToken ct)
     {
+        stage("event_freshness");
         Require(Ready, 503);
         return Task.CompletedTask;
     }
 
-    public bool Ready => Volatile.Read(ref lastSync) > Now - 60;
+    public bool Ready
+    {
+        get
+        {
+            var sync = Volatile.Read(ref lastSync);
+            return sync > 0 && sync > Now - 60;
+        }
+    }
     private long Now => clock.GetUtcNow().ToUnixTimeSeconds();
 
     [GeneratedRegex("^[A-Za-z0-9_-]{1,128}\\z", RegexOptions.CultureInvariant)]
@@ -42,12 +51,14 @@ internal sealed partial class IdentityGuard(Settings cfg, State state, IHttpClie
         return issuer[..index] + "/admin" + issuer[index..];
     }
 
-    private async Task<string> Reader(CancellationToken ct)
+    private async Task<(string Token, bool Cached)> Reader(Action<string>? stage, CancellationToken ct, string? rejected = null)
     {
         await gate.WaitAsync(ct);
         try
         {
-            if (credential != null && renewAt > Now) return credential;
+            if (credential != null && credential != rejected && renewAt > Now) return (credential, true);
+            stage?.Invoke("reader_token");
+            credential = null;
             using var client = http.CreateClient("identity");
             using var form = new FormUrlEncodedContent(new Dictionary<string, string>
             {
@@ -55,35 +66,54 @@ internal sealed partial class IdentityGuard(Settings cfg, State state, IHttpClie
                 ["grant_type"] = "client_credentials"
             });
             using var result = await client.PostAsync(cfg.KeycloakEndpoint + "/protocol/openid-connect/token", form, ct);
-            Require(result.IsSuccessStatusCode, 503);
+            CheckResponse(result, stage);
             var data = await result.Content.ReadFromJsonAsync<JsonElement>(ct);
             var token = data.Text("access_token");
             Require(!string.IsNullOrEmpty(token), 503);
             renewAt = Now + Math.Clamp(data.Field("expires_in").GetInt32() - 15, 0, 120);
-            return credential = token!;
+            credential = token!;
+            return (credential, false);
         }
         finally { gate.Release(); }
     }
 
-    private async Task<JsonElement> Read(string path, CancellationToken ct)
+    private void CheckResponse(HttpResponseMessage response, Action<string>? stage)
     {
-        using var client = http.CreateClient("identity");
-        using var request = new HttpRequestMessage(HttpMethod.Get, AdminRoot(cfg.KeycloakEndpoint) + path);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await Reader(ct));
-        using var response = await client.SendAsync(request, ct);
+        if (stage != null && !response.IsSuccessStatusCode)
+            throw new IdentityResponseError(response, clock);
         Require(response.IsSuccessStatusCode, 503);
-        return await response.Content.ReadFromJsonAsync<JsonElement>(ct);
     }
 
-    private async Task<Dictionary<string,long>> Changes(string? subject, CancellationToken ct)
+    private async Task<JsonElement> Read(string path, string operation, Action<string>? stage, CancellationToken ct)
     {
-        var settings = await Read("/events/config", ct);
+        using var client = http.CreateClient("identity");
+        var (token, cached) = await Reader(stage, ct);
+        for (var attempt = 0; ; attempt++)
+        {
+            stage?.Invoke(operation);
+            using var request = new HttpRequestMessage(HttpMethod.Get, AdminRoot(cfg.KeycloakEndpoint) + path);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            using var response = await client.SendAsync(request, ct);
+            // Only replay the read-only event request, never an interactive login or a write.
+            if (stage != null && cached && attempt == 0 && response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            {
+                (token, _) = await Reader(stage, ct, token);
+                continue;
+            }
+            CheckResponse(response, stage);
+            return await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+        }
+    }
+
+    private async Task<Dictionary<string,long>> Changes(string? subject, CancellationToken ct, Action<string>? stage = null)
+    {
+        var settings = await Read("/events/config", "events_config", stage, ct);
         Require(settings.Field("adminEventsEnabled").ValueKind == JsonValueKind.True &&
                 settings.Field("adminEventsDetailsEnabled").ValueKind == JsonValueKind.False, 503);
         const string path = "/admin-events?resourceTypes=USER&operationTypes=UPDATE&operationTypes=DELETE&direction=desc";
         if (subject != null) Require(LocalId().IsMatch(subject), 403);
         var filter = subject == null ? "&max=100" : "&max=1&resourcePath=users%2F" + subject;
-        var events = await Read(path + filter, ct);
+        var events = await Read(path + filter, "admin_events", stage, ct);
         var result = new Dictionary<string,long>(StringComparer.Ordinal);
         foreach (var item in events.EnumerateArray())
         {
@@ -111,26 +141,17 @@ internal sealed partial class IdentityGuard(Settings cfg, State state, IHttpClie
         Require(revision.HasValue);
     }
 
-    internal async Task Reconcile(CancellationToken ct)
+    public Task InitializeAsync(Action<string> stage, CancellationToken ct) => Reconcile(ct, stage);
+
+    internal async Task Reconcile(CancellationToken ct, Action<string>? stage = null)
     {
-        foreach (var (subject, eventMs) in await Changes(null, ct))
+        var changes = await Changes(null, ct, stage);
+        stage?.Invoke("observe");
+        foreach (var (subject, eventMs) in changes)
             await state.Execute<long?>("observe", new {
                 principal = Vault.Key(cfg.Issuer, subject, cfg.DataIssuer), eventMs
             }, ct);
+        ct.ThrowIfCancellationRequested();
         Volatile.Write(ref lastSync, Now);
     }
-
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            try { await Reconcile(stoppingToken); }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
-            catch (Exception) { Failures.Add(1); }
-            await Task.Delay(TimeSpan.FromSeconds(15), clock, stoppingToken);
-        }
-    }
-
-    private static readonly System.Diagnostics.Metrics.Counter<long> Failures =
-        Instrumentation.Metrics.CreateCounter<long>("mcp.delegation.reconciliation.failures");
 }
