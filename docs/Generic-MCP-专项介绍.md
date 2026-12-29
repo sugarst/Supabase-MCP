@@ -49,7 +49,7 @@ flowchart TB
     A -.->|仅企业模式内省与换票| K
     A -->|登录及身份复核| S
     A -->|共享绑定与会话| I["PostgreSQL · 身份状态"]
-    A --> G["独立网关 · Agent Router + Envoy"]
+    A --> G["独立 .NET MCP 网关 · 按活动目录聚合"]
     G -->|generic__ 工具| D["身份委托 · 内部兑换"]
     G -->|order__ 工具| O["Order MCP"]
     O -->|仅限指定订单| D
@@ -133,9 +133,9 @@ flowchart TB
 
 `readOnlyHint` 帮助客户端展示工具行为。安全边界由服务端和数据库执行。这里的“只读”指业务数据操作，登录、会话续期、配额和审计仍会更新内部状态。
 
-### 代码中已有的可选能力
+### 隔离验证与历史扩展的边界
 
-Generic Host 支持按配置注册受控 SQL、通用导出、存储桶和文件列表、获批的只读函数、用户目录以及生成的写工具。扩展模式下，Reader、Analyst、Writer、Integrations 和 Admin 角色按工具授权。Writer 可在获批表上新增和修改，删除需要 Admin。功能开关、实际注册的方法和用户身份仍会限制这些能力。
+以下扩展不属于正式动态白名单。早期 Host 支持按配置注册受控 SQL、通用导出、存储桶和文件列表、获批的只读函数、用户目录以及生成的写工具。扩展模式下，Reader、Analyst、Writer、Integrations 和 Admin 角色按工具授权。Writer 可在获批表上新增和修改，删除需要 Admin。功能开关、实际注册的方法和用户身份仍会限制这些能力。
 
 写入链路还要求支持多轮确认（MRTR）的客户端。当前代码包含一次性确认、订单原子操作、版本冲突检查和操作回执。将原子写入、版本检查和回执机制用于其他业务时，需要逐项设计和验收。详见 [写操作确认流程](MRTR-写操作确认流程.md)、[订单原子写入迁移](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/optional/016_atomic_order_writes.sql) 和 [订单回执迁移](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/optional/019_order_receipt.sql)。
 
@@ -187,19 +187,19 @@ WorkBuddy 固定 Bearer 可使用 PAT。企业模式可启用 OAuth 发现并配
 
 | 工程 | 主要职责 | 阅读入口 |
 | --- | --- | --- |
-| `GenericMcp.Core` | 可独立打包的 .NET 公共库，提供身份抽象、元数据、工具执行守卫、审计、限流和确认机制 | [Core 说明](../src/GenericMcp.Core/README.md)、[SchemaIntrospector](https://github.com/sugarst/Supabase-MCP/blob/ede01ed7c5d54e07ae2898f3a8309a352335f5c4/src/GenericMcp.Core/SchemaIntrospector.cs) |
-| `GenericMcp.Tools` | 实现发现工具、表契约、导出及写入执行器，订单生成物由示例扩展编译 | [DiscoveryTools](../src/GenericMcp.Tools/DiscoveryTools.cs)、[OrdersTools](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/samples/OrderExtension/Host/Generated/OrdersTools.cs) |
-| `GenericMcp.Host` | ASP.NET Core 服务宿主，注册和过滤工具，接入数据源、实时授权和审计 | [McpEndpoints](../src/GenericMcp.Host/McpEndpoints.cs)、[ToolCatalog](../src/GenericMcp.Host/ToolCatalog.cs)、[CatalogAuthorization](../src/GenericMcp.Host/CatalogAuthorization.cs) |
-| `GenericMcp.Generator` | 开发期读取获批结构，生成强类型模型和表工具，产物随服务编译发布 | [生成器](../tools/GenericMcp.Generator)、[生成产物说明](../src/GenericMcp.Tools/Generated/README.md) |
+| `GenericMcp.Core` | 可独立打包的 .NET 公共库，提供身份抽象、元数据、工具执行守卫、审计、限流和确认机制 | [Core 说明](../src/GenericMcp.Core/README.md)、[ISchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) |
+| `GenericMcp.Tools` | 提供发现、元数据内省、表访问和导出实现 | [DiscoveryTools](../src/GenericMcp.Tools/DiscoveryTools.cs)、[SchemaIntrospector](../src/GenericMcp.Tools/SchemaIntrospector.cs) |
+| `GenericMcp.Host` | Generic 按活动目录注册和授权数据工具。独立网关用同一宿主的 `MCP_RUNTIME=gateway` 模式部署 | [运行时目录](../src/GenericMcp.Host/RuntimeCatalog.cs)、[网关聚合](../src/GenericMcp.Host/Gateway/Aggregation.cs)、[CatalogAuthorization](../src/GenericMcp.Host/CatalogAuthorization.cs) |
+| `GenericMcp.Generator` | 用于隔离验证，正式只读目录不依赖生成的 C# 表工具 | [生成器](../tools/GenericMcp.Generator)、[生成产物说明](../src/GenericMcp.Tools/Generated/README.md) |
 | `GenericMcp.Delegation.Host` | 独立的 .NET 10 服务，处理登录绑定、委托签发、兑换与凭据刷新 | [Delegation](../src/GenericMcp.Delegation.Host/Delegation.cs)、[委托策略](../src/GenericMcp.Delegation.Host/Settings.cs) |
 
 ### 新增一张表
 
-以未来的 `customers` 表为例，当前通用化依靠**强类型代码生成**。修改表白名单不会自动产生 `generic__list_customers`。
+以 `customers` 表为例，只有批准列表查询并激活目录后，有权用户才能发现 `generic__list_customers`。现有类型和操作范围内的变化无需重建 Generic 镜像。
 
 1. 审查所有者、租户字段、列授权和 RLS。先以只读方式加入表白名单。
-2. 生成并审查数据模型及工具，重新编译 Generic MCP。视图发现不自动生成增删改查工具。
-3. 同步委托服务允许列表、[网关路由](../deploy/k3s/phase2/route.yaml)和使用中的本机连接工具允许列表。
+2. 在候选中登记资源、主键、列类型、允许操作和业务消费子集，检查工具契约、授权差异与容量。视图发现不会自动获得行读取权限。
+3. 按[发布流程](../deploy/k3s/overlays/README.md)预备成对目录文件，逐副本核验后激活并确认。Generic、Delegation 和网关按同一活动版本处理请求。
 4. 用授权用户、未授权用户和不同租户分别验证目录、实际调用、撤权、导出及审计。按[新增暴露表 SOP](SOP-新增暴露表.md)执行部署与回退检查。
 
 ### 新增一个业务 MCP
@@ -208,9 +208,9 @@ WorkBuddy 固定 Bearer 可使用 PAT。企业模式可启用 OAuth 发现并配
 
 当前委托规则支持指定 UUID 的单条读取和获批的表结构查询。批量读取、聚合及跨表事务还需单独设计，不能假定新增配置就能获得这些权限。
 
-### 下一步的架构重点
+### 历史演进记录
 
-目前工具名分别出现在委托服务、网关和本机连接程序中。新增表时只更新其中一处，就可能出现“工具已生成，但网关不可见”或“目录可见，但调用被拒绝”。
+以下六步记录旧版设计与验收。当前实现以[架构收敛方案](通用MCP能力沉淀与业务SDK、工程模板及独立发布架构收敛技术方案.md)为准。早期工具名分散在委托服务、网关和本机连接程序中，曾需要分别维护。
 
 第一步已建立 [8 项工具的统一登记清单](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/catalog/phase2-readonly.json)，通过 [离线差异检查](Generic-MCP-只读工具契约与差异检查.md) 比较 SDK 描述、调用样例、委托、网关和客户端配置。冻结清单用于验收。
 
@@ -220,7 +220,7 @@ WorkBuddy 固定 Bearer 可使用 PAT。企业模式可启用 OAuth 发现并配
 
 第四步已实现[独立业务服务接入与退出的候选方案](Generic-MCP-独立业务接入与退出.md)。库存表按需编译，库存核对服务独立发布。移除核对服务后，库存读取可继续使用。相关验证在本地完成，现网目录仍以当前令牌实际可见的工具为准。
 
-第五步可单独构建[无订单平台并按需安装写入扩展](Generic-MCP-数据库基线与写入扩展.md)。默认兼容构建继续保留原有示例。通用执行器只接受编译时登记的适配器。严格只读清单不会出现写入和回执工具。
+第五步可单独构建[无订单平台并按需安装写入扩展](Generic-MCP-数据库基线与写入扩展.md)。当时的示例构建仅作历史参考。通用执行器只接受编译时登记的适配器。严格只读清单不会出现写入和回执工具。
 
 第六步的[交付与治理](Generic-MCP-交付与治理.md)把审批计划、工具与列权限变更、活动版本和紧急撤权关联起来。批准前只生成候选。激活后每次发布、禁用或恢复都会使对应环境的旧委托失效。本地和离线验收已完成，集群切换仍待验证。
 

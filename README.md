@@ -20,7 +20,7 @@
 
 业务团队用[现有 SDK 和模板](templates/README.md)在独立仓开发，可以使用任意 AI 编程工具。按[独立发布流程](deploy/k3s/overlays/README.md)更新已登记业务规则时，只替换目标 Deployment 中的业务镜像。新增工具、改变权限或数据投影须先通过目录审批。首次升级网关后，新业务按批准目录动态加入，网关和 Generic 分开部署，新增后端无需修改共享 Pod 模板。客户端始终使用原来的 `/mcp`。
 
-例如，订单 MCP 调用 Generic MCP 查询订单，再核对金额和状态。日后若要检查发货条件，可以在同一个订单 MCP 中新增工具，为它单独登记权限和数据依赖。订单和库存均为独立示例，空平台没有业务工具。Generic MCP 基于 .NET 10，默认只读，通过表白名单和用户身份限制访问。
+例如，订单 MCP 调用 Generic MCP 查询订单，再核对金额和状态。日后若要检查发货条件，可以在同一个订单 MCP 中新增工具，为它单独登记权限和数据依赖。订单和库存均为独立示例，空平台没有业务工具。Generic MCP 基于 .NET 10，默认只读，通过表白名单和用户身份限制访问。共享运行时首次升级后，在现有类型与操作范围内增加表、开放字段或撤销权限，按[目录发布流程](deploy/k3s/overlays/README.md)审批和切换配置即可，无需重建 Generic 镜像。数据库新增列不会自动对外开放。
 
 [阅读项目文章《给 AI 加一个业务工具，为什么不用再接一次数据库？》](https://supabase-mcp-story.neoncompass6.chatgpt.site/) · [查看交互式架构图](https://supabase-mcp-unified.neoncompass6.chatgpt.site/)
 
