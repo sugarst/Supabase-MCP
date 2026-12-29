@@ -163,7 +163,7 @@ public static class Delivery
 
     internal static JsonObject Build(string dir,JsonObject current,string hash,JsonObject? previous,string? priorDigest,
         string profile,int revision,string commit,string environment,bool dirty,JsonObject? requested=null,string? registrySha256=null,
-        JsonObject? runtime=null)
+        JsonObject? runtime=null,string? previousDirectory=null)
     {
         Require(Regex.IsMatch(commit,@"\A[0-9a-f]{40}\z") && Regex.IsMatch(environment,@"\A[a-z][a-z0-9-]{0,47}\z"),
             "invalid commit or environment");
@@ -235,13 +235,26 @@ public static class Delivery
             if (binding.ContainsKey("foundations"))
             {
                 plan["runtimeSha256"] = Digest(binding);
-                // A new endpoint, workload identity or audit route requires platform provisioning.
-                // Only an unchanged topology may apply the projected directory alone.
-                if (previous != null && JsonNode.DeepEquals(images, priorImages) &&
-                    JsonNode.DeepEquals(previous.Obj("delegation.json")["rules"], current.Obj("delegation.json")["rules"]) &&
-                    new[] { "route.yaml", "gateway.conf", "generic.conf", "kustomization.yaml" }.All(f =>
-                        previous.Obj("manifest").Obj("sha256").Text(f) == manifest.Obj("sha256").Text(f)))
+                if (previous != null && previousDirectory != null)
                 {
+                    var priorObjects = Catalog.Render(previousDirectory, out _);
+                    Catalog.Verify(previousDirectory, priorDigest!);
+                    // Compare rendered Pod templates, not kustomization.yaml. Adding a Service,
+                    // NetworkPolicy or new Deployment changes the latter by construction.
+                    var oldNames = Names(previous);
+                    var added = workloads.Except(oldNames).Order(StringComparer.Ordinal).ToArray();
+                    var removed = oldNames.Except(workloads).Order(StringComparer.Ordinal).ToArray();
+                    foreach (var deployment in deployments)
+                    {
+                        var app = deployment.Obj("metadata").Text("name");
+                        if (added.Contains(app)) continue;
+                        var prior = priorObjects.Single(o => o!.Text("kind") == "Deployment" &&
+                            o!.Obj("metadata").Text("name") == app)!.AsObject();
+                        Require(JsonNode.DeepEquals(prior["spec"], deployment["spec"]),
+                            "retained Deployment changed during catalog update: " + app);
+                    }
+                    Require(images.All(p=>!priorImages.ContainsKey(p.Key) || priorImages.Text(p.Key)==images.Text(p.Key)),
+                        "image change requires a separate release");
                     var targets = new JsonObject();
                     foreach (var app in binding.Items("batches").Single(b => b.Text("name") == "platform")
                         .Obj("resources").Items("items"))
@@ -254,10 +267,22 @@ public static class Delivery
                     }
                     Require(targets.Select(t => t.Key).ToHashSet().SetEquals(["generic","delegation","gateway"]),
                         "missing catalog recipients");
+                    foreach (var name in added)
+                    {
+                        var app = binding.Items("batches").Single(b => b.Text("name") == "business-" + name)
+                            .Obj("resources").Items("items").Single();
+                        var spec = app.Obj("spec");
+                        var contracts = new JsonObject();
+                        foreach (var (key,tool) in current.Obj("contracts.json"))
+                            if (key.StartsWith(name+"__",StringComparison.Ordinal)) contracts.Add(key,tool!.DeepClone());
+                        Require(contracts.Count > 0 && spec.Number("replicas") > 0, "missing business workload");
+                        targets[name] = Candidate.ObjOf(new { replicas=spec.Number("replicas"),
+                            templateSha256=Digest(spec["template"]), contractSha256=Digest(contracts) });
+                    }
                     var route = binding.Items("batches").SelectMany(b => b.Obj("resources").Items("items"))
                         .Single(r => r.Text("kind") == "ConfigMap" && r.Obj("data").ContainsKey("route.yaml"));
                     plan["inPlace"] = Candidate.ObjOf(new {
-                        map = "catalog-live", targets, routeSha256 = Candidate.Sha(route.Obj("data").Text("route.yaml")),
+                        map = "catalog-live", targets, added, removed, routeSha256 = Candidate.Sha(route.Obj("data").Text("route.yaml")),
                         priorPolicy = previous.Obj("manifest").Obj("sha256").Text("delegation.json"),
                         priorProjection = previous.Obj("manifest").Obj("sha256").Text("generic.json")
                     });

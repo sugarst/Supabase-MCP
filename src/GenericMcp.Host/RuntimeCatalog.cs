@@ -4,7 +4,7 @@ using GenericMcp.Core;
 
 namespace GenericMcp.Host;
 
-internal sealed record RuntimeCatalog(ToolCatalog Tools, CatalogGate Gate);
+internal sealed record RuntimeCatalog(ToolCatalog Tools, CatalogGate Gate, IReadOnlyDictionary<string,string> AuditVerifiers);
 
 internal static class RuntimeCatalogRegistration
 {
@@ -48,16 +48,17 @@ internal static class RuntimeCatalogRegistration
             throw new InvalidOperationException("Incomplete governed catalog configuration.");
 
         var files = new CatalogFiles<ToolCatalog>(Path.GetDirectoryName(Path.GetFullPath(file))!,
-            (policy, projection) => Compile(policy, projection, features));
+            (policy, projection) => Compile(policy, projection, features),
+            verifiers: tools => CatalogVerifiers.Load("/proofs", tools.BusinessBindings!.Keys));
         CatalogGate Gate(CatalogVersion<ToolCatalog> v) => new(connection, environment!, v.Policy, v.Projection);
         app.Use(async (ctx, next) =>
         {
-            if (ctx.Request.Path.Value is "/healthz" or "/mcp" or "/internal/capabilities")
+            if (ctx.Connection.LocalPort == 8082 || ctx.Request.Path.Value is "/healthz" or "/mcp" or "/internal/capabilities")
             {
                 try
                 {
                     var version = await files.ResolveAsync((v, ct) => Gate(v).IsActiveAsync(ct), ctx.RequestAborted);
-                    ctx.Items[typeof(RuntimeCatalog)] = new RuntimeCatalog(version.Value, Gate(version));
+                    ctx.Items[typeof(RuntimeCatalog)] = new RuntimeCatalog(version.Value, Gate(version), version.Verifiers!);
                     if (ctx.Request.Path == "/healthz") files.Report(ctx.Response.Headers, version);
                 }
                 catch (Exception) when (!ctx.RequestAborted.IsCancellationRequested)

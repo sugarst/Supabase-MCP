@@ -38,22 +38,14 @@ spec:
           resources:
             requests: {cpu: 80m, memory: 128Mi}
             limits: {cpu: 2500m, memory: 512Mi}
-          command:
-            - sh
-            - -ec
-            - |
-              d=/tmp/aigw-data/envoy-versions/1.40.2/bin
-              mkdir -p "$d"
-              ln -sf /bin-envoy "$d/envoy"
-              exec /bin-aigw run /config/route.yaml
-          envFrom:
-            - secretRef: {name: router-env}
           env:
-            - {name: GOMAXPROCS, value: "2"}
-            - {name: AIGW_DATA_HOME, value: /tmp/aigw-data}
-            - {name: HOME, value: /tmp}
+            - {name: MCP_RUNTIME, value: gateway}
+            - {name: SSL_CERT_FILE, value: /tls/ca.crt}
+            - {name: Logging__LogLevel__Default, value: Warning}
           volumeMounts:
             - {name: routes, mountPath: /config, readOnly: true}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            - {name: catalog-live, mountPath: /catalog, readOnly: true}
         - name: edge
           image: registry.example.invalid/mcp/edge:candidate
           command: [nginx, -c, /config/nginx.conf, -g, "daemon off;"]
@@ -80,6 +72,8 @@ spec:
       volumes:
         - name: tls
           secret: {secretName: gateway-tls, defaultMode: 0440}
+        - name: catalog-live
+          configMap: {name: catalog-live}
         - name: routes
           configMap: {name: routes}
         - name: edge

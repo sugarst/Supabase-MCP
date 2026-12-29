@@ -45,7 +45,7 @@ builder.Services.AddSingleton<State, PostgresState>();
 if (cfg.Native)
 {
     builder.Services.AddSingleton<IIdentityGuard, SupabaseGuard>();
-    if (cfg.Rules.Length > 0) builder.Services.AddSingleton<WorkloadTokens>();
+    builder.Services.AddSingleton<WorkloadTokens>();
 }
 else
 {
@@ -86,7 +86,7 @@ if (config.GetValue<bool>("Telemetry:Enabled"))
         .WithMetrics(m => m.AddMeter(source).AddOtlpExporter());
 
 var app = builder.Build();
-if (cfg.Native && cfg.Rules.Length > 0) _ = app.Services.GetRequiredService<WorkloadTokens>();
+if (cfg.Native) _ = app.Services.GetRequiredService<WorkloadTokens>();
 app.UseLivePolicy(cfg, catalogs);
 app.Run(DelegationEndpoint.Create(app));
 app.Run();

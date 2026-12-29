@@ -19,6 +19,34 @@ namespace GenericMcp.Tests;
 public sealed partial class ReadOnlyHttpIntegrationTests
 {
     [Fact]
+    public async Task ConcurrentApprovalsCannotSwapProofsUnderOneRevision()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var proof = new string('a', 64);
+            var files = new CatalogFiles<string>(dir.FullName, (policy, _) => policy,
+                verifiers: _ => new Dictionary<string,string> { ["iris"] = proof });
+            void Write(int revision) => File.WriteAllText(Path.Combine(dir.FullName, "delegation.json"),
+                JsonSerializer.Serialize(new { releaseId = "sample", revision }));
+            File.WriteAllText(Path.Combine(dir.FullName, "generic.json"), """{"releaseId":"sample"}""");
+            Write(1);
+            var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var slow = files.ResolveAsync((_, _) => release.Task, TestContext.Current.CancellationToken);
+            Write(2);
+            files.Prepare();
+            Write(1);
+            proof = new string('b', 64);
+            files.Prepare();
+            var winner = await files.ResolveAsync((_, _) => Task.FromResult(true), TestContext.Current.CancellationToken);
+            release.SetResult(true);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => slow);
+            Assert.Equal(proof, winner.Verifiers!["iris"]);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
     public async Task MountedPairRequiresOneApprovedRevisionAndNeverReactivatesOldBytes()
     {
         var directory = Directory.CreateTempSubdirectory();
@@ -214,6 +242,17 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         }
     }
 
+    private sealed class TrialAudit : IAuditSink
+    {
+        public Action? OnSuccess { get; set; }
+
+        public Task WriteAsync(AuditRecord record, CancellationToken ct = default)
+        {
+            if (record.Success) OnSuccess?.Invoke();
+            return Task.CompletedTask;
+        }
+    }
+
     private static WebApplication BuildTrial(TrialWindow window, StockSchema db, SnapshotReader executor)
     {
         var builder = WebApplication.CreateBuilder();
@@ -223,7 +262,7 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         services.AddScoped<ICurrentPrincipalAccessor, HttpCurrentPrincipalAccessor>();
         services.AddSingleton<IAuthProvider, TrialAuth>();
         services.AddSingleton<ISchemaIntrospector>(db);
-        services.AddSingleton<IAuditSink, LoggingAuditSink>();
+        services.AddSingleton<IAuditSink>(new TrialAudit());
         services.AddSingleton<IRateLimiter, ToolRateLimiter>();
         services.AddSingleton<ToolGuard>();
         services.AddScoped(_ => window.Active);
@@ -356,6 +395,17 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         Assert.Equal(baseline, await ListAsync(http, ct));
         await Call(get, key, true);
         db.Current = TrialTable;
+
+        var audit = (TrialAudit)app.Services.GetRequiredService<IAuditSink>();
+        audit.OnSuccess = window.Revoke;
+        await Call(get, key, true);
+        using (var reply = await RequestAsync(http, "tools/list", ct))
+        using (var doc = await ParseAsync(reply, ct))
+        {
+            Assert.True(IsError(doc.RootElement));
+            Assert.DoesNotContain(get, doc.RootElement.GetRawText());
+        }
+        audit.OnSuccess = null;
 
         // Force a withdrawal between sending PostgREST the query and returning its result.
         var withdrawal = Prepare(window.Active, StockVersion(false, false));

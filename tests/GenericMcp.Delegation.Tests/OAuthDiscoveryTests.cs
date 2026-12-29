@@ -55,6 +55,11 @@ public sealed class OAuthDiscoveryTests
             File.WriteAllText(file, JsonSerializer.Serialize(policy, ReleasePolicy.Json));
             var projection = Path.Combine(dir.FullName, "generic.json");
             File.WriteAllText(projection, """{"releaseId":"fixture","tables":{},"views":{}}""");
+            // Prepare the native workload issuer before there are any registered backends.
+            Assert.Throws<InvalidOperationException>(() => files.Prepare());
+            cfg["WORKLOAD_TOKEN_ISSUER"] = "https://workload.invalid";
+            cfg["WORKLOAD_SIGNING_KID"] = "workload";
+            cfg["WORKLOAD_SIGNING_PEM"] = "dedicated-workload-key";
             var first = files.Prepare();
             var settings = new Settings(cfg, first);
             Assert.Equal(Vault.Hash(File.ReadAllText(file)), settings.ActiveDigest);
@@ -63,6 +68,14 @@ public sealed class OAuthDiscoveryTests
             var next = files.Prepare();
             Assert.NotEqual(first.Policy, next.Policy);
             Assert.Equal(first.Projection, next.Projection);
+            var rule = new Rule("iris", "iris-mcp", "iris__check", "iris.check", "id", "get_stock");
+            var proof = new string('a',64);
+            var hashed = Vault.Hash(proof);
+            settings.Pin(next with { Verifiers = new Dictionary<string,string> { ["iris"] = hashed } });
+            settings.VerifyWorkload(rule,proof);
+            Assert.Throws<Rejected>(() => settings.VerifyWorkload(rule,hashed));
+            settings.Pin(first);
+            Assert.Throws<Rejected>(() => settings.VerifyWorkload(rule,proof));
             File.WriteAllText(projection, """{"releaseId":"fixture","tables":{"orders":{}},"views":{}}""");
             Assert.Throws<InvalidDataException>(() => files.Prepare());
         }
@@ -191,6 +204,10 @@ public sealed class OAuthDiscoveryTests
         Assert.Equal(Audience, Assert.Single(jwt.Audiences));
         Assert.Equal("generic.read order.check",jwt.GetPayloadValue<string>("scope"));
         Assert.Equal("enabled",jwt.GetPayloadValue<string>("pilot"));
+        Assert.Equal(["order__check_order"], jwt.GetPayloadValue<string[]>("business_tools"));
+        Assert.Empty(ReducedBusiness(actor with { Pilot = false }));
+        string[] ReducedBusiness(Login login) => handler.ReadJsonWebToken(
+            signer.Issue(login, new Decision(["order__check_order"], []), now)).GetPayloadValue<string[]>("business_tools");
         Assert.Equal(now + 45,jwt.GetPayloadValue<long>("exp"));
         Assert.DoesNotContain(jwt.Claims, c => c.Type is "sid" or "writer" or "email" or "pat");
         var direct = new Decision(["generic__count_orders", "generic__unknown"], ["public.orders"]);

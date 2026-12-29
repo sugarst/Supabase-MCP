@@ -93,11 +93,19 @@ internal sealed class Settings(IConfiguration config, CatalogVersion<ReleasePoli
     internal bool Enforce { get; } = config["CATALOG_MODE"] == "enforce";
     internal bool Governed => Enforce && Candidate?.Revision > 0;
     internal string EnvironmentName => Required("CATALOG_ENVIRONMENT");
-    internal string Projection => request.Value?.Projection ?? initial?.Projection ?? Required("CATALOG_GENERIC_SHA256");
+    internal string? MountedProjection => (request.Value ?? initial)?.Projection;
+    internal string Projection => MountedProjection ?? Required("CATALOG_GENERIC_SHA256");
     internal string? ActiveDigest => request.Value?.Policy ?? initial?.Policy ?? (Enforce ? config["CATALOG_SHA256"] : null);
     internal string? Capabilities { get; } = config["CAPABILITIES"];
     internal Rule[] Rules => Candidate?.Rules ?? [];
-    internal string Workload(Rule rule) => Required(rule.WorkloadKeyRef ?? throw new InvalidOperationException("Missing credential binding."));
+    private IReadOnlyDictionary<string,string>? Verifiers => (request.Value ?? initial)?.Verifiers;
+    private string Workload(Rule rule) => Verifiers != null ? Verifiers[rule.Service] :
+        Required(rule.WorkloadKeyRef ?? throw new InvalidOperationException("Missing credential binding."));
+    internal void VerifyWorkload(Rule rule, string proof)
+    {
+        if (Verifiers == null) Rule.VerifyProof(proof, Workload(rule));
+        else Rejected.Require(Verifiers.TryGetValue(rule.Service, out var hash) && CatalogVerifiers.Matches(proof, hash));
+    }
 
     internal void Validate()
     {
@@ -119,12 +127,12 @@ internal sealed class Settings(IConfiguration config, CatalogVersion<ReleasePoli
                 "DELEGATED_SECRET", "DELEGATED_REDIRECT", "OAUTH_ADDITIONAL_CLIENTS"];
             if (Discovery || enterprise.Any(name => config[name] != null))
                 throw new InvalidOperationException("Supabase requires native credentials only. Set AUTH_MODE=Keycloak for OIDC.");
-            if (Rules.Length > 0 && (!Uri.TryCreate(WorkloadIssuer, UriKind.Absolute, out var issuer) ||
+            if (!Uri.TryCreate(WorkloadIssuer, UriKind.Absolute, out var issuer) ||
                 issuer.Scheme != "https" || issuer.Query + issuer.UserInfo + issuer.Fragment != "" ||
                 issuer.AbsoluteUri.TrimEnd('/') != WorkloadIssuer ||
                 new[] { Issuer, Resource, Required("GATEWAY_TOKEN_ISSUER"), Required("GATEWAY_TOKEN_AUDIENCE") }.Contains(WorkloadIssuer) ||
                 !Regex.IsMatch(Required("WORKLOAD_SIGNING_KID"), @"^[a-zA-Z0-9_-]{1,64}\z") ||
-                !keys.Add(Required("WORKLOAD_SIGNING_PEM"))))
+                !keys.Add(Required("WORKLOAD_SIGNING_PEM")))
                 throw new InvalidOperationException("Expected a dedicated workload issuer and signing key.");
         }
         else if (config["WORKLOAD_TOKEN_ISSUER"] != null || config["WORKLOAD_SIGNING_PEM"] != null ||

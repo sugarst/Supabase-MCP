@@ -98,7 +98,7 @@ internal static class ReleasePlan
             Require(prior==Sha(builds[index-1].Files["manifest.json"]),"unexpected registration predecessor");
         var stage=Delivery.Build(directory,current,hash,previous,prior,profile,revision,commit,request.Text("environment"),dirty,
             request.Obj("visibility"),profile=="registered"?request.Text("registrySha256"):null,
-            standalone ? request.Obj("runtime") : null);
+            standalone ? request.Obj("runtime") : null, request["previous"]?["directory"]?.GetValue<string>());
         var plan=stage.Obj("plan");
         if (profile=="partners")
         {
@@ -138,16 +138,33 @@ internal static class ReleasePlan
         {
             var selected = pods.Where(p => p.Text("component") == name).ToArray();
             Require(selected.Length == spec!.AsObject().Number("replicas"), "missing component acknowledgement");
+            string? verifierSet = null;
             foreach (var pod in selected)
             {
-                Fields(pod,"component uid ready templateSha256 " + (name == "gateway" ? "routeSha256" :
-                    "activePolicy activeProjection stagedPolicy stagedProjection stagedRevision"));
+                var business = spec!.AsObject().ContainsKey("contractSha256");
+                Fields(pod,"component uid ready templateSha256 " + (business ? "contractSha256 readinessSha256" :
+                    (name == "gateway" ? "routeSha256 " : "activePolicy activeProjection stagedVerifiers ") +
+                    "stagedPolicy stagedProjection stagedRevision"));
                 Require(Guid.TryParseExact(pod.Text("uid"), "D", out var uid) && uid != Guid.Empty && ids.Add(uid) &&
                     pod["ready"]!.GetValue<bool>() && pod.Text("templateSha256") == spec.AsObject().Text("templateSha256"),
                     "unready, stale or duplicate recipient");
-                Require(name == "gateway" ? pod.Text("routeSha256") == change.Text("routeSha256") :
+                if (business)
+                {
+                    Require(pod.Text("contractSha256") == spec.AsObject().Text("contractSha256"),
+                        "business contract mismatch");
+                    Observation.Hash(pod.Text("readinessSha256"));
+                    continue;
+                }
+                if (name != "gateway")
+                {
+                    var digest = pod.Text("stagedVerifiers");
+                    Observation.Hash(digest);
+                    verifierSet ??= digest;
+                    Require(digest == verifierSet, "inconsistent workload proof replicas");
+                }
+                Require((name == "gateway" ? pod.Text("routeSha256") == change.Text("routeSha256") :
                     pod.Text("activePolicy") == change.Text("priorPolicy") &&
-                    pod.Text("activeProjection") == change.Text("priorProjection") &&
+                    pod.Text("activeProjection") == change.Text("priorProjection")) &&
                     pod.Text("stagedPolicy") == record.Text("policySha256") &&
                     pod.Text("stagedProjection") == record.Text("genericSha256") &&
                     pod.Number("stagedRevision") == record.Number("revision"), "inconsistent catalog acknowledgement");

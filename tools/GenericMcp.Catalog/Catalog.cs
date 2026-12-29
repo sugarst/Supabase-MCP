@@ -145,14 +145,31 @@ public static class Catalog
             delegation["CATALOG_MODE"].Text("value")=="enforce" && !delegation.ContainsKey("RULES") &&
             delegation["GATEWAY_TOKEN_ISSUER"].Text("value")=="https://delegation.internal" &&
             delegation["GATEWAY_TOKEN_AUDIENCE"].Text("value")=="https://gateway.internal/mcp","invalid governed settings");
-        var receiver=new Dictionary<string,(string,string)>();
-        var issuer=new Dictionary<string,(string,string)>();
+        foreach (var app in new[]{"generic","delegation","gateway"})
+        {
+            var pod=deployments.Single(o=>o.Obj("metadata").Text("name")==app).Obj("spec").Obj("template").Obj("spec");
+            var mounts=pod.Items("containers").Single(c=>c.Text("name")==app).Items("volumeMounts");
+            Require(mounts.Any(m=>m.Text("name")=="catalog-live" && m.Text("mountPath")=="/catalog" &&
+                !m.ContainsKey("subPath") && m["readOnly"]!.GetValue<bool>()) &&
+                pod.Items("volumes").Single(v=>v.Text("name")=="catalog-live").Obj("configMap").Text("name")=="catalog-live",
+                "invalid projected directory");
+            if (app=="gateway")
+            {
+                Require(EnvironmentOf(app)["MCP_RUNTIME"].Text("value")=="gateway" &&
+                    !mounts.Any(m=>m.Text("mountPath")=="/proofs"),"unexpected gateway role");
+                continue;
+            }
+            var secret=app=="generic" ? "catalog-audit-verifiers" : "catalog-workload-verifiers";
+            Require(mounts.Any(m=>m.Text("name")=="catalog-verifiers" && m.Text("mountPath")=="/proofs" &&
+                m["readOnly"]!.GetValue<bool>() && !m.ContainsKey("subPath")) &&
+                pod.Items("volumes").Single(v=>v.Text("name")=="catalog-verifiers").Obj("secret").Text("secretName")==secret,
+                "wrong verifier binding");
+        }
         foreach (var group in policy.Items("rules").GroupBy(r=>r.Text("service"),StringComparer.Ordinal))
         {
             var name=group.Key;
             var sender=new Dictionary<string,(string,string)> { ["Delegation__WorkloadKey"]=(name,"workload") };
             var reference=name.ToUpperInvariant()+"_WORKLOAD_KEY";
-            issuer.Add(reference,(name,"workload"));
             foreach (var rule in group)
             {
                 var full=rule.Text("tool");
@@ -160,7 +177,6 @@ public static class Catalog
                     "wrong workload identity");
                 var tool=full[(name.Length+2)..];
                 sender.Add($"Audit__Tools__{tool}__Key",(name,"audit-"+tool));
-                receiver.Add($"Audit__Workloads__{name}__Tools__{tool}__Key",(name,"audit-"+tool));
             }
             CheckProofs(EnvironmentOf(name),sender);
             var spec = objects.Single(o=>o!.Text("kind")=="Deployment" && o!.Obj("metadata").Text("name")==name)!.Obj("spec");
@@ -175,8 +191,8 @@ public static class Catalog
                     JsonNode.DeepEquals(service.Obj("spec")["selector"],selector) && group.Count()==1,"unit isolation drift");
             }
         }
-        CheckProofs(host,receiver);
-        CheckProofs(delegation,issuer);
+        CheckProofs(host,new());
+        CheckProofs(delegation,new());
     }
 
     public static JsonObject Implementation(JsonObject request, JsonObject? approved = null)

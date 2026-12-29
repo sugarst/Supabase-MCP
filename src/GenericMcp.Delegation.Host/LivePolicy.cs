@@ -36,7 +36,8 @@ internal static class LivePolicy
                     throw new InvalidDataException("Unbound data rule.");
             }
             return policy;
-        }, version => new Settings(config, version).Validate());
+        }, version => new Settings(config, version).Validate(),
+            policy => CatalogVerifiers.Load("/proofs", policy.Rules.Select(r => r.Service)));
     }
 
     internal static void UseLivePolicy(this WebApplication app, Settings settings, CatalogFiles<ReleasePolicy> files)

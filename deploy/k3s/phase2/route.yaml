@@ -1,56 +1,6 @@
-# Standalone file loaded by the router only. Do not apply these objects to the cluster.
-apiVersion: aigateway.envoyproxy.io/v1beta1
-kind: MCPRoute
-metadata: {name: phase2, namespace: default}
-spec:
-  parentRefs:
-    - {name: aigw-run, group: gateway.networking.k8s.io, kind: Gateway}
-  path: /mcp
-  securityPolicy:
-    oauth:
-      issuer: https://delegation.internal
-      audiences: ["https://gateway.internal/mcp"]
-      jwks:
-        localJWKS:
-          type: ValueRef
-          valueRef: {group: "", kind: ConfigMap, name: test-jwks}
-      protectedResourceMetadata:
-        resource: https://mcp.example.invalid/mcp
-        scopesSupported: [generic.read]
----
-apiVersion: v1
-kind: ConfigMap
-metadata: {name: test-jwks, namespace: default}
-data:
-  jwks: '__PUBLIC_JWKS__'
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: GatewayClass
-metadata: {name: aigw-run}
-spec:
-  controllerName: gateway.envoyproxy.io/gatewayclass-controller
----
-apiVersion: gateway.networking.k8s.io/v1
-kind: Gateway
-metadata: {name: aigw-run, namespace: default}
-spec:
-  gatewayClassName: aigw-run
-  listeners:
-    - {name: http, protocol: HTTP, port: 1975}
-  infrastructure:
-    parametersRef: {group: gateway.envoyproxy.io, kind: EnvoyProxy, name: envoy-ai-gateway}
----
-apiVersion: gateway.envoyproxy.io/v1alpha1
-kind: EnvoyProxy
-metadata: {name: envoy-ai-gateway, namespace: default}
-spec:
-  logging:
-    level: {default: error}
-  bootstrap:
-    type: Merge
-    value: |-
-      admin:
-        address:
-          socket_address:
-            address: 127.0.0.1
-            port_value: 9901
+{
+  "issuer": "https://delegation.internal",
+  "audience": "https://gateway.internal/mcp",
+  "resource": "https://mcp.example.invalid/mcp",
+  "jwks": "__PUBLIC_JWKS__"
+}

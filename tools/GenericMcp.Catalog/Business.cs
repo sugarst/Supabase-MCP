@@ -297,9 +297,6 @@ internal sealed class Business
             };
             Require(Encoding.UTF8.GetByteCount(files["generic.json"])+Encoding.UTF8.GetByteCount(files["delegation.json"])<=1000000,
                 "catalog exceeds projected volume budget");
-            var services=names.ToDictionary(n=>n,n=>registrations[n].Scope);
-            services.Add("generic",Entry);
-            Manifests.Route(files,services,tools);
             Manifests.Render(files,names,pairs,isolation,images);
             files.Add("manifest.json",Pretty(new {releaseId=id,sha256=files.ToDictionary(p=>p.Key,p=>Sha(p.Value))}));
             yield return new(revision,files);

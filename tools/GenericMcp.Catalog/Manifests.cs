@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using static Candidate;
@@ -10,81 +9,24 @@ internal static class Manifests
     private static string Phase(string file)=>Source("deploy/k3s/phase2/"+file);
     private static string Template(string file)=>Source("deploy/k3s/business/"+file);
 
-    internal static void Route(Dictionary<string,string> files,Dictionary<string,string> services,JsonObject tools)
+    private static void Route(Dictionary<string,string> files)
     {
-        var source=Catalog.Documents(Phase("route.yaml"));
-        var infra=source.Where(d=>d!.Text("kind") is "ConfigMap" or "GatewayClass" or "Gateway" or "EnvoyProxy")
-            .Select(d=>d!.AsObject()).ToArray();
-        var oauth=source.Single(d=>d!.Text("kind")=="MCPRoute")!.Obj("spec").Obj("securityPolicy").Obj("oauth");
-        var metadata=oauth.Obj("protectedResourceMetadata");
-        const string resource="https://mcp.example.invalid/mcp";
-        Require(oauth.Text("issuer")=="https://delegation.internal" &&
-            Strings(oauth["audiences"]!).SequenceEqual(["https://gateway.internal/mcp"]) && metadata.Text("resource")==resource &&
-            infra.Single(d=>d.Text("kind")=="ConfigMap").Obj("data").Text("jwks")=="__PUBLIC_JWKS__","unexpected OAuth template");
-        metadata["scopesSupported"]=new JsonArray(services.Values.Distinct().Order(StringComparer.Ordinal).Select(v=>(JsonNode)v).ToArray());
-        var backendRefs=new JsonArray();
-        var rules=new JsonArray();
-        var backends=new List<JsonObject>();
-        var pools=new StringBuilder();
-        var listeners=new StringBuilder();
-        foreach (var (name,scope) in services.OrderBy(p=>p.Key,StringComparer.Ordinal))
-        {
-            var generic=name=="generic";
-            var path=generic?"/generic":"/mcp";
-            var peer=generic?"delegation":name;
-            var local=tools.Where(p=>p.Key.StartsWith(name+"__",StringComparison.Ordinal)).Select(p=>p.Value!.Text("name")).ToArray();
-            Require(local.Length>0,"empty backend");
-            var port=1980+backends.Count;
-            var header=generic?ObjOf(new {name="X-Generic-Grant"}):
-                ObjOf(new {name="X-"+char.ToUpperInvariant(name[0])+name[1..]+"-Token",backendHeader="Authorization"});
-            // Standalone routing remains stable across table and column changes. The verified
-            // JWT is issued per request. No client-supplied selector or wildcard authorization.
-            if (generic)
-            {
-                backendRefs.Add(ObjOf(new {name,group="gateway.envoyproxy.io",kind="Backend",path,
-                    forwardHeaders=new[]{header}}));
-                rules.Add(ObjOf(new {action="Allow",source=new {jwt=new {scopes=new[]{scope}}},
-                    cel="request.mcp.backend == 'generic' && (request.mcp.tool == '' || request.mcp.tool in request.auth.jwt.claims['generic_tools'])"}));
-            }
-            else
-            {
-                backendRefs.Add(ObjOf(new {name,group="gateway.envoyproxy.io",kind="Backend",path,
-                    forwardHeaders=new[]{header},toolSelector=new {include=local}}));
-                var rule=ObjOf(new {action="Allow",source=new {jwt=new {scopes=new[]{scope}}},
-                    target=new {tools=local.Select(tool=>new {backend=name,tool})}});
-                rule["cel"]="request.auth.jwt.claims[\"pilot\"] == \"enabled\"";
-                rules.Add(rule);
-            }
-            backends.Add(ObjOf(new {apiVersion="gateway.envoyproxy.io/v1alpha1",kind="Backend",metadata=new {name,@namespace="default"},
-                spec=new {endpoints=new[]{new {ip=new {address="127.0.0.1",port}}}}}));
-            pools.Append($"upstream {peer}_pool {{\n zone {peer}_pool 64k;\n")
-                .Append($" server {peer}.__SERVICE_DOMAIN__:{(generic?8080:8443)} resolve;\n")
-                .Append(" keepalive 16;\n keepalive_timeout 30s;\n keepalive_time 2m;\n}\n");
-            listeners.Append($"server {{\n listen 127.0.0.1:{port};\n location = {path} {{\n   proxy_ssl_name {peer};\n   proxy_pass https://{peer}_pool;\n }}\n}}\n");
-        }
-        var route=ObjOf(new {apiVersion="aigateway.envoyproxy.io/v1beta1",kind="MCPRoute",metadata=new {name="phase2",@namespace="default"},
-            spec=new {parentRefs=new[]{new {name="aigw-run",group="gateway.networking.k8s.io",kind="Gateway"}},path="/mcp",
-                backendRefs,securityPolicy=new {oauth,authorization=new {defaultAction="Deny",rules}}}});
-        files.Add("route.yaml",string.Join("---\n",backends.Prepend(route).Concat(infra).Select(d=>Yaml(d))));
-        var edge="""
+        files.Add("route.yaml",Phase("route.yaml"));
+        files.Add("gateway.conf","""
             server {
              listen 8099;
-             location = /ready {
-               proxy_pass http://127.0.0.1:1975/mcp;
-               proxy_intercept_errors on;
-               error_page 401 405 = @listening;
-             }
-             location @listening { return 204;
-             }
+             location = /ready { proxy_pass http://127.0.0.1:1975/ready; }
             }
             server {
              listen 8443 ssl;
+             # The signed tool list may exceed one default 8 KiB header buffer.
+             large_client_header_buffers 4 32k;
              ssl_verify_client on;
              if ($ssl_client_s_dn != "CN=delegation") { return 403; }
-             location = /mcp {proxy_pass http://127.0.0.1:1975;}
+             location = /mcp { proxy_pass http://127.0.0.1:1975; }
+             location / { return 404; }
             }
-            """;
-        files.Add("gateway.conf",pools+edge.ReplaceLineEndings("\n")+"\n"+listeners);
+            """.ReplaceLineEndings("\n")+"\n");
     }
 
     internal static string Policies(string[] names)
@@ -119,10 +61,8 @@ internal static class Manifests
         return string.Join("---\n",policies.Values.Select(d=>Yaml(d)));
     }
 
-    private static string Locations(IEnumerable<Pair> pairs,bool ingress) => string.Join("\n",pairs.Select(p=>
-        " location = "+p.path+" {\n"+
-        (ingress?"   if ($ssl_client_s_dn != \"CN="+p.service+"\") { return 403; }\n":"")+
-        "   proxy_ssl_name generic;\n   proxy_pass https://"+(ingress?"127.0.0.1:8082":"generic_pool")+";\n }"));
+    private static string Locations(IEnumerable<Pair> pairs) => string.Join("\n",pairs.Select(p=>
+        " location = "+p.path+" {\n   proxy_ssl_name generic;\n   proxy_pass https://generic_pool;\n }"));
 
     private static JsonObject Secret(string name,string service,string key) =>
         ObjOf(new {name,valueFrom=new {secretKeyRef=new {name=service+"-proof",key}}});
@@ -134,11 +74,15 @@ internal static class Manifests
     private static JsonObject Mounted(string name,JsonArray env)
     {
         const string volume="catalog-live";
-        return Patch(name,new {containers=new[]{new {name,env,volumeMounts=new[]{new {name=volume,mountPath="/catalog",readOnly=true}}}},
-            volumes=new[]{new {name=volume,configMap=new {name=volume}}}});
+        const string proof="catalog-verifiers";
+        var secretName=name=="generic" ? "catalog-audit-verifiers" : "catalog-workload-verifiers";
+        return Patch(name,new {containers=new[]{new {name,env,volumeMounts=new[]{
+            new {name=volume,mountPath="/catalog",readOnly=true}, new {name=proof,mountPath="/proofs",readOnly=true}}}},
+            volumes=new object[]{new {name=volume,configMap=new {name=volume}},
+                new {name=proof,secret=new {secretName,optional=true,defaultMode=288}}}});
     }
 
-    private static JsonArray Patches(Dictionary<string,string> files,string[] names,List<Pair> pairs,JsonObject budget)
+    private static JsonArray Patches(JsonObject budget)
     {
         var gateway=new JsonArray(Value("GATEWAY_TOKEN_ISSUER","https://delegation.internal"),Value("GATEWAY_TOKEN_AUDIENCE","https://gateway.internal/mcp"),
             Value("CATALOG_MODE","enforce"),Value("CATALOG_FILE","/catalog/delegation.json"),
@@ -146,7 +90,6 @@ internal static class Manifests
         {
             gateway.Add(Config("CATALOG_ENVIRONMENT","environment"));
         }
-        foreach (var name in names) gateway.Add(Secret(name.ToUpperInvariant()+"_WORKLOAD_KEY",name,"workload"));
         var data=new JsonArray(Value("Catalog__File","/catalog/generic.json"),
             Value("Catalog__CapabilitiesPort","8445"),Value("Catalog__DelegatedOnly","true"),
             Value("Kestrel__Endpoints__Mcp__Url","http://127.0.0.1:8180"),Value("Kestrel__Endpoints__Audit__Url","https://127.0.0.1:8082"),
@@ -155,7 +98,6 @@ internal static class Manifests
         var ports=new[]{new {name="https-catalog",port=8445,targetPort=8445}};
         var service=ObjOf(new {patch=Yaml(ObjOf(new {apiVersion="v1",kind="Service",metadata=new {name="generic"},spec=new {ports}}))});
         data.Add(Config("Catalog__Environment","environment"));
-        foreach (var p in pairs) data.Add(Secret($"Audit__Workloads__{p.service}__Tools__{p.tool}__Key",p.service,"audit-"+p.tool));
         string[] keys=["Supabase__PublishableKey","Auth__Supabase__Issuer","Auth__Supabase__JwksUrl","Supabase__Url","Database__ReadOnlyConnectionString","Audit__ConnectionString","Audit__CorrelationKey"];
 
         return new JsonArray(
@@ -183,13 +125,14 @@ internal static class Manifests
         var maps=spec["configMapGenerator"]!.AsArray();
         maps.Add(ObjOf(new {name="catalog-live",files=new[]{"generic.json","delegation.json"},
             options=new {disableNameSuffixHash=true}}));
-        var patches=Patches(files,names,pairs,isolation.Obj("policy"));
+        Route(files);
+        var patches=Patches(isolation.Obj("policy"));
         spec["patches"]=patches;
-        files.Add("generic.conf",Template("generic.conf").Replace("__AUDIT_LOCATIONS__",Locations(pairs,true)));
+        files.Add("generic.conf",Template("generic.conf"));
         foreach (var name in names)
         {
             var local=pairs.Where(p=>p.service==name).ToArray();
-            files.Add(name+".conf",Template("service.conf").Replace("__SERVICE__",name).Replace("__AUDIT_LOCATIONS__",Locations(local,false)));
+            files.Add(name+".conf",Template("service.conf").Replace("__SERVICE__",name).Replace("__AUDIT_LOCATIONS__",Locations(local)));
             var yaml=Template("service.yaml").Replace("__SERVICE__",name);
             if (isolation["units"] is JsonArray units && Strings(units).Contains(name))
             {

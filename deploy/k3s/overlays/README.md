@@ -85,8 +85,8 @@ dotnet $catalog plan artifacts/approval/request.json
 
 ### MCP 侧配置及发布
 
-- `generic-env` 提供 `Supabase__PublishableKey`、只读与审计连接、审计关联密钥。`adapter-env` 提供 `IDENTITY_DB`、`PUBLISHABLE_KEY`、委托与所选身份源的凭据。三个连接字符串的主机、端口和库名必须匹配批准目标，使用 `SSL Mode=VerifyFull;Root Certificate=/tls/ca.crt;GSS Encryption Mode=Disable`。清理任务仅从 `maintenance-env` 读取 `PGUSER`、`PGPASSWORD`，通过 `identity-db-ca/ca.crt` 校验服务端。保留独立的 `router-env` 和逐工具审计、工作负载密钥。
-- 编译器绑定身份源、签发者、资源、内部服务地址和数据库目标，Secret 不得覆盖。业务 Pod 从 `workload-identity` ConfigMap 获取三个验证字段，统一使用 `https://entry:8445/internal/workload/jwks`。原生模式有业务服务时，由 Delegation 使用专用业务密钥签发。企业模式使用批准的 realm 和 `exchangeClient`。
+- `generic-env` 提供 `Supabase__PublishableKey`、只读与审计连接、审计关联密钥。`adapter-env` 提供 `IDENTITY_DB`、`PUBLISHABLE_KEY`、委托与所选身份源的凭据。三个连接字符串的主机、端口和库名必须匹配批准目标，使用 `SSL Mode=VerifyFull;Root Certificate=/tls/ca.crt;GSS Encryption Mode=Disable`。清理任务仅从 `maintenance-env` 读取 `PGUSER`、`PGPASSWORD`，通过 `identity-db-ca/ca.crt` 校验服务端。仅业务容器持有自己的工作负载和逐工具审计密钥。
+- 编译器绑定身份源、签发者、资源、内部服务地址和数据库目标，Secret 不得覆盖。业务 Pod 从 `workload-identity` ConfigMap 获取三个验证字段，统一使用 `https://entry:8445/internal/workload/jwks`。原生模式在零业务阶段也要备好独立的 `WORKLOAD_SIGNING_KID` 和 `WORKLOAD_SIGNING_PEM`，由 Delegation 持有，`WORKLOAD_TOKEN_ISSUER` 由计划绑定。企业模式使用批准的 realm 和 `exchangeClient`。
 - 候选镜像锁 `MCP_CATALOG_IMAGES` 仍覆盖完整的基础模板，包括 PostgREST。实际部署只使用 `runtime.batches`，默认没有底座镜像、PostgREST 边车、存储卷申请、固定 Entry IP 或 hostAliases。
 - 首次按 `network → prerequisites → internal-entry → platform → business-<服务名> → maintenance → public-entry` 放行。逐批核验网络、Service 与外部配置、Entry 与 Docs 和目录激活、共享组件、各业务、清理首轮成功和公开入口。每个批次的 gate 和超时值以计划为准。
 - `platform` 只部署 Generic MCP、Delegation、Gateway。先验收通用能力、授权与目录。已登记业务按服务名排序，每一批只含一个 Deployment，逐一验证 mTLS、授权调用、越权拒绝和审计。零业务时没有业务批次。Service、网络策略和网关配置由平台统一维护。
@@ -97,15 +97,28 @@ dotnet $catalog plan artifacts/approval/request.json
 
 正式上线前，受信发布作业必须在应用第一批资源前验证 `runtime.preflight.checks` 的全部检查，并将证据与获批计划一起归档。Supabase 必须已就绪，选用 Keycloak 时还要验证它的独立 realm。任一失败都应停止，禁止自动切换认证模式。
 
-### 原地更新已部署的只读目录
+### 一次性升级共享平台
 
-适用于已升级的独立底座部署。首次升级需发布新版 Generic、Delegation 和网关规则。初次安装走下文批次。普通白名单更新不得重跑冷启动批次。
+部署对象仍为 Generic、Delegation、Gateway。现有 [Host 工程](../../../src/GenericMcp.Host/Program.cs) 使用同一个根 Dockerfile 产出可独立锁定的 Generic 和 Gateway 镜像，分别填入 `images.generic` 和 `images.gateway`。网关容器指定 `MCP_RUNTIME=gateway`，只运行[内部聚合](../../../src/GenericMcp.Host/Gateway/Aggregation.cs)。隔离演练的 `router` 镜像也须绑定这个版本。旧独立路由器镜像不能消费新配置。网关只读挂载签发公钥配置、成对目录和自己的 TLS 材料，没有数据库凭据、签名私钥、业务证明或用户令牌。
 
-1. 从活动台账取得前序版本和清单摘要，指定递增 revision。保留镜像锁、证书、业务映射、网关路由和平台 `configRevision`。使用 `registered` 重新编译并运行 `plan`。核验列、类型、过滤、导出、嵌套来源、RLS、可见性、客户端授权和当前平台差异。如果计划没有 `inPlace`，或现场与已批准的基础配置有差异，停止本路径，重新评审平台变更。
-2. 从计划取唯一的 `catalog-live` ConfigMap，核对两份 UTF-8 文件的原始 SHA-256。仅更新这个对象，保留资源版本冲突保护。两端都将整个目录只读挂载到 `/catalog`，禁用 `subPath`。不要手工替换一个文件、调整 Pod 注解或修改 Secret。
-3. 等待投影传播。受信发布方核实各 Deployment 的期望副本、现场就绪 Pod UID、模板、镜像与运行配置，排除滚动中或残留副本。逐 Pod 读取内部就绪响应（Generic 的 8099 `/ready` 转发至本机 `/healthz`，Delegation 使用 8081 HTTPS `/healthz`），避免通过负载均衡重复读到同一实例。Generic 和 Delegation 返回当前 `X-Catalog-Policy`、`X-Catalog-Projection`、`X-Catalog-Revision` 和对应的 `X-Catalog-Staged-*`。预备摘要仅表示文件已解析。核对网关进程使用的已绑定路由原始字节摘要以及挂载配置、Pod 未替换的现场证据。缺少证据时停止。
-4. 在既有审批 JSON 中补充 `recipients`，包含 `environment`、`previousManifestSha256` 及 `pods` 数组。每项提供 `component`、`uid`、`ready`、`templateSha256`。模板按计划规范化，现场默认值只能按批准的差异规则处理。网关项另含 `routeSha256`，另外两个组件的每一项另含 `activePolicy`、`activeProjection`、`stagedPolicy`、`stagedProjection`、整数 `stagedRevision`。真实证据由受信发布方提供并保留，不能从计划复制出假确认。提交前重读现场，副本变化时重新收集。
-5. 执行现有 `activation`，审查输出 SQL 后由授权角色执行一次。数据库同一事务校验前序、修订号并更新活动头和可见性。逐副本复核当前摘要，再通过唯一 `/mcp` 刷新列表并验证允许和拒绝的调用。激活前失败时将 ConfigMap 恢复到仍获批的内容。激活后优先阻断有风险的权限，按新 revision 向前修复。缺少匹配文件的实例拒绝请求，禁止回放旧票或旧审批。
+首次采用本运行方式需按平台变更审批，整体更新三个共享组件和证书、网络策略、挂载。禁止在混用两套镜像的副本上执行增量接入。新环境按冷启动批次执行。已有环境先评审切换、停流、数据保留和恢复，不能伪造空前序、重放安装脚本或清空活动台账。业务注册和既有业务规则升级不复用冷启动步骤。
+
+### 原地更新目录和接入业务
+
+1. 核验活动环境、前序目录和清单摘要，使用递增 revision。现有 `registered` 编译入口接收新服务的契约、镜像锁、身份与隔离预算。按 `shape.nested` 指定每个业务工具可见的最小字段。若原登记从未包含新服务，可用新登记序列的首项表示目标版本，将 `previous` 指向真实的前序归档。禁止为迁就编译重写历史候选。运行 `plan`，逐项检查 `inPlace.added`、`removed`、`targets` 和权限差异。未出现 `inPlace`、受保留的 Deployment 发生变化或真实基础配置与批准基线不符时，停止增量发布。
+2. **预备新增服务**。仅为新增项准备服务证书（CN 和 DNS SAN 与服务名一致）、身份受众和授权、独立 Secret、Service、业务边车配置及 `business-<服务名>` 批次。先准备需要的网络策略和 `prepare.sql`，保留尚未退出的业务网络。零业务转首次接入时补充 `workload-identity`。验证业务就绪、证书、SDK 契约与凭据绑定，未激活的服务仍不可见。纯数据变更跳过业务部署。
+3. **分发验证值**。每个 `<service>-proof` 中的 `workload` 和每个 `audit-<tool>` 必须分别使用独立的 32 字节随机数，编码为 64 位小写十六进制字符串。受信发布方按原始字符串的 ASCII 字节分别计算 SHA-256，以 64 位小写十六进制无换行存入两个固定名称的 Secret。Delegation 只挂载 `catalog-workload-verifiers`，键为服务名。Generic 只挂载 `catalog-audit-verifiers`，键为完整的 `服务名__本地工具名`。两个目录都挂载至各自的 `/proofs`，零业务允许为空。保留现有键和在途所需键，禁止把原值、签名私钥或摘要文件写入 Git。不同业务不得复用凭据。现有业务换密钥须单独协调业务副本和新 revision。
+4. **预置目录**。更新唯一的 `catalog-live`，同时放入已核验原始摘要的 `generic.json` 和 `delegation.json`。三端以整卷只读挂载至 `/catalog`。使用资源版本保护，禁止 `subPath`、重建 Pod、改变 `configRevision` 或重发整套清单。仅改白名单通常只需更新这个对象。信任根、签名公钥、容量策略及软件升级单独处理。
+5. **收集确认**。逐 Pod 读取内部就绪响应，Generic、Gateway 使用 8099 的 `/ready`，Delegation 使用 8081 HTTPS 的 `/healthz`。核对现场 Pod UID、镜像、就绪、期望副本和规范化模板。既有审批 JSON 需增加 `recipients`，包含 `environment`、`previousManifestSha256` 及 `pods`。每项填写 `component`、`uid`、`ready`、`templateSha256` 和下表的专属字段。证据由受信作业采集，不能从计划复制确认。滚动、扩缩容或副本替换后重新采集。
+
+| 接收方 | 每个副本额外提供的字段和来源 |
+| --- | --- |
+| 三个共享组件 | `stagedPolicy`、`stagedProjection`、整数 `stagedRevision`，来自 `X-Catalog-Staged-Policy/Projection/Revision` 三个响应头 |
+| Generic、Delegation | `activePolicy`、`activeProjection` 来自 `X-Catalog-Policy/Projection`。另交 `stagedVerifiers`，来自 `X-Catalog-Staged-Verifiers`。核对本角色候选所需键按名称序排列的 `名称=验证值\n` 拼接文本 SHA-256。同角色副本须一致 |
+| Gateway | `routeSha256` 来自 `X-Gateway-Route`，核对已绑定公钥和资源的 `route.yaml` 文件原始字节。请求使用签名确认的版本 |
+| 新增业务 | `contractSha256` 取实测并复核过的该服务完整工具契约摘要。另交 `readinessSha256`，指向该副本实际就绪、mTLS、身份和证明绑定的证据。缺少任何一项时不应审批 |
+
+6. **激活与退出**。受信作业提交前重新核对现场，执行现有 `activation`，审批输出 SQL 后由授权角色执行一次。数据库核对前序，切换活动头和可见性。通过唯一 `/mcp` 刷新列表并复验允许和拒绝的调用。退出先阻断目标并排空，激活移除版后再执行 `after-drain.sql`，移除退出项的网络、服务、身份、证明和验证值。保留仍被其他业务引用的投影。激活前失败时撤回候选并恢复仍获批准的目录。激活后按新 revision 向前修复。旧委托可能因全局 epoch 更新而失败，禁止重放。
 
 常规计划调用 `activation REQUEST APPROVAL` 时，审批对象除 `planSha256`、`businessApproval`、`dataApproval` 外必须提供 `preflight`。键集与计划中的检查名完全一致，值为各自证据文件的 SHA-256 小写十六进制摘要。目录编译器只核验审批、检查项和摘要格式，不执行真实探测，证据留在审批系统。没有 runtime 的离线候选和 IsolatedLab 均不得用作常规部署审批。`governed` 仅在固定的 `m4-isolated` 演练中生成带实验审批标识的合成事务，要求一次性 M4 命名空间和 UID。该路径拒绝绑定 runtime 的计划，不能给常规环境生成激活审批。
 
@@ -135,9 +148,9 @@ dotnet $catalog plan artifacts/approval/request.json
 - `harbor` 为拉取凭据。`identity-db-ca` 为含 `ca.crt` 的 ConfigMap。服务端证书 Secret 为各应用的 `<app>-tls`，包含 `tls.crt`、`tls.key`、`ca.crt`。SAN 要覆盖实际连接名，Entry 为公开域名，库为 db。核对 mTLS 客户端用途和 CN。独立环境应提供隔离的信任链。
 - `db-pass/pw` 只供空卷初始化。`auth-env` 包含 `DB_PASSWORD`、`GOTRUE_JWT_KEYS` 和该镜像要求的 `GOTRUE_JWT_SECRET`。密码使用高熵 Base64URL 无填充值。使用非对称签发密钥，显式声明签名用途，实测 ES256 的 `key_ops` 为 `["sign","verify"]`。核对公开 JWKS 非空和真实令牌的 kid、算法、issuer、aud 与普通角色，禁止旧 ANON_KEY 或本地对称验签回退。保留镜像定义的环境变量名称。
 - 仅 Keycloak 模式需要以下资源。`kc-env/KC_DB_PASSWORD` 绑定 kc 库的 lab_kc。`realm` 以 Secret 挂载受控的 mcp realm 导入文件。校验客户端、回调地址、受众、事件读取权限及关闭事件详情。已有 realm 的更新由身份管理员单独执行。
-- `generic-env` 的只读和审计连接分别用 mcp_readonly、mcp_audit_login。`adapter-env` 的 IDENTITY_DB 使用授权的身份登录。三者均配置 `Host=db;SSL Mode=VerifyFull;Root Certificate=/tls/ca.crt;GSS Encryption Mode=Disable` 和各自的凭据。其余字段见[委托设置](../../../src/GenericMcp.Delegation.Host/Settings.cs)和[目录绑定](../../../tools/GenericMcp.Catalog/Manifests.cs)。仅 Keycloak 配置 ISSUER 指向公开 origin 下的 /realms/mcp。两种模式的 RESOURCE 为 /mcp 完整地址，AUTH_URL 为 `https://api/auth/v1`。PUBLISHABLE_KEY 与 Generic 的 Supabase__PublishableKey 对齐。两种模式均配置独立关联密钥和网关签名。Keycloak 提供换票和事件读取凭据。Supabase 模式有业务服务时配置独立的 WORKLOAD_TOKEN_ISSUER、WORKLOAD_SIGNING_KID 和 WORKLOAD_SIGNING_PEM。不得覆盖编译器绑定的目录字段。
+- `generic-env` 的只读和审计连接分别用 mcp_readonly、mcp_audit_login。`adapter-env` 的 IDENTITY_DB 使用授权的身份登录。三者均配置 `Host=db;SSL Mode=VerifyFull;Root Certificate=/tls/ca.crt;GSS Encryption Mode=Disable` 和各自的凭据。其余字段见[委托设置](../../../src/GenericMcp.Delegation.Host/Settings.cs)和[目录绑定](../../../tools/GenericMcp.Catalog/Manifests.cs)。仅 Keycloak 配置 ISSUER 指向公开 origin 下的 /realms/mcp。两种模式的 RESOURCE 为 /mcp 完整地址，AUTH_URL 为 `https://api/auth/v1`。PUBLISHABLE_KEY 与 Generic 的 Supabase__PublishableKey 对齐。两种模式均配置独立关联密钥和网关签名。Keycloak 提供换票和事件读取凭据。Supabase 模式从首次启动就配置独立的 WORKLOAD_TOKEN_ISSUER、WORKLOAD_SIGNING_KID 和 WORKLOAD_SIGNING_PEM。不得覆盖编译器绑定的目录字段。
 - 业务 `<service>-env` 只挂载三个声明字段。Supabase 使用平台配置的业务签发方、`https://<公开主机名>:8445/internal/workload/jwks` 和 `mcp-delegation`。Keycloak 的 Issuer 保持公开签发者，JwksUrl 使用 `https://<公开主机名>:8445/realms/mcp/protocol/openid-connect/certs`。该端口只在集群内提供公钥，凭 hostAliases 指向 Entry。工作负载及逐工具审计密钥按候选 Secret 引用独立提供。业务服务没有 DB 权限。
-- `router-env` 仅提供独立网关运行设置。`rest-env` 含受限 PostgREST 连接、签发者公开 JWKS 和角色配置。`maintenance-env` 为清理登录。两者数据库 TLS 使用 verify-full 和 /db/ca.crt。核对发布镜像内的二进制、用户、证书权限、资源限制及 NGINX 动态解析支持。
+- 网关以 `MCP_RUNTIME=gateway` 启动并加载绑定后的 `route.yaml`。`rest-env` 含受限 PostgREST 连接、签发者公开 JWKS 和角色配置。`maintenance-env` 为清理登录。两者数据库 TLS 使用 verify-full 和 /db/ca.crt。核对发布镜像内的二进制、用户、证书权限、资源限制及 NGINX 动态解析支持。
 
 ## 4. 隔离验收的分批及验收（仅 IsolatedLab）
 

@@ -96,7 +96,7 @@ internal sealed partial class ColdStart
         .Replace("__SERVICE_DOMAIN__", suffix).Replace("__ORIGIN__", origin.GetLeftPart(UriPartial.Authority))
         .Replace("__AUTHORITY__", origin.Authority).Replace("__PORT__", origin.Port.ToString(System.Globalization.CultureInfo.InvariantCulture))
         .Replace("https://mcp.example.invalid/mcp", origin.GetLeftPart(UriPartial.Authority)+"/mcp")
-        .Replace("__PUBLIC_JWKS__", jwks);
+        .Replace("\"__PUBLIC_JWKS__\"", jwks);
 
     private void Add(string version, string kind, string name, object spec) =>
         resources.Add(ObjOf(new { apiVersion=version, kind, metadata=new { name }, spec }));

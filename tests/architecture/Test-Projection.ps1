@@ -152,6 +152,24 @@ try {
     $env:MCP_CATALOG_IMAGES="$work/locks.json"
     $env:MCP_CATALOG_OUTPUT=$inputs
     $images | ConvertTo-Json | Set-Content $env:MCP_CATALOG_IMAGES
+    # Start with no future service names, scopes, keys or contracts. Admit a new
+    # registration against this archived predecessor, not a preassigned route slot.
+    $none=Get-Content $registry -Raw | ConvertFrom-Json -AsHashtable -Depth 40
+    $none.registration.contracts=@()
+    $none.registration.releases=@(@{revision=1;services=@()})
+    $none.registration.data.profile.tables.stock_items.shape.nested=@{}
+    $none.isolation=@{}
+    $none.snapshots.Remove('iris.json')
+    $none.snapshots.Remove('orchid.json')
+    $none | ConvertTo-Json -Depth 40 | Set-Content $registry
+    Invoke-Candidate noPeers
+    Copy-Item $registry "$work/noPeers.json"
+    $join=$reg | ConvertTo-Json -Depth 40 | ConvertFrom-Json -AsHashtable -Depth 40
+    $join.registration.releases=@(@{revision=2;services=@('iris','orchid')})
+    $join | ConvertTo-Json -Depth 40 | Set-Content $registry
+    Invoke-Candidate join
+    Copy-Item $registry "$work/join.json"
+    $reg | ConvertTo-Json -Depth 25 | Set-Content $registry
     # Compare two isolated data projections with identical service and image inputs.
     # Only the offline registration and its SDK evidence change, never a generated assembly.
     $narrow = Get-Content $registry -Raw | ConvertFrom-Json -AsHashtable -Depth 40
@@ -174,7 +192,7 @@ try {
         (Get-Sha "$limited/contracts.json") -ceq (Get-Sha "$expanded/contracts.json") -or
         (Get-Sha "$limited/route.yaml") -cne (Get-Sha "$expanded/route.yaml") -or
         (Get-Sha "$work/empty/r1/route.yaml") -cne (Get-Sha "$expanded/route.yaml") -or
-        !(Select-String -LiteralPath "$expanded/route.yaml" -SimpleMatch "generic_tools")) {
+        !(Select-String -LiteralPath "$expanded/route.yaml" -SimpleMatch "__PUBLIC_JWKS__")) {
         throw 'Unexpected projection, SDK contract or gateway route delta'
     }
     $directNames = @((Get-Content "$expanded/delegation.json" -Raw | ConvertFrom-Json).direct.tool)
@@ -235,8 +253,8 @@ try {
         if ($config.data.'nginx.conf' -notmatch 'resolver 10\.43\.0\.10 valid=10s' -or
             $config.data.'nginx.conf' -notmatch 'proxy_connect_timeout 3s;' -or
             $config.data.'nginx.conf' -notmatch 'proxy_next_upstream off;' -or
-            $config.data.'locations.conf' -notmatch 'delegation\.offline\.svc\.cluster\.local:8080 resolve' -or
-            ($config.data.'locations.conf' -match 'orchid\.offline\.svc\.cluster\.local:8443 resolve') -ne $active) {
+            $config.data.'locations.conf' -notmatch 'location = /mcp \{ proxy_pass http://127\.0\.0\.1:1975;' -or
+            $config.data.'locations.conf' -match 'orchid|iris') {
             throw 'Incomplete DNS configuration'
         }
         if ($active) {
@@ -308,6 +326,27 @@ try {
                     $emptyPlan.runtime.batches.resources.items.metadata.name -contains 'workload-identity') {
                     throw 'Shared platform requires a business workload'
                 }
+                $unregistered=$baseOnly.Clone()
+                $unregistered.directory="$work/noPeers/r1"
+                $unregistered.registry="$work/noPeers.json"
+                $unregistered.registrySha256=Get-Sha $unregistered.registry
+                $unregistered | ConvertTo-Json -Depth 12 | Set-Content $file
+                $noPeers=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
+                if (($noPeers.runtime | ConvertTo-Json -Depth 80) -match 'iris|orchid') { throw 'Unexpected reserved backend' }
+                $joining=$external.Clone()
+                $joining.directory="$work/join/r2"
+                $joining.registry="$work/join.json"
+                $joining.registrySha256=Get-Sha $joining.registry
+                $joining.previous=@{directory=$unregistered.directory;manifestSha256=(Get-Sha "$($unregistered.directory)/manifest.json")}
+                $joining | ConvertTo-Json -Depth 12 | Set-Content $file
+                $newPeers=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
+                $platformBefore=($noPeers.runtime.batches | Where-Object name -eq platform).resources.items
+                $platformAfter=($newPeers.runtime.batches | Where-Object name -eq platform).resources.items
+                if (($newPeers.inPlace.added -join ',') -cne 'iris,orchid' -or
+                    ($platformBefore | ConvertTo-Json -Depth 80 -Compress) -cne ($platformAfter | ConvertTo-Json -Depth 80 -Compress)) {
+                    throw 'New registry requires platform rollout'
+                }
+                Write-Output 'PASS S4 new business names absent from original registry, zero platform changes'
                 $hot=$baseOnly.Clone()
                 $hot.directory=$limited
                 $hot.revision=4
@@ -368,10 +407,27 @@ try {
                     $after = $next[0].spec.template | ConvertTo-Json -Depth 80 -Compress
                     if ($before -cne $after) { $name }
                 }
-                if ($rolls | Where-Object { $_ -notin 'generic','delegation','gateway' }) {
-                    throw "Registration unexpectedly changes unrelated Pod templates: $rolls"
+                if ($rolls -or ($split.inPlace.added -join ',') -cne 'iris,orchid' -or
+                    ($split.inPlace.targets.PSObject.Properties.Name | Sort-Object) -join ',' -cne 'delegation,gateway,generic,iris,orchid' -or
+                    ($actual.gateway.containers[0].env | Where-Object name -eq MCP_RUNTIME).value -cne 'gateway' -or
+                    $actual.generic.volumes.secret.secretName -notcontains 'catalog-audit-verifiers' -or
+                    $actual.delegation.volumes.secret.secretName -notcontains 'catalog-workload-verifiers' -or
+                    ($shared | ConvertTo-Json -Depth 80) -match 'orchid-proof|iris-proof|ORCHID_WORKLOAD_KEY|IRIS_WORKLOAD_KEY') {
+                    throw "Business admission changed a shared Pod template or failed to bind the new backend: $rolls"
                 }
-                Write-Output "S0/S4 offline registration: unchanged existing images, changed Pod templates: $($rolls -join ',')"
+                Write-Output 'PASS S4 business admission changes zero shared templates and binds both new workloads'
+                $retire=$baseOnly.Clone()
+                $retire.directory="$work/newService/r3"
+                $retire.revision=3
+                $retire.previous=@{directory=$directory;manifestSha256=(Get-Sha "$directory/manifest.json")}
+                $retire | ConvertTo-Json -Depth 12 | Set-Content $file
+                $retired=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
+                if (($retired.inPlace.removed -join ',') -cne 'iris,orchid' -or
+                    ($retired.inPlace.targets | ConvertTo-Json -Depth 12) -cne ($changed.inPlace.targets | ConvertTo-Json -Depth 12)) {
+                    throw 'Retirement changed shared templates'
+                }
+                $external | ConvertTo-Json -Depth 12 | Set-Content $file
+                Write-Output 'PASS S4 withdrawal retains every shared template'
                 $identity=($objects | Where-Object { $_.metadata.name -eq 'workload-identity' }).data
                 $locations=($objects | Where-Object { $_.metadata.name -eq 'entry-nginx' }).data.'locations.conf'
                 $generic=$actual.generic.containers | Where-Object name -eq generic

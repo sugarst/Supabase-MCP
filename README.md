@@ -18,7 +18,7 @@
 - **Entry、Delegation 和 MCP 网关** 分别负责公开入口、身份与授权校验、按已批准的目录聚合工具。
 - **OpenTelemetry** 作为可选的观测能力，按需启用。
 
-业务团队用[现有 SDK 和模板](templates/README.md)在独立仓开发，可以使用任意 AI 编程工具。按[独立发布流程](deploy/k3s/overlays/README.md)更新已登记业务规则时，只替换目标 Deployment 中的业务镜像。新增工具、改变权限或数据投影须先通过目录审批。客户端始终使用原来的 `/mcp`。
+业务团队用[现有 SDK 和模板](templates/README.md)在独立仓开发，可以使用任意 AI 编程工具。按[独立发布流程](deploy/k3s/overlays/README.md)更新已登记业务规则时，只替换目标 Deployment 中的业务镜像。新增工具、改变权限或数据投影须先通过目录审批。首次升级网关后，新业务按批准目录动态加入，网关和 Generic 分开部署，新增后端无需修改共享 Pod 模板。客户端始终使用原来的 `/mcp`。
 
 例如，订单 MCP 调用 Generic MCP 查询订单，再核对金额和状态。日后若要检查发货条件，可以在同一个订单 MCP 中新增工具，为它单独登记权限和数据依赖。订单和库存均为独立示例，空平台没有业务工具。Generic MCP 基于 .NET 10，默认只读，通过表白名单和用户身份限制访问。
 
@@ -66,7 +66,7 @@ Generic 和 Order 默认均为 `Telemetry__Enabled=false`，不注册 OTLP 追�
 
 1. 取得当前 SDK 快照，按[技术方案](docs/Generic-MCP-全新架构与历史兼容清理技术方案.md)准备登记文件和独立审批摘要。执行 `dotnet run --project tools/GenericMcp.Catalog -c Release -- compile REGISTRY SHA256 EVIDENCE NEW_DIR`。
 2. 按[动态目录方案](docs/通用MCP能力沉淀与业务SDK、工程模板及独立发布架构收敛技术方案.md)登记列类型、过滤列、导出列和各业务来源的返回列。新表可省略资源的 `snapshot`，业务契约仍需 SDK 证据。使用同一个 Host 运行 `dotnet GenericMcp.Host.dll --verify-projection <候选目录>/generic.json <批准的文件SHA256>`，同时校验同目录下的委托映射。独立核验完整清单和数据库结构。
-3. 使用同一份登记文件、快照及镜像锁运行 `plan`。出现 `inPlace` 计划时按[原地更新步骤](deploy/k3s/overlays/README.md)只预置 `catalog-live`，核验各副本确认后推进数据库活动版本。逐版本核对前序清单摘要、工作负载、工具和桌面权限。撤出业务时，保留仍获批的通用读取，排空后再清理对应审计登记。参见[登记与撤出回归](tests/architecture/Test-Projection.ps1)。
+3. 使用同一份登记文件、快照及镜像锁运行 `plan`。出现 `inPlace` 计划时按[原地更新步骤](deploy/k3s/overlays/README.md)预置 `catalog-live`。新增业务时还要单独交付目标服务、网络和身份配置，并更新按角色隔离的证明验证值。核验各副本确认后推进数据库活动版本。逐版本核对前序清单摘要、工作负载、工具和桌面权限。撤出业务时，保留仍获批的通用读取，排空后再清理对应审计登记。参见[登记与撤出回归](tests/architecture/Test-Projection.ps1)。
 4. 运行 [CI](.github/workflows/ci.yml) 的离线回归。数据库、集群和桌面端的真实验收须另行记录。
 
 ## 本地文档站

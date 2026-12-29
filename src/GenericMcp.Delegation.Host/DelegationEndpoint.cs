@@ -62,7 +62,7 @@ internal static class DelegationEndpoint
             Guid? reservedSession = null;
             try
             {
-                if (!redeem && cfg.Native && cfg.Rules.Length > 0 && req.Method == "GET" &&
+                if (!redeem && cfg.Native && req.Method == "GET" &&
                     req.Path == "/internal/workload/jwks" && !req.QueryString.HasValue)
                 {
                     await res.WriteAsJsonAsync(app.Services.GetRequiredService<WorkloadTokens>().Jwks, ct);
@@ -274,8 +274,8 @@ internal static class DelegationEndpoint
                 {
                     if (!response.IsSuccessStatusCode) return;
                     var filtered = await CatalogResponse.Filter(response.Content, body, decision!, ct);
-                    await CheckVersion();
                     if (recheck != null) await recheck(false, ct);
+                    await CheckVersion();
                     res.Headers.CacheControl = "no-store";
                     await res.Body.WriteAsync(filtered, ct);
                     return;

@@ -77,6 +77,8 @@ internal static class McpEndpoints
                             await access.CheckCurrentAsync(token);
                             return text;
                         }, ct);
+                        // Audit delivery may have awaited I/O across an activation or revocation.
+                        await access.CheckCurrentAsync(ct);
                         return new CallToolResult { Content = [new TextContentBlock { Text = body }] };
                     }
                     catch (Exception) when (!ct.IsCancellationRequested)
@@ -103,7 +105,7 @@ internal static class McpEndpoints
                 var services = context.Services!;
                 var principal = await services.GetRequiredService<ICurrentPrincipalAccessor>().GetRequiredAsync(ct);
                 var guard = services.GetRequiredService<ToolGuard>();
-                return await guard.RunAsync("tools/list", principal, rateLimited: true, async innerCt =>
+                var page = await guard.RunAsync("tools/list", principal, rateLimited: true, async innerCt =>
                 {
                     var result = await next(context, innerCt);
                     var access = services.GetRequiredService<CatalogAuthorization>();
@@ -116,6 +118,9 @@ internal static class McpEndpoints
                     if (catalog.Runtime != null) await access.CheckCurrentAsync(innerCt);
                     return result;
                 }, ct);
+                if (services.GetRequiredService<ToolCatalog>().Runtime != null)
+                    await services.GetRequiredService<CatalogAuthorization>().CheckCurrentAsync(ct);
+                return page;
             }));
     }
 

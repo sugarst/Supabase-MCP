@@ -110,6 +110,8 @@ internal sealed class GatewayTokens : IDisposable
         // The internal router authorizes exact local names on every request, including discovery.
         var generic = policy.Direct.Where(d => decision?.Tools.Contains(d.Tool) == true && d.Scopes.All(user.Has))
             .Select(d => d.Tool["generic__".Length..]).Order(StringComparer.Ordinal).ToArray();
+        var business = policy.Rules.Where(r => decision?.Tools.Contains(r.Tool) == true && r.Allows(user))
+            .Select(r => r.Tool).Order(StringComparer.Ordinal).ToArray();
         var scopes = policy.Direct.Where(d => decision?.Tools.Contains(d.Tool) == true).SelectMany(d => d.Scopes)
             .Concat(policy.Rules.Where(r => decision?.Tools.Contains(r.Tool) == true && r.Allows(user)).Select(r => r.Scope))
             .Prepend(policy.EntryScope).Where(user.Has).Distinct(StringComparer.Ordinal);
@@ -122,7 +124,9 @@ internal sealed class GatewayTokens : IDisposable
             Claims = new Dictionary<string, object> {
                 ["sub"] = user.Subject, ["scope"] = string.Join(' ', scopes),
                 ["pilot"] = user.Pilot ? "enabled" : "disabled",
-                ["generic_tools"] = generic
+                ["generic_tools"] = generic, ["business_tools"] = business,
+                ["catalog_policy"] = settings.ActiveDigest!, ["catalog_projection"] = settings.MountedProjection ?? "",
+                ["catalog_revision"] = policy.Revision, ["catalog_epoch"] = decision?.Epoch ?? 0
             }
         });
     }

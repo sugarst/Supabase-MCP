@@ -9,6 +9,12 @@ using GenericMcp.Host;
 using GenericMcp.Tools;
 using GenericMcp;
 
+if (Environment.GetEnvironmentVariable("MCP_RUNTIME") == "gateway")
+{
+    await GenericMcp.Gateway.Aggregation.RunAsync(args);
+    return;
+}
+
 if (args.FirstOrDefault() == "--verify-projection")
 {
     try

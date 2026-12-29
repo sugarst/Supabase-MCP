@@ -163,7 +163,7 @@ internal sealed class ClusterTarget(JsonObject lab,string config,LabCommand kube
                 {
                     var route=resource.Obj("data").Text("route.yaml");
                     var keys=lab.Obj("publicJwks");
-                    resource.Obj("data")["route.yaml"]=route.Replace("__INTERNAL_PUBLIC_KEYS__",Encode(keys).Replace("'","''"));
+                    resource.Obj("data")["route.yaml"]=route.Replace("\"__INTERNAL_PUBLIC_KEYS__\"",Encode(keys));
                 }
                 await Apply(ns,resource,stop);
                 break;
