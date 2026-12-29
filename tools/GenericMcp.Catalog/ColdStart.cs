@@ -129,8 +129,14 @@ internal sealed partial class ColdStart
         if (app is "api" or "entry")
             Map(app+"-nginx", new Dictionary<string,string> {
                 ["nginx.conf"]=Bind(Source("deploy/k3s/phase2/nginx.conf")), ["locations.conf"]=Bind(app=="entry" ? EntryConfig() : Source(path+".conf")) });
-        Add("apps/v1", "Deployment", app, new { replicas=1, strategy=new { type="Recreate" },
+        var deployment = ObjOf(new { replicas=1, strategy=new { type="Recreate" },
             selector=new { matchLabels=labels }, template=new { metadata=new { labels }, spec=pod } });
+        if (app == "docs")
+        {
+            deployment["minReadySeconds"] = 5;
+            deployment["strategy"] = ObjOf(new { type="RollingUpdate", rollingUpdate=new { maxSurge=1, maxUnavailable=0 } });
+        }
+        Add("apps/v1", "Deployment", app, deployment);
         static object Port(int port, int target) => new { name="tcp-"+port, port, targetPort=target };
         object[] ports = app switch
         {
@@ -193,6 +199,33 @@ internal sealed partial class ColdStart
         }));
     }
 
+    // Delivery compares unbound shared Deployment specs before binding either layout.
+    // Add the admin listener only to a sidecar that will actually run.
+    internal static void BindPostgrestReadiness(JsonObject rest)
+    {
+        Require(rest.Text("name") == "postgrest" &&
+            !rest.Items("env").Any(e => e.Text("name").StartsWith("PGRST_ADMIN_SERVER_", StringComparison.Ordinal)),
+            "unexpected PostgREST admin configuration");
+        var env = rest["env"]!.AsArray();
+        env.Add(ObjOf(new {name="PGRST_ADMIN_SERVER_HOST",value="127.0.0.1"}));
+        env.Add(ObjOf(new {name="PGRST_ADMIN_SERVER_PORT",value="3001"}));
+    }
+
+    private void BindLabPostgrest(JsonObject pod, JsonObject rest)
+    {
+        // Construct the only allowed platform init container after rejecting supplied ones.
+        // Both libpq clients use the same login. Never put the password in a URI or argv.
+        Require(external == null && !pod.ContainsKey("initContainers"), "unexpected PostgREST sidecar");
+        BindPostgrestReadiness(rest);
+        var wait = Catalog.Documents(Source("deploy/k3s/infrastructure/postgrest-wait.yaml")).Single()!.AsObject();
+        wait["image"] = images.Text("psql");
+        pod["initContainers"] = new JsonArray(wait.DeepClone());
+        pod["volumes"]!.AsArray().Add(ObjOf(new {name="ca",configMap=new {name="identity-db-ca"}}));
+        rest["volumeMounts"] = wait["volumeMounts"]!.DeepClone();
+        var env = rest["env"]!.AsArray();
+        env.Add(ObjOf(new {name="PGRST_DB_URI",value="postgresql://db:5432/postgres?sslmode=verify-full&sslrootcert=/db/ca.crt"}));
+    }
+
     private void BindPod(JsonObject workload,string[] business)
     {
         var app = workload.Obj("metadata").Text("name");
@@ -219,8 +252,8 @@ internal sealed partial class ColdStart
                 container.Obj("securityContext")["runAsUser"]=1654;
                 if (key=="postgrest")
                 {
-                    pod["volumes"]!.AsArray().Add(ObjOf(new {name="ca",configMap=new {name="identity-db-ca"}}));
-                    container["volumeMounts"]=new JsonArray(ObjOf(new {name="ca",mountPath="/db",readOnly=true}));
+                    Require(app == "generic", "unexpected PostgREST workload");
+                    BindLabPostgrest(pod, container);
                 }
             }
         }

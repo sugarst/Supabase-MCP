@@ -30,6 +30,9 @@ const deployment = pages.get(route('deploy/k3s/overlays/README.md'));
 assert(auth.includes('SUPABASE_ISSUER') && auth.includes('KEYCLOAK_BACKCHANNEL'));
 assert(deployment.includes('foundations') && deployment.includes('IsolatedLab') && deployment.includes('mcp_gateway'));
 assert(deployment.includes('business-') && deployment.includes('runtimeSha256') && deployment.includes('reconcile'));
+assert(deployment.includes('wait-db') && deployment.includes('PGUSER') && deployment.includes('127.0.0.1:3001/ready'));
+const coldStart = pages.get(route('docs/Generic-MCP-数据库连接与K3s冷启动治理技术方案.md'));
+assert(coldStart.includes('RollingUpdate') && coldStart.includes('IsolatedLab') && coldStart.includes('data:image/svg+xml'));
 assert(pages.get(route('docs/Generic-MCP-专项介绍.md')).includes('supabase-mcp-unified.neoncompass6.chatgpt.site'));
 
 const oauth = pages.get(route('docs/MCP-统一认证-M4-OAuth自动发现与客户端接入.md'));

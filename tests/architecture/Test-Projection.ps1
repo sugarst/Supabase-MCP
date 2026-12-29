@@ -22,6 +22,48 @@ function Assert-Rejected([scriptblock]$Action) {
     try { & $Action } catch { return }
     throw 'Unexpected projection acceptance'
 }
+function Assert-StartupLayout($Objects, [bool]$IsLab) {
+    $deployments=@($Objects | Where-Object kind -eq Deployment)
+    $docs=($deployments | Where-Object { $_.metadata.name -eq 'docs' }).spec
+    $ready=$docs.template.spec.containers[0].readinessProbe
+    if ($docs.replicas -ne 1 -or $docs.minReadySeconds -ne 5 -or $docs.strategy.type -cne 'RollingUpdate' -or
+        $docs.strategy.rollingUpdate.maxUnavailable -ne 0 -or $docs.strategy.rollingUpdate.maxSurge -ne 1 -or
+        $ready.initialDelaySeconds -ne 3 -or $ready.httpGet.path -cne '/docs/' -or $ready.httpGet.port -ne 8080) {
+        throw 'Docs must keep the previous replica until the new homepage is available'
+    }
+    $initializers=@($deployments | Where-Object { $_.spec.template.spec.initContainers })
+    $generic=($deployments | Where-Object { $_.metadata.name -eq 'generic' }).spec.template.spec
+    $rest=$generic.containers | Where-Object name -eq postgrest
+    $mode=($generic.containers | Where-Object name -eq generic).env | Where-Object name -eq Supabase__UsePostgrestSidecar
+    if (!$IsLab) {
+        if ($initializers.Count -or $rest -or $mode.value -cne 'false') { throw 'External foundation owns PostgREST' }
+        return
+    }
+    $wait=$generic.initContainers[0]
+    $settings=@{}
+    foreach ($e in $wait.env) { $settings[$e.name]=$e.value }
+    $login=@($wait.env | Where-Object valueFrom)
+    if (($initializers.metadata.name | Sort-Object) -join ',' -cne 'api,generic' -or
+        $generic.initContainers.Count -ne 1 -or $wait.name -cne 'wait-db' -or $wait.image -cne $references.psql -or
+        $wait.securityContext.runAsUser -ne 1654 -or $wait.securityContext.allowPrivilegeEscalation -ne $false -or
+        $wait.securityContext.capabilities.drop -notcontains 'ALL' -or $wait.envFrom -or
+        ($login.name -join ',') -cne 'PGUSER,PGPASSWORD' -or
+        ($login.valueFrom.secretKeyRef.name -join ',') -cne 'rest-env,rest-env' -or
+        ($login.valueFrom.secretKeyRef.key -join ',') -cne 'PGUSER,PGPASSWORD' -or
+        $settings.PGHOST -cne 'db' -or $settings.PGPORT -ne '5432' -or $settings.PGDATABASE -cne 'postgres' -or
+        $settings.PGSSLMODE -cne 'verify-full' -or $settings.PGSSLROOTCERT -cne '/db/ca.crt' -or
+        $settings.PGCONNECT_TIMEOUT -ne '3' -or $wait.volumeMounts.Count -ne 1 -or
+        !$wait.volumeMounts[0].readOnly -or $wait.volumeMounts[0].mountPath -cne '/db' -or
+        $wait.command[2] -notmatch 'timeout -k 2 60' -or $wait.command[2] -notmatch 'SELECT 1' -or
+        $wait.command[2] -notmatch 'sleep 1' -or $mode.value -cne 'true' -or
+        ($rest.env | Where-Object name -eq PGRST_DB_URI).value -cne 'postgresql://db:5432/postgres?sslmode=verify-full&sslrootcert=/db/ca.crt' -or
+        ($rest.env | Where-Object name -eq PGRST_ADMIN_SERVER_HOST).value -cne '127.0.0.1' -or
+        ($rest.env | Where-Object name -eq PGRST_ADMIN_SERVER_PORT).value -cne '3001' -or
+        ($Objects | Where-Object kind -eq Service).spec.ports.targetPort -contains 3001 -or
+        ($deployments | Where-Object { $_.metadata.name -in 'db','api','kc','entry' -and $_.spec.strategy.type -ne 'Recreate' })) {
+        throw 'Incorrect isolated PostgREST startup boundary'
+    }
+}
 function Test-CatalogLedger($Before,$Next,$OldRequest,$NewRequest,$Mode) {
     # Only a clean checkout can exercise a bound release. Never override plan.dirty.
     if ($Next.dirty) { Write-Output "SKIP $Mode release approval requires a clean checkout"; return }
@@ -388,6 +430,9 @@ try {
         $request | ConvertTo-Json -Depth 5 | Set-Content "$work/request.json"
         $plan=dotnet $compiler plan "$work/request.json" | ConvertFrom-Json
         if (!$plan.planSha256 -or $plan.registrySha256 -cne $registryDigest) { throw 'Unbound registered plan' }
+        if (Select-String -LiteralPath "$directory/generic.yaml" -Quiet -Pattern 'PGRST_ADMIN_SERVER_|initContainers:|wait-db') {
+            throw 'Lab-only startup settings must not change the shared catalog candidate'
+        }
         # Bind the same registered candidate to an isolated environment, without contacting Kubernetes.
         $references=@{}
         foreach ($pair in $plan.images.PSObject.Properties) {
@@ -403,6 +448,7 @@ try {
         $bound | ConvertTo-Json -Depth 8 | Set-Content $file
         $delivery=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
         $steps=$delivery.runtime.batches
+        Assert-StartupLayout $steps.resources.items $true
         if (($steps.name -join ',') -cne 'network,prerequisites,database,identity,internal-entry,platform,maintenance,public-entry' -or
             $delivery.planSha256 -eq $plan.planSha256 -or
             ($steps.resources.items | Where-Object {$_.kind -eq 'Secret' -or $_.metadata.namespace -ne 'offline'})) {
@@ -446,7 +492,7 @@ try {
             $keyPeers=$entry.spec.ingress | Where-Object {$_.ports.port -contains 8445}
             if (($issuerPeers.from.podSelector.matchLabels.app -join ',') -ne 'delegation' -or
                 ($keyPeers.from.podSelector.matchLabels.app | Sort-Object) -join ',' -ne 'iris,orchid' -or
-                $pods.orchid.initContainers -or $pods.generic.initContainers -or
+                $pods.orchid.initContainers -or
                 $pods.api.initContainers.Count -ne 1 -or $pods.db.containers[0].image -ne $references.db -or
                 $pods.api.initContainers[0].env.valueFrom.secretKeyRef.key -notcontains 'DB_PASSWORD' -or
                 $pods.kc.containers[0].startupProbe.httpGet.port -ne 9000 -or
@@ -463,6 +509,7 @@ try {
             $native | ConvertTo-Json -Depth 8 | Set-Content $file
             $light=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
             $objects=$light.runtime.batches.resources.items
+            Assert-StartupLayout $objects $true
             $entryConfig=$objects | Where-Object { $_.metadata.name -eq 'entry-nginx' }
             $envConfig=$objects | Where-Object { $_.metadata.name -like 'delegation-settings-*' }
             if ($envConfig.data.AUTH_MODE -cne 'Supabase' -or
@@ -558,6 +605,7 @@ try {
                 $external | ConvertTo-Json -Depth 12 | Set-Content $file
                 $split=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
                 $objects=$split.runtime.batches.resources.items
+                Assert-StartupLayout $objects $false
                 $all=$objects | ConvertTo-Json -Depth 80
                 if (($split.runtime.batches.name -join ',') -cne 'network,prerequisites,internal-entry,platform,business-iris,business-orchid,maintenance,public-entry' -or
                     !$split.runtime.preflight.requiredBeforeApply -or $split.planSha256 -eq $delivery.planSha256 -or

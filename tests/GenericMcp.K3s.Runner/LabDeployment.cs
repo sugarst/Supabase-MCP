@@ -65,6 +65,7 @@ internal static class LabDeployment
                         container["image"]=replacement;
                         container["imagePullPolicy"]="IfNotPresent";
                         container.Obj("securityContext")["runAsUser"]=1654;
+                        if (key=="postgrest") ColdStart.BindPostgrestReadiness(container);
                         if (!managed) continue;
                         if (key=="delegation")
                         {

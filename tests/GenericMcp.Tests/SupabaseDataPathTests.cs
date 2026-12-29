@@ -4,12 +4,69 @@ using System.Text.Json;
 using GenericMcp.Core;
 using GenericMcp.Host;
 using GenericMcp.Tools.Generated.Models;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace GenericMcp.Tests;
 
 public sealed class SupabaseDataPathTests
 {
+    [Theory]
+    [InlineData(false, "/healthz", 503, 200, 0)]
+    [InlineData(true, "/mcp", 503, 200, 0)]
+    [InlineData(true, "/healthz", 200, 200, 1)]
+    [InlineData(true, "/healthz", 503, 503, 1)]
+    [InlineData(true, "/healthz", 302, 503, 1)]
+    [InlineData(true, "/healthz", -1, 503, 1)]
+    [InlineData(true, "/healthz", -2, 503, 1)]
+    public async Task OnlyLocalReadinessRequiresAHealthySidecar(bool sidecar, string path, int status,
+        int expected, int calls)
+    {
+        using var probe = new ReadyHandler(status);
+        await using var services = new ServiceCollection().AddSingleton<IHttpClientFactory>(probe).BuildServiceProvider();
+        var app = new ApplicationBuilder(services);
+        app.UsePostgrestReadiness(sidecar);
+        app.Run(ctx =>
+        {
+            ctx.Response.Headers["X-Catalog-Test"] = "active";
+            return Task.CompletedTask;
+        });
+        var context = new DefaultHttpContext { RequestAborted = TestContext.Current.CancellationToken };
+        context.Request.Path = path;
+        context.Request.Headers.Authorization = "Bearer test";
+        await app.Build()(context);
+        Assert.Equal(expected, context.Response.StatusCode);
+        Assert.Equal(expected == 200, context.Response.Headers.ContainsKey("X-Catalog-Test"));
+        Assert.Equal(calls, probe.Calls);
+    }
+
+    private sealed class ReadyHandler(int status) : HttpMessageHandler, IHttpClientFactory
+    {
+        internal int Calls { get; private set; }
+
+        public HttpClient CreateClient(string name)
+        {
+            Assert.Equal(PostgrestReadiness.ClientName, name);
+            return new HttpClient(this, disposeHandler: false);
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Calls++;
+            Assert.Equal(HttpMethod.Head, request.Method);
+            Assert.Equal("http://127.0.0.1:3001/ready", request.RequestUri!.AbsoluteUri);
+            Assert.Empty(request.Headers);
+            return status switch
+            {
+                -1 => throw new HttpRequestException(),
+                -2 => throw new TaskCanceledException(),
+                _ => Task.FromResult(new HttpResponseMessage((HttpStatusCode)status))
+            };
+        }
+    }
+
     [Fact]
     public async Task InsertUsesDatabaseDefaultsAndPatchOmitsUnspecifiedColumns()
     {

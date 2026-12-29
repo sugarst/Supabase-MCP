@@ -122,7 +122,14 @@ builder.Services.AddHttpClient<SnapshotReader>("published-read", client =>
 }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
     .RemoveAllLoggers();
 builder.Services.AddRuntimeCatalog(features);
+if (supabase.UsePostgrestSidecar)
+    builder.Services.AddHttpClient(PostgrestReadiness.ClientName, client => client.Timeout = TimeSpan.FromSeconds(1))
+        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        {
+            AllowAutoRedirect = false, UseCookies = false, UseProxy = false
+        }).RemoveAllLoggers();
 var app = builder.Build();
+app.UsePostgrestReadiness(supabase.UsePostgrestSidecar);
 app.UseRuntimeCatalog(features, database.ReadOnlyConnectionString);
 app.UseCapabilities();
 var audit = app.Services.GetRequiredService<IAuditSink>();

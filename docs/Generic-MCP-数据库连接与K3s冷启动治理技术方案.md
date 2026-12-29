@@ -152,13 +152,27 @@ Kubernetes 的 [启动、就绪和存活检查](https://kubernetes.io/docs/conce
 | PostgreSQL | 用本地 `pg_isready` 判断进程启动和就绪，给卷挂载及恢复留时间。来自 API Pod 的真实 TLS 查询另行验证。避免在恢复期间用激进 liveness 反复重启数据库 |
 | Supabase Auth service / API | Supabase Auth service 只监听回环地址。API 边车以 `8098/live` 检查自身启动，以 `8099/ready` 转发到 `127.0.0.1:9999/health`，另验签发和 JWKS |
 | Keycloak | 按[健康检查说明](https://www.keycloak.org/observability/health)启用管理 HTTP 9000 的 `/health/started`、`/health/ready` 和 `/health/live`，不创建对外 Service 端口。为首次导入和启动配置独立预算，OIDC 发现、签名密钥及事件读取作为发布门槛 |
-| Entry / Docs | 以本地 NGINX 的独立轻量路径和静态首页判断服务可用。内部身份代理先就绪，不以所有上游可用作为 Entry Pod 加入 Service 的前提 |
-| Generic / Order | 保留边车 `8099/ready` 对本地宿主的检查。Generic 的 `/healthz` 返回配置和能力摘要，不能证明实际查询、审计和投影一致性。发布时另测业务调用 |
-| Gateway | 保留本地路由进程监听检查。`401/405` 映射为就绪只证明监听正常，转发能力需通过真实初始化和工具调用验证 |
+| Entry | 检查本地 NGINX。内部身份代理先就绪，不以所有上游可用作为 Entry Pod 加入 Service 的前提 |
+| Docs | 两种布局均在容器启动 3 秒后开始检查 `8080/docs/`。每 5 秒检查一次，超时 3 秒，连续 3 次失败判定未就绪。滚动更新保留旧副本直至新副本连续就绪 5 秒 |
+| Generic / Order | 保留边车 `8099/ready` 对各自宿主的检查。Generic 启用本地 PostgREST 时先检查其连接池和结构缓存，再检查批准目录、激活版本与验证文件。独立底座跳过本机 PostgREST 检查。发布时另测真实查询、审计和业务调用 |
+| Gateway | Edge 将 `8099/ready` 转发给内部网关 `1975/ready`，成功返回 204 及路由摘要和目录确认信息。转发能力需通过真实初始化和工具调用验证 |
 | Delegation | 保留 `8081/healthz` 的身份守卫和密钥检查，仅用于就绪。存活检查不得依赖远程身份、数据库或下游业务服务 |
 | 清理 CronJob | 按 Job 成功结束、耗时、失败次数和并发策略检查，不要求成功退出的 Pod 持续 Ready |
 
 对于没有可独立判断进程卡死的端点，先保留进程退出后的原生恢复机制，避免用外部依赖做 liveness。初始建议为就绪检查每 5 秒一次，超时 3 秒，连续 3 次失败移出流量。对慢启动服务单独测量初始化耗时并设预算。服务端口只向必要调用方开放，检查接口不得泄露连接配置和身份数据。
+
+### 4.4 Docs 与 PostgREST 启动时序
+
+数据库长期就绪只能证明已有实例可用。新 Pod 获取地址后，网络允许规则可能稍后生效。已观察到新 PostgREST 进程第一次连接被拒，约一秒后成功。仅凭客户端日志无法确定是哪条网络规则导致。Docs 的首次探测也可能早于 NGINX 监听。下面的改造分别处理两种时序。
+
+| 阶段 | 适用条件与实现 | 验收要求 |
+|---|---|---|
+| P0 文档 | 两种布局。仅 Docs 使用单副本 RollingUpdate，`maxSurge=1`、`maxUnavailable=0`，预留额外一个 Pod 的资源。其他基础组件保持原策略 | 三轮更新连续访问首页及静态资源，检查旧副本保留至新副本稳定，正常启动无探针告警和重启 |
+| P1 本地数据库等待 | 仅 IsolatedLab。使用 [wait-db 模板](../deploy/k3s/infrastructure/postgrest-wait.yaml)和锁定的 psql 镜像，在新 Generic Pod 里以同一受限 PostgREST 登录完成 TLS 查询 | 连接暂时不可达时先等待，不启动正式容器。错误 CA、登录或权限直接失败，不输出连接资料。正常启动时 PostgREST 无初始连接重试 |
+| P2 就绪检查 | 仅当 `Supabase__UsePostgrestSidecar=true` 时检查回环管理端点 `127.0.0.1:3001/ready`。专用客户端使用 HEAD、1 秒超时，不带用户令牌、不跟随重定向 | 只有 200 才继续目录检查。异常、超时及其他状态返回 503。恢复后再返回原有确认头。存活检查独立，不对外映射管理端口 |
+| P3 模式边界 | 常规部署继续复用已就绪的 Supabase，按需接入 Keycloak。两种登录模式均通过唯一 `/mcp` 入口和内部网关聚合业务 | 离线投影覆盖两种认证与两种布局。常规部署无 PostgREST 容器、等待容器或 rest-env 依赖。单独更新业务镜像不改变平台和底座 |
+
+检查等待容器的执行记录与边车日志时应分开统计。前置查询确认的是当时的连接能力，后续网络波动仍由 PostgREST 原生恢复机制处理。等待、探针延迟和滚动策略均不能保证任意负载下永无瞬态告警。上述现场验收需要实际发布后单独记录。
 
 ## 5. 声明式部署与启动顺序
 
@@ -176,11 +190,11 @@ Kubernetes 的 [启动、就绪和存活检查](https://kubernetes.io/docs/conce
 | `deploy/k3s/overlays/` | 说明环境名称、域名、DNS、镜像摘要和 Secret 引用。存储类固定为 local-path，资源预算在模板中维护。凭据、证书私钥、真实账号及临时验收数据不进入仓库 |
 | 现有部署程序和验收流程 | 现有目录编译器的 [ColdStart.cs](../tools/GenericMcp.Catalog/ColdStart.cs) 生成八批 List、放行条件和截止时间。应用、等待、核对目标和证据采集由外部受控发布作业负责。对共享底座和独立空库分别做目标校验，不根据现有资源猜测部署模式 |
 
-现有 [LabDeployment.cs](../tests/GenericMcp.K3s.Runner/LabDeployment.cs) 和 [ClusterTarget.cs](../tests/GenericMcp.K3s.Runner/ClusterTarget.cs) 会拒绝带 `initContainers` 的受控 Deployment。保留实验运行器的这一限制。实验文件新增经审批的 `dns` 与 `clusterDomain`，应用业务模板时按该轮命名空间绑定。独立环境直接从受控的 API 模板产生唯一 `wait-db`，不允许通过运行参数注入初始化代码。
+现有 [LabDeployment.cs](../tests/GenericMcp.K3s.Runner/LabDeployment.cs) 和 [ClusterTarget.cs](../tests/GenericMcp.K3s.Runner/ClusterTarget.cs) 继续拒绝实验清单中的 `initContainers`。Catalog 在 IsolatedLab 单独为 API 与 Generic 各生成一个受控的 `wait-db`。两者使用各自的受限登录。配置前先核对[隔离验收 Secret 字段](../deploy/k3s/overlays/README.md)。业务服务没有数据库凭据，不允许通过运行参数注入初始化代码。
 
 目录编译和审批需覆盖实际部署结果。先明确可由环境替换的字段，在最终渲染后校验目标、上游地址、网络策略、证书名称、镜像和配置摘要。通过已有发布计划绑定候选，保留环境差异的可复核记录。重新生成目录时不得丢失 DNS 和等待配置。配置变化应触发相应 Pod 更新，禁止只热改线上 ConfigMap 后把本次差异遗留在集群中。
 
-### 5.2 首次部署的依赖关系
+### 5.2 IsolatedLab 首次部署的依赖关系
 
 ```mermaid
 flowchart TD
@@ -188,15 +202,18 @@ flowchart TD
     B --> C[PostgreSQL 就绪]
     C --> D[空库安装或已有库只读核验]
     D --> E[API 初始化检查与 Supabase Auth service]
-    D --> F[Keycloak]
-    D --> G[Docs]
-    F --> H[Entry 内部身份代理]
+    D --> F[可选 Keycloak]
+    D --> G[Docs 首页检查与滚动更新]
+    E --> H[Entry 内部代理]
+    F --> H
     E --> I[验证签发 公钥与事件读取]
     H --> I
     D --> J[准备审计登记与目录]
     I --> K[启动平台与业务工作负载]
     J --> K
-    K --> L[验证目录 身份 业务与审计]
+    K --> P[Generic Pod 内 wait-db 验证 TLS 查询]
+    P --> Q[本机 PostgREST 连接池和结构缓存就绪]
+    Q --> L[验证目录 身份 业务与审计]
     G --> M[入口切换]
     L --> O[清理任务首次成功]
     O --> M
