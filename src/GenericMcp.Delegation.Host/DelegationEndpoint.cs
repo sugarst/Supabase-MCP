@@ -68,20 +68,6 @@ internal static class DelegationEndpoint
                     await res.WriteAsJsonAsync(app.Services.GetRequiredService<WorkloadTokens>().Jwks, ct);
                     return;
                 }
-                if (!redeem && req.Method == "GET" && req.Path == "/healthz")
-                {
-                    await app.Services.GetRequiredService<IIdentityGuard>().CheckReady(ct);
-                    var vault = app.Services.GetRequiredService<Vault>();
-                    await app.Services.GetRequiredService<State>().Check("keys", new { ids = vault.KeyIds }, ct, 503);
-                    if (cfg.Personal)
-                    {
-                        var keys = app.Services.GetRequiredService<PersonalKeys>();
-                        await app.Services.GetRequiredService<State>().Check("pat_keys", new { ids = keys.Ids }, ct, 503);
-                        if (cfg.Portal) await app.Services.GetRequiredService<State>().Check("portal_keys", new { ids = vault.KeyIds }, ct, 503);
-                    }
-                    res.StatusCode = 204;
-                    return;
-                }
                 if (cfg.Discovery && !redeem && req.Path.Value == OAuthDiscovery.Path)
                 {
                     Require(req.Method == "GET", 405);

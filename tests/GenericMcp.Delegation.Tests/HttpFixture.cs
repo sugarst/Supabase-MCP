@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using GenericMcp.Delegation;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -18,7 +19,8 @@ namespace GenericMcp.Delegation.Tests;
 
 internal sealed class FixtureGuard : IIdentityGuard
 {
-    public Task CheckReady(CancellationToken ct) => Task.CompletedTask;
+    public Task InitializeAsync(Action<string> stage, CancellationToken ct) => Task.CompletedTask;
+    public Task CheckReady(Action<string> stage, CancellationToken ct) => Task.CompletedTask;
     public Task Check(Login login, CancellationToken ct) => Task.CompletedTask;
 }
 
@@ -44,10 +46,29 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     internal string Sid = "login";
     internal string Scope = "generic.read order.check generic.write";
     internal CatalogStatus? Status { get => store.Status; set => store.Status = value; }
+    internal string? FailedCheck { set => store.FailedCheck = value; }
+    internal Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage?>>? OnIdentity { get; set; }
     internal sealed class TestClock : TimeProvider
     {
         internal DateTimeOffset? Fixed;
         public override DateTimeOffset GetUtcNow() => Fixed ?? DateTimeOffset.UtcNow;
+        private readonly Channel<ITimer> intervals = Channel.CreateUnbounded<ITimer>();
+        internal bool ControlIntervals;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            if (!ControlIntervals || dueTime != TimeSpan.FromSeconds(15))
+                return base.CreateTimer(callback, state, dueTime, period);
+            var timer = base.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, period);
+            intervals.Writer.TryWrite(timer);
+            return timer;
+        }
+
+        internal async Task AdvanceInterval()
+        {
+            var timer = await intervals.Reader.ReadAsync(Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct);
+            timer.Change(TimeSpan.Zero, Timeout.InfiniteTimeSpan);
+            await intervals.Reader.WaitToReadAsync(Ct).AsTask().WaitAsync(TimeSpan.FromSeconds(5), Ct);
+        }
     }
     internal readonly TestClock Clock = new();
     internal int DataLifetime = 300;
@@ -162,28 +183,46 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
         if (native) builder.Services.AddSingleton<IIdentityGuard,SupabaseGuard>().AddSingleton<WorkloadTokens>()
             .AddSingleton<PersonalKeys>().AddSingleton<PersonalRuntime>().AddSingleton<PersonalManagement>()
             .AddSingleton<PersonalAuthorizations>().AddSingleton<DeveloperPortal>();
-        else builder.Services.AddSingleton<IIdentityGuard,FixtureGuard>();
+        else builder.Services.AddSingleton<IIdentityGuard,IdentityGuard>();
+        builder.Services.AddSingleton<VerifyCatalog>((headers, ct) =>
+        {
+            ct.ThrowIfCancellationRequested();
+            Rejected.Require(Status is { Epoch: > 0, Denied: not null }, 503);
+            if (headers != null) headers["X-Test-Catalog"] = "active";
+            return Task.CompletedTask;
+        });
+        builder.Services.AddDelegationReadiness();
         builder.Services.AddSingleton(cfg).AddSingleton<GatewayTokens>().AddSingleton<TimeProvider>(Clock)
             .AddSingleton(new Vault(cfg.Required("SEAL_KEY"))).AddSingleton<State>(store)
             .AddSingleton<IHttpClientFactory>(this).AddSingleton<Identity>().AddSingleton<ReleaseAuthorization>().AddSingleton<Delegation>();
         app = builder.Build();
+        app.UseDelegationReadiness();
         app.Run(DelegationEndpoint.Create(app));
     }
 
     internal static async Task<HttpFixture> Start(bool renew = true, string? mode = null,
-        string? policy = null, HttpFixture? previous = null, bool native = false)
+        string? policy = null, HttpFixture? previous = null, bool native = false, Action<HttpFixture>? configure = null)
     {
         var f = new HttpFixture(renew, mode, policy, previous, native);
+        configure?.Invoke(f);
+        // Materialize the fixture signing key before background JWKS discovery exports its public half.
+        var bearer = native ? f.NativeToken() : "alice";
         await f.app.StartAsync(Ct);
         f.Client = new HttpClient(new HttpClientHandler { UseProxy = false })
             { BaseAddress = new Uri(f.app.Urls.Single()), Timeout = TimeSpan.FromSeconds(10) };
-        f.Client.DefaultRequestHeaders.Authorization = new("Bearer", native ? f.NativeToken() : "alice");
+        f.Client.DefaultRequestHeaders.Authorization = new("Bearer", bearer);
+        if (configure == null)
+        {
+            using var ready = await f.Client.GetAsync("/healthz", Ct);
+            Assert.Equal(HttpStatusCode.NoContent, ready.StatusCode);
+        }
         return f;
     }
 
     public async ValueTask DisposeAsync()
     {
         Client.Dispose();
+        await app.StopAsync();
         await app.DisposeAsync();
         Dispose();
     }
@@ -194,8 +233,13 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     {
         static HttpResponseMessage Json(object value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };
         var now = Clock.GetUtcNow().ToUnixTimeSeconds();
+        if (OnIdentity != null && await OnIdentity(req, ct) is { } responseOverride) return responseOverride;
         switch (req.RequestUri!.AbsoluteUri)
         {
+            case "https://issuer.invalid/admin/realms/fixture/events/config":
+                return Json(new { adminEventsEnabled = true, adminEventsDetailsEnabled = false });
+            case string url when url.StartsWith("https://issuer.invalid/admin/realms/fixture/admin-events?", StringComparison.Ordinal):
+                return Json(Array.Empty<object>());
             case "https://auth.invalid/.well-known/jwks.json" when native:
                 var pub = NativeKey.Value.Rsa.ExportParameters(false);
                 return Json(new { keys = new[] { new { kid = "sb", use = "sig", kty = "RSA", alg = "RS256",
@@ -210,6 +254,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                     mcp_auth_time = now, exp = Expired ? now - 1 : now + 300, scope = Scope, pilot = Pilot ? "enabled" : "", writer = Writer ? "enabled" : "" });
             case Issuer + "/protocol/openid-connect/token":
                 var exchange = QueryHelpers.ParseQuery(await req.Content!.ReadAsStringAsync(ct));
+                if (exchange["client_id"] == "events") return Json(new { access_token = "reader", expires_in = 90 });
                 var claims = new { iss = Issuer, azp = "exchange", aud = exchange["audience"].ToString(), sub = Subject,
                     scope = exchange["scope"].ToString(), exp = now + 50, jti = Key() };
                 return Json(new { access_token = "test." + WebEncoders.Base64UrlEncode(JsonSerializer.SerializeToUtf8Bytes(claims)) + ".test" });
@@ -293,6 +338,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     // A shared store represents one subject with multiple independent logins.
     private sealed class Store : State
     {
+        internal string? FailedCheck;
         internal CatalogStatus? Status = new(1, []);
         internal bool SessionActive = true;
         internal bool NativeConsent;
@@ -333,7 +379,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                             data.Need("supabase").Length > 0 && data.Field("permitted").GetArrayLength() > 0;
                         break;
                     case "keys": case "pat_keys": case "portal_keys":
-                    case "native_ready": result = true; break;
+                    case "native_ready": result = op != FailedCheck; break;
                     case "native_session": result = SessionActive ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : null; break;
                     case "observe": result = 0L; break;
                     case "session": case "authorized_session": result = current; break;

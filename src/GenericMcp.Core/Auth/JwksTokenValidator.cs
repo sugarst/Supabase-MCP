@@ -91,9 +91,11 @@ public sealed class JwksTokenValidator
         return await _handler.ValidateTokenAsync(token, parameters);
     }
 
-    internal async Task WarmUpAsync(CancellationToken ct) => _ = await GetKeysAsync(null, ct);
+    internal async Task WarmUpAsync(CancellationToken ct,
+        Func<string, CancellationToken, Task<string>>? coldFetch = null) => _ = await GetKeysAsync(null, ct, coldFetch);
 
-    private async Task<KeyCache> GetKeysAsync(string? kid, CancellationToken ct)
+    private async Task<KeyCache> GetKeysAsync(string? kid, CancellationToken ct,
+        Func<string, CancellationToken, Task<string>>? coldFetch = null)
     {
         var now = _clock.GetUtcNow();
         var cache = Volatile.Read(ref _cache);
@@ -112,13 +114,16 @@ public sealed class JwksTokenValidator
                 return cache;
             }
 
-            if (now < _nextRefresh)
+            // Only the background initializer owns retries before the first valid key set.
+            // Ordinary validation (including unknown kids) always observes the refresh limit.
+            var fetch = cache is null ? coldFetch : null;
+            if (now < _nextRefresh && fetch is null)
             {
                 throw new HttpRequestException("JWKS 暂不可用。");
             }
 
             _nextRefresh = now.Add(RefreshInterval);
-            var json = await _httpClient.GetStringAsync(_jwksUrl, ct);
+            var json = await (fetch is null ? _httpClient.GetStringAsync(_jwksUrl, ct) : fetch(_jwksUrl, ct));
             SecurityKey[] keys;
             try
             {

@@ -46,10 +46,12 @@ if (cfg.Native)
 }
 else
 {
-    builder.Services.AddSingleton<IdentityGuard>();
-    builder.Services.AddSingleton<IIdentityGuard>(sp => sp.GetRequiredService<IdentityGuard>());
-    builder.Services.AddHostedService(sp => sp.GetRequiredService<IdentityGuard>());
+    builder.Services.AddSingleton<IIdentityGuard, IdentityGuard>();
 }
+builder.Logging.AddFilter(typeof(DelegationReadiness).FullName, LogLevel.Information);
+builder.Services.AddSingleton<VerifyCatalog>(sp =>
+    LivePolicy.Verifier(cfg, catalogs, sp.GetRequiredService<State>()));
+builder.Services.AddDelegationReadiness();
 builder.Services.AddSingleton<Identity>();
 builder.Services.AddSingleton<GatewayTokens>();
 if (cfg.Portal)
@@ -80,6 +82,7 @@ builder.Services.AddMcpTelemetry(config, "delegation", Instrumentation.Name);
 
 var app = builder.Build();
 if (cfg.Native) _ = app.Services.GetRequiredService<WorkloadTokens>();
+app.UseDelegationReadiness();
 app.UseLivePolicy(cfg, catalogs);
 app.Run(DelegationEndpoint.Create(app));
 app.Run();
