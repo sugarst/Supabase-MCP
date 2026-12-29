@@ -5,6 +5,41 @@ using SupabaseClientOptions = Supabase.SupabaseOptions;
 
 namespace GenericMcp.Host;
 
+internal static class PostgrestReadiness
+{
+    internal const string ClientName = "postgrest-ready";
+
+    // Only the sidecar layout owns this listener. Keep the catalog check and its
+    // version headers on the normal path, and never forward user credentials.
+    internal static void UsePostgrestReadiness(this IApplicationBuilder app, bool sidecar)
+    {
+        if (!sidecar) return;
+        var factory = app.ApplicationServices.GetRequiredService<IHttpClientFactory>();
+        app.Use(async (HttpContext context, RequestDelegate next) =>
+        {
+            if (context.Request.Path == "/healthz" && !await ReadyAsync(factory, context.RequestAborted))
+            {
+                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                return;
+            }
+            await next(context);
+        });
+    }
+
+    private static async Task<bool> ReadyAsync(IHttpClientFactory factory, CancellationToken ct)
+    {
+        using var client = factory.CreateClient(ClientName);
+        using var request = new HttpRequestMessage(HttpMethod.Head, "http://127.0.0.1:3001/ready");
+        try
+        {
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            return response.StatusCode == System.Net.HttpStatusCode.OK;
+        }
+        catch (HttpRequestException) { return false; }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
+    }
+}
+
 /// <summary>
 /// 按用户 JWT 创建 RLS-scoped 的 Supabase 客户端。
 /// <para>

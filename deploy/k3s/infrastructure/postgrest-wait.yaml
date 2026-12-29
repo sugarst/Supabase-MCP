@@ -1,0 +1,49 @@
+# IsolatedLab only. The renderer binds the approved psql image, never a user command.
+name: wait-db
+securityContext:
+  runAsUser: 1654
+  allowPrivilegeEscalation: false
+  capabilities: {drop: ["ALL"]}
+resources:
+  requests: {cpu: 10m, memory: 16Mi}
+  limits: {cpu: 100m, memory: 64Mi}
+volumeMounts:
+  - {name: ca, mountPath: /db, readOnly: true}
+env:
+  - {name: PGHOST, value: db}
+  - {name: PGPORT, value: "5432"}
+  - {name: PGDATABASE, value: postgres}
+  - {name: PGSSLMODE, value: verify-full}
+  - {name: PGSSLROOTCERT, value: /db/ca.crt}
+  - {name: PGCONNECT_TIMEOUT, value: "3"}
+  - name: PGUSER
+    valueFrom:
+      secretKeyRef: {name: rest-env, key: PGUSER}
+  - name: PGPASSWORD
+    valueFrom:
+      secretKeyRef: {name: rest-env, key: PGPASSWORD}
+command:
+  - sh
+  - -ec
+  - |
+    export LC_ALL=C
+    test -n "$PGUSER" && test -n "$PGPASSWORD" || { echo "missing PostgREST database login" >&2; exit 1; }
+    # Limit DNS, TLS negotiation and SQL together. Never print libpq diagnostics.
+    exec timeout -k 2 60 sh -ec '
+      while :; do
+        if result=$(psql -X -w -qAt -v ON_ERROR_STOP=1 -c "SELECT 1" 2>&1); then
+          test "$result" = 1
+          echo "PostgREST database ready"
+          exit 0
+        fi
+        case "$result" in
+          *certificate*|*"SSL error"*|*password*|*authentication*|*permission*|*pg_hba.conf*) ;;
+          *"Connection refused"*|*"timeout expired"*|*"Connection timed out"*|*"No route to host"*|*"Network is unreachable"*|*"Temporary failure in name resolution"*|*"database system is starting up"*)
+            echo "waiting for PostgREST database" >&2
+            sleep 1
+            continue ;;
+        esac
+        echo "PostgREST database check failed" >&2
+        exit 1
+      done
+    '

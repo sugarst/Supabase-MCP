@@ -172,7 +172,10 @@ dotnet $catalog plan artifacts/approval/request.json
 - 仅 Keycloak 模式需要以下资源。`kc-env/KC_DB_PASSWORD` 绑定 kc 库的 lab_kc。`realm` 以 Secret 挂载受控的 mcp realm 导入文件。校验客户端、回调地址、受众、事件读取权限及关闭事件详情。已有 realm 的更新由身份管理员单独执行。
 - `generic-env` 的只读和审计连接分别用 mcp_readonly、mcp_audit_login。`adapter-env` 的 IDENTITY_DB 使用授权的身份登录。三者均配置 `Host=db;SSL Mode=VerifyFull;Root Certificate=/tls/ca.crt;GSS Encryption Mode=Disable` 和各自的凭据。其余字段见[委托设置](../../../src/GenericMcp.Delegation.Host/Settings.cs)和[目录绑定](../../../tools/GenericMcp.Catalog/Manifests.cs)。仅 Keycloak 配置 ISSUER 指向公开 origin 下的 /realms/mcp。两种模式的 RESOURCE 为 /mcp 完整地址，AUTH_URL 为 `https://api/auth/v1`。PUBLISHABLE_KEY 与 Generic 的 Supabase__PublishableKey 对齐。两种模式均配置独立关联密钥和网关签名。Keycloak 提供换票和事件读取凭据。Supabase 模式从首次启动就配置独立的 WORKLOAD_TOKEN_ISSUER、WORKLOAD_SIGNING_KID 和 WORKLOAD_SIGNING_PEM。不得覆盖编译器绑定的目录字段。
 - 业务 `<service>-env` 只挂载三个声明字段。Supabase 使用平台配置的业务签发方、`https://<公开主机名>:8445/internal/workload/jwks` 和 `mcp-delegation`。Keycloak 的 Issuer 保持公开签发者，JwksUrl 使用 `https://<公开主机名>:8445/realms/mcp/protocol/openid-connect/certs`。该端口只在集群内提供公钥，凭 hostAliases 指向 Entry。工作负载及逐工具审计密钥按候选 Secret 引用独立提供。业务服务没有 DB 权限。
-- 网关以 `MCP_RUNTIME=gateway` 启动并加载绑定后的 `route.yaml`。`rest-env` 含受限 PostgREST 连接、签发者公开 JWKS 和角色配置。`maintenance-env` 为清理登录。两者数据库 TLS 使用 verify-full 和 /db/ca.crt。核对发布镜像内的二进制、用户、证书权限、资源限制及 NGINX 动态解析支持。
+- 网关以 `MCP_RUNTIME=gateway` 启动并加载绑定后的 `route.yaml`。`maintenance-env` 为清理登录。核对发布镜像内的二进制、用户、证书权限、资源限制及 NGINX 动态解析支持。
+- **仅 IsolatedLab** 的 `rest-env` 必须提供 `PGUSER` 和 `PGPASSWORD`，对应同一受限 PostgREST 登录。保留签发者公开 JWKS 和角色配置。发布前将原连接串中的登录信息拆到这两个字段，移除原 `PGRST_DB_URI`，不要写入计划或命令行。模板固定访问 `db:5432/postgres`，与清理任务一样使用 `verify-full` 和 `/db/ca.crt`。不要使用管理员、清理或身份服务账号。常规独立底座不需要此 Secret。
+- 每个隔离 Generic Pod 仅允许生成器添加一个 `wait-db`，复用锁定的 psql 镜像，只读取上述两个登录字段和只读 CA。在 Pod 内执行 `SELECT 1`，连接超时 3 秒，瞬态错误间隔 1 秒重试，每次初始化执行限时 60 秒。登录、证书及未知错误立即失败。初始化失败时 Kubernetes 可能重新执行，发布作业仍须遵守批次截止时间。
+- Generic 的 `8099/ready` 保留目录版本确认。仅使用本地边车时，宿主先以 1 秒预算检查 `127.0.0.1:3001/ready` 的连接池和结构缓存。未就绪时返回 503，不签发就绪确认。管理端口只监听回环地址，禁止添加 Service 或 HTTPRoute。启动及存活检查仍使用 Edge 的 `8098/live`。
 
 ## 4. 隔离验收的分批及验收（仅 IsolatedLab）
 
@@ -185,7 +188,7 @@ dotnet $catalog plan artifacts/approval/request.json
 | database | 本地 pg_isready 和 TLS 可用。空库由库所有者建立 auth_admin、其 auth schema 及专用角色，仅 Keycloak 模式建立 kc 库和对应角色，准备 auth.uid()、auth.jwt()、anon 和 authenticated，按[空库安装入口](../../../docs/migrations/platform/install.sql)校验并安装，授权专用登录。已有业务库仅核验，禁止重放安装。容器不执行平台安装 SQL |
 | identity | API 的 wait-db 成功后仅启动一次 Supabase Auth service。验证迁移、签发、用户角色和文档首页。Keycloak 模式还须检查 realm。Supabase 模式检查 auth.sessions 表及会话函数的执行权限。禁止对外开放管理端口 |
 | internal-entry | 核对内部代理及信任配置。Keycloak 模式验证 OIDC、公钥路径与事件读取。Supabase 模式的业务 JWKS 由下一批启动的 Delegation 提供，在 platform 批次验证。核对并应用候选 prepare.sql，经独立审批的 activation SQL 仅在需要推进目录时执行一次 |
-| platform | 核对副本、摘要、epoch、投影、mTLS、委托、审计及跨租户隔离。使用受限路径进行带真实域名的端到端检查 |
+| platform | 确认 Generic 初始化成功，边车结构缓存就绪。核对副本、摘要、epoch、投影、mTLS、委托、审计及跨租户隔离。使用受限路径进行带真实域名的端到端检查 |
 | maintenance | 维护登录、CA、授权已验证后才启用 CronJob。首个任务成功是放行条件，综合验收继续检查五个周期 |
 | public-entry | 最后应用 HTTPRoute，核对 Accepted、ResolvedRefs 和原域名回归。已有环境更新保留原路由，切换前先确认旧实例排空策略 |
 

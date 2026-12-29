@@ -444,7 +444,8 @@ public static class Observation
         var generic = App(shared,"generic");
         if (external)
         {
-            Require(Pod(shared).Items("containers").Select(c => c.Text("name")).Order().SequenceEqual(["edge","generic"]),
+            Require(Pod(shared)["initContainers"] is null or JsonArray { Count:0 } &&
+                Pod(shared).Items("containers").Select(c => c.Text("name")).Order().SequenceEqual(["edge","generic"]),
                 "B15 unexpected container in external Generic pod");
             Env(generic,"Supabase__UsePostgrestSidecar","false");
             Env(generic,"Auth__Mode","Supabase");
@@ -458,7 +459,17 @@ public static class Observation
                     "B15 invalid public workload verification settings");
             }
         }
-        else Env(App(shared,"postgrest"),"PGRST_DB_POOL",Policy["pool"]!.ToString());
+        else
+        {
+            var rest = App(shared,"postgrest");
+            Env(generic,"Supabase__UsePostgrestSidecar","true");
+            Env(rest,"PGRST_DB_POOL",Policy["pool"]!.ToString());
+            if (serviceDomain != "__SERVICE_DOMAIN__")
+            {
+                Env(rest,"PGRST_ADMIN_SERVER_HOST","127.0.0.1");
+                Env(rest,"PGRST_ADMIN_SERVER_PORT","3001");
+            }
+        }
         Env(generic,"RateLimit__Enabled","true");
         Env(generic,"RateLimit__MaxConcurrent",Policy["genericConcurrency"]!.ToString());
         Env(generic,"RateLimit__PermitsPerMinute",Policy["genericPerMinute"]!.ToString());
