@@ -90,7 +90,7 @@ dotnet $catalog plan artifacts/approval/request.json
 - 候选镜像锁 `MCP_CATALOG_IMAGES` 仍覆盖完整的基础模板，包括 PostgREST。实际部署只使用 `runtime.batches`，默认没有底座镜像、PostgREST 边车、存储卷申请、固定 Entry IP 或 hostAliases。
 - 首次按 `network → prerequisites → internal-entry → platform → business-<服务名> → maintenance → public-entry` 放行。逐批核验网络、Service 与外部配置、Entry 与 Docs 和目录激活、共享组件、各业务、清理首轮成功和公开入口。每个批次的 gate 和超时值以计划为准。
 - `platform` 只部署 Generic MCP、Delegation、Gateway。先验收通用能力、授权与目录。已登记业务按服务名排序，每一批只含一个 Deployment，逐一验证 mTLS、授权调用、越权拒绝和审计。零业务时没有业务批次。Service、网络策略和网关配置由平台统一维护。
-- 只创建一条指向 Entry 8090 的 HTTPRoute。MCP 客户端只连接精确路径 `/mcp`。根路径、文档、控制台、健康检查、发现、绑定和会话路径保留各自用途，仍受 Entry 及服务端控制。禁止公开内部 Gateway、Generic、业务服务和票据交换路径。
+- 只创建一条指向 Entry 8090 的 HTTPRoute。MCP 客户端只连接精确路径 `/mcp`。根路径、文档、控制台、健康检查、发现、绑定和会话路径保留各自用途，仍受 Entry 及服务端控制。禁止公开内部 Gateway、Generic、业务服务和票据交换路径。常规部署按列出的路径分流。`IsolatedLab` 必须使用独占域名，将该域名的 `/` 前缀完整交给 Entry，未知路径由 Entry 返回 404，避免落到共享网关的默认站点。
 - 从自建环境切换前应独立核对数据、绑定、签发者、证书、流量和回退方案。生成计划不会迁移数据，也不会删除原有资源或卷。禁止把缺少的资源自动视为可清理对象。
 
 ### 底座就绪证明
@@ -107,7 +107,7 @@ dotnet $catalog plan artifacts/approval/request.json
 
 1. 核验活动环境、前序目录和清单摘要，使用递增 revision。现有 `registered` 编译入口接收新服务的契约、镜像锁、身份与隔离预算。按 `shape.nested` 指定每个业务工具可见的最小字段。若原登记从未包含新服务，可用新登记序列的首项表示目标版本，将 `previous` 指向真实的前序归档。禁止为迁就编译重写历史候选。运行 `plan`，逐项检查 `inPlace.added`、`removed`、`targets` 和权限差异。未出现 `inPlace`、受保留的 Deployment 发生变化或真实基础配置与批准基线不符时，停止增量发布。
 2. **预备新增服务**。仅为新增项准备服务证书（CN 和 DNS SAN 与服务名一致）、身份受众和授权、独立 Secret、Service、业务边车配置及 `business-<服务名>` 批次。先准备需要的网络策略和 `prepare.sql`，保留尚未退出的业务网络。零业务转首次接入时补充 `workload-identity`。验证业务就绪、证书、SDK 契约与凭据绑定，未激活的服务仍不可见。纯数据变更跳过业务部署。
-3. **分发验证值**。每个 `<service>-proof` 中的 `workload` 和每个 `audit-<tool>` 必须分别使用独立的 32 字节随机数，编码为 64 位小写十六进制字符串。受信发布方按原始字符串的 ASCII 字节分别计算 SHA-256，以 64 位小写十六进制无换行存入两个固定名称的 Secret。Delegation 只挂载 `catalog-workload-verifiers`，键为服务名。Generic 只挂载 `catalog-audit-verifiers`，键为完整的 `服务名__本地工具名`。两个目录都挂载至各自的 `/proofs`，零业务允许为空。保留现有键和在途所需键，禁止把原值、签名私钥或摘要文件写入 Git。不同业务不得复用凭据。现有业务换密钥须单独协调业务副本和新 revision。
+3. **分发验证值**。每个 `<service>-proof` 中的 `workload` 和每个 `audit-<tool>` 必须分别使用独立的 32 字节随机数，编码为 64 位小写十六进制字符串。受信发布方按原始字符串的 ASCII 字节分别计算 SHA-256，以 64 位小写十六进制无换行存入两个固定名称的 Secret。Delegation 只挂载 `catalog-workload-verifiers`，键为服务名。Generic 只挂载 `catalog-audit-verifiers`，键为完整的 `服务名__本地工具名`。两个 Secret 都以完整目录挂载至各自的 `/proofs`，不要用 `subPath` 固定单个文件。运行时打开 Kubernetes 投影链接后，按同一文件句柄检查内容恰好为 64 字节并读取。零业务允许为空。保留现有键和在途所需键，禁止把原值、签名私钥或摘要文件写入 Git。不同业务不得复用凭据。现有业务换密钥须单独协调业务副本和新 revision。
 4. **预置目录**。更新唯一的 `catalog-live`，同时放入已核验原始摘要的 `generic.json` 和 `delegation.json`。三端以整卷只读挂载至 `/catalog`。使用资源版本保护，禁止 `subPath`、重建 Pod、改变 `configRevision` 或重发整套清单。仅改白名单通常只需更新这个对象。信任根、签名公钥、容量策略及软件升级单独处理。
 5. **收集确认**。逐 Pod 读取内部就绪响应，Generic、Gateway 使用 8099 的 `/ready`，Delegation 使用 8081 HTTPS 的 `/healthz`。核对现场 Pod UID、镜像、就绪、期望副本和规范化模板。既有审批 JSON 需增加 `recipients`，包含 `environment`、`previousManifestSha256` 及 `pods`。每项填写 `component`、`uid`、`ready`、`templateSha256` 和下表的专属字段。证据由受信作业采集，不能从计划复制确认。滚动、扩缩容或副本替换后重新采集。
 

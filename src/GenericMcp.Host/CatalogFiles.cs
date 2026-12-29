@@ -22,9 +22,14 @@ internal static class CatalogVerifiers
             if (!System.Text.RegularExpressions.Regex.IsMatch(name, @"\A[a-z][a-z0-9]{0,23}(?:__[a-z][a-z0-9_]{0,63})?\z"))
                 throw new InvalidDataException("Invalid verifier name.");
             var path = Path.Combine(directory, name);
-            if (new FileInfo(path).Length != 64) throw new InvalidDataException("Invalid verifier length.");
-            var hash = File.ReadAllText(path);
-            if (hash.Length != 64 || !hash.All(char.IsAsciiHexDigitLower) || !unique.Add(hash))
+            // Kubernetes projects each Secret key through ..data. Check the opened file,
+            // not the length of the symlink, and read the same generation we measured.
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (stream.Length != 64) throw new InvalidDataException("Invalid verifier length.");
+            var bytes = new byte[64];
+            stream.ReadExactly(bytes);
+            var hash = Encoding.ASCII.GetString(bytes);
+            if (stream.ReadByte() != -1 || !hash.All(char.IsAsciiHexDigitLower) || !unique.Add(hash))
                 throw new InvalidDataException("Missing or reused verifier.");
             result.Add(name, hash);
         }
