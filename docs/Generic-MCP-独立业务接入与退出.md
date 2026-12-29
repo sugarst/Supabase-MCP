@@ -73,7 +73,7 @@ dotnet publish samples/InventoryMcp/InventoryMcp.Host -c Release --no-restore -o
 ## 3. 部署前核对
 
 - **镜像**　默认模板使用示例仓库和候选标签。正式制品准备好后，将 `MCP_CATALOG_IMAGES` 设为受控 JSON 文件的绝对路径。键为 `generic`、`delegation`、`gateway`、`edge`、`postgrest` 和各业务服务名，值为各自完整的 `sha256:` 摘要。重新运行验收会生成 `business-pinned`。四个版本共用这份锁。替换环境仓库名后，再核对渲染结果与实际仓库的摘要。离线 CI 使用合成摘要检验规则，集群验收须核对实际 Pod 的 `imageID`。
-- **审批**　`generic.json` 的 `releaseId` 标识编译的数据投影，服务增减不改变它。委托策略的 `revision` 进入整份文件的 SHA-256，旧票绑定旧摘要。核对 `manifest.json` 后，由独立审批流程提供 `catalog-approval.delegationSha256`、`catalog-approval.environment` 和 `catalog-verification.delegationCertificateSha256` 三个 ConfigMap 键。Generic 只接受委托证书和绑定请求正文的只读上下文。严格执行模式不能单独开放普通监听器。
+- **审批**　`generic.json` 的 `releaseId` 标识数据投影，服务增减不改变它。委托策略的 `revision` 进入整份文件的 SHA-256，旧票绑定旧摘要。核对 `manifest.json` 后，由独立审批流程提供 `catalog-approval.environment` 和 `catalog-verification.delegationCertificateSha256`。运行时按[成对目录与活动头](../deploy/k3s/overlays/README.md)核验授权。Generic 只接受委托证书和绑定请求正文的只读上下文。严格执行模式不能单独开放普通监听器。
 - **身份与网络**　按 `identity-plan.json` 配置桌面客户端、可选 scope、换票受众和 pilot。每个业务服务使用独立的 `<service>-tls`，证书 CN 与 DNS SAN 都必须匹配服务名。`<service>-env` 提供 `Delegation__Issuer`、`Delegation__JwksUrl`、`Delegation__ExchangeClient`。按[第三阶段指南](Generic-MCP-委托服务与网关联动.md)替换域名、公开 JWKS、外部 Secret 并补齐环境限定的身份和数据库出站规则。业务服务需要访问指定的 JWKS 地址，禁止授予数据库出站。网关加载挂载的 `route.yaml`，不要单独向集群提交该文件。
 - **凭据**　每个 `<service>-proof` Secret 含 `workload` 和每个工具独立的 `audit-<tool>`，使用各自随机的 32 字节小写十六进制值。委托仅引用工作负载键，Generic 仅引用审计键。不得将原始凭据放在登记、日志或 Git 中。
 - **Order 迁移**　新候选使用 `ORDER_WORKLOAD_KEY`、发送端 `Audit:Tools:check_order:Key`、接收端 `Audit:Workloads:order:Tools:check_order:Key` 和 `/internal/order-audit/check_order`。旧版使用 `WORKLOAD_KEY`、`Audit:OrderIngressKey` 与旧路径。准备独立候选环境，清除候选挂载目录中的旧键，禁止两种格式为同一工具同时登记。不要直接在旧副本上替换单侧凭据。

@@ -103,6 +103,67 @@ public sealed class CandidateTests
     [Theory]
     [InlineData("complete")]
     [InlineData("missing")]
+    [InlineData("duplicate")]
+    [InlineData("stale")]
+    [InlineData("router")]
+    [InlineData("mixed")]
+    [InlineData("wrong-environment")]
+    [InlineData("proof-drift")]
+    [InlineData("contract")]
+    [InlineData("unready")]
+    [InlineData("gateway-stage")]
+    public void HotActivationRequiresExactReadyReplicaSet(string mode)
+    {
+        var plan = Parse("""
+            {"identity":{"workloads":[]},"record":{"revision":2,"environment":"test","previousManifestSha256":"prior",
+             "policySha256":"p2","genericSha256":"g2"},"dirty":false,
+             "inPlace":{"routeSha256":"route","priorPolicy":"p1","priorProjection":"g1","targets":{}},
+             "runtime":{"foundations":{"supabase":{}},"preflight":{"requiredBeforeApply":true,"checks":["rest"]}}}
+            """);
+        var recipients = Parse("""{"environment":"test","previousManifestSha256":"prior","pods":[]}""");
+        var pods = recipients["pods"]!.AsArray();
+        foreach (var name in new[] { "generic", "delegation", "gateway" })
+        {
+            var size = name == "gateway" ? 1 : 2;
+            plan["inPlace"]!["targets"]![name] = new JsonObject { ["replicas"] = size, ["templateSha256"] = name };
+            for (var i = 0; i < size; i++)
+            {
+                var pod = name == "gateway" ? Parse("""{"routeSha256":"route","stagedPolicy":"p2","stagedProjection":"g2","stagedRevision":2}""") :
+                    Parse("""{"activePolicy":"p1","activeProjection":"g1","stagedPolicy":"p2","stagedProjection":"g2","stagedRevision":2}""");
+                if (name != "gateway") pod["stagedVerifiers"] = Digest(name);
+                pod["component"] = name;
+                pod["uid"] = Guid.NewGuid().ToString("D");
+                pod["ready"] = true;
+                pod["templateSha256"] = name;
+                pods.Add(pod);
+            }
+        }
+        plan["inPlace"]!["targets"]!["iris"] = Parse("""{"replicas":1,"templateSha256":"iris","contractSha256":"sdk"}""");
+        pods.Add(new JsonObject { ["component"]="iris", ["templateSha256"]="iris", ["uid"]=Guid.NewGuid().ToString("D"),
+            ["ready"]=mode!="unready", ["contractSha256"]=mode=="contract" ? "wrong" : "sdk",
+            ["readinessSha256"]=Digest("evidence") });
+        if (mode == "proof-drift") pods[0]!["stagedVerifiers"] = Digest("other");
+        if (mode == "gateway-stage") pods[4]!["stagedPolicy"] = "old";
+        if (mode == "missing") pods.RemoveAt(1);
+        if (mode == "duplicate") pods[1]!["uid"] = pods[0]!["uid"]!.DeepClone();
+        if (mode == "stale") pods[0]!["activePolicy"] = "p0";
+        if (mode == "mixed") pods[2]!["stagedProjection"] = "g1";
+        if (mode == "router") pods[4]!["routeSha256"] = "stale";
+        if (mode == "wrong-environment") recipients["environment"] = "other";
+        plan["runtimeSha256"] = Digest(plan["runtime"]);
+        plan["isolation"] = Observation.Isolation([]);
+        plan["planSha256"] = Digest(plan);
+        var approval = new JsonObject {
+            ["businessApproval"]="B/1", ["dataApproval"]="D/2", ["planSha256"]=plan.Text("planSha256"),
+            ["preflight"]=new JsonObject { ["rest"]=Digest("rest") }, ["recipients"]=recipients
+        };
+        if (mode == "complete") Assert.Contains("publish_catalog", ReleasePlan.Activation(plan,approval));
+        else Assert.Throws<InvalidDataException>(() => ReleasePlan.Activation(plan,approval));
+    }
+
+    [Theory]
+    [InlineData("complete")]
+    [InlineData("missing")]
     [InlineData("invalid")]
     [InlineData("other-mode")]
     public void FoundationEvidenceMustCoverApprovedChecks(string mode)

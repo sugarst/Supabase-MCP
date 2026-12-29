@@ -17,7 +17,7 @@
 ```powershell
 $env:MCP_BUSINESS_FEED = (Resolve-Path ./feed).Path
 $env:NUGET_PACKAGES = Join-Path $PWD 'consumer-cache'
-dotnet new install "$env:MCP_BUSINESS_FEED/GenericMcp.Business.Templates.1.0.0-preview.3.nupkg"
+dotnet new install "$env:MCP_BUSINESS_FEED/GenericMcp.Business.Templates.1.0.0-preview.4.nupkg"
 dotnet new mcpbiz -n Approval --service orderaudit --tool check_order --target get_orders --key orderId
 Set-Location Approval
 dotnet restore Approval.slnx
@@ -36,9 +36,17 @@ dotnet run --project development/Approval.LocalHost --launch-profile LocalMock
 
 新模板支持 `--local-dev false`、`--docker false` 和 `--ci github`。首次还原后审核提交每个项目的 packages.lock.json，此后使用 `--locked-mode`。变更已有业务时保留原仓和批准基线，不能用模板强制覆盖。外部任务验证工具 `mcpbiz verify` 由独立的 GenericMcp.Business.Cli 包提供。
 
+## 首次绑定与可选观测
+
+单工具和隔离槽位可用 `--field available --positive sufficient --negative insufficient` 指定一个整数字段和两个结果名，双工具分别使用 `--field1`、`--field2`。示例阈值须由业务方复核。默认的 `score` 或 `get_demo_records` 仅供 LocalMock，生产宿主启动和发布均拒绝。多参数或复合投影需要在首次受信初始化时提供已审核的类型、适配器、规则、契约和测试，见 [Test-BoundConsumer](tests/Test-Templates.ps1)。日常规则任务不可自行改变这些绑定。
+
+由审批方在仓外冻结 `capabilities.lock.json` 原始字节的 SHA-256。受信作业独立核对基线后执行 `dotnet publish Approval.Host -c Release --no-restore -o publish "-p:ApprovedCapabilitySha256=$env:MCP_APPROVED_CAPABILITY_SHA256"`，不得用待发布仓重算的值充当批准值。再校验依赖和实际发布目录。
+
+业务宿主复用 SDK 的 OpenTelemetry 接入，默认关闭。由部署方为目标服务单独配置 `Telemetry__Enabled=true` 和 `OTEL_EXPORTER_OTLP_ENDPOINT`。采集器独立提供，认证、限流和审计始终生效。
+
 ## 版本与构建
 
-所有 GenericMcp.Business 包使用 1.0.0-preview.3，Core 使用 0.5.0。三种模板使用任务规范 1.2。ModelContextProtocol、ModelContextProtocol.AspNetCore 和 ModelContextProtocol.Core 均精确锁定 `[2.5.0]`。受审版本和 SHA-512 见 [发行清单](tests/Release.json)。生成仓发布后运行 `Import-Module ./eng/McpPackages.psm1` 和 `Assert-McpConsumer Approval`（把 Approval 换成项目名）。
+所有 GenericMcp.Business 包使用 1.0.0-preview.4，Core 使用 0.6.0。三种模板使用任务规范 1.2。ModelContextProtocol、ModelContextProtocol.AspNetCore 和 ModelContextProtocol.Core 均精确锁定 `[2.5.0]`。受审版本和 SHA-512 见 [发行清单](tests/Release.json)。生成仓发布后运行 `Import-Module ./eng/McpPackages.psm1` 和 `Assert-McpConsumer Approval`（把 Approval 换成项目名）。
 
 在独立的 templates 目录内即可打包。打包项目只读取本目录。测试另需提供主机包锁与仅含当前一套自有包的已核验包源。
 

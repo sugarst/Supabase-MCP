@@ -1,0 +1,28 @@
+{
+  "service": "inventory",
+  "scope": "inventory.check",
+  "tools": [
+    {
+      "name": "check_stock",
+      "target": "get_stock_items",
+      "from": "itemId",
+      "parameters": {
+        "quantity": "int32"
+      },
+      "columns": {
+        "id": "uuid",
+        "available": "integer"
+      },
+      "results": [
+        "sufficient",
+        "insufficient",
+        "not_visible"
+      ],
+      "output": [],
+      "to": "id",
+      "maxCalls": 1,
+      "deadlineMs": 6000,
+      "readOnly": true
+    }
+  ]
+}

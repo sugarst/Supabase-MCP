@@ -35,6 +35,11 @@
     }
   ],
   "forms": {
+    "factname": {
+      "identifier": "replace",
+      "pattern": "\\A(?!(?!id\\z)[a-z][a-z0-9_]{0,62}\\z)[\\s\\S]*\\z",
+      "replacement": "InvalidTemplateInput"
+    },
     "name": {
       "identifier": "replace",
       "pattern": "\\A(?!(?!(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])\\z)[A-Za-z][A-Za-z0-9_]*\\z)[\\s\\S]*\\z",
@@ -62,6 +67,54 @@
     }
   },
   "symbols": {
+    "field1": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "Approved nonnegative int4 field (score is local only)",
+      "defaultValue": "score"
+    },
+    "safefield1": {
+      "type": "derived",
+      "valueSource": "field1",
+      "valueTransform": "factname",
+      "replaces": "firstFieldSeed"
+    },
+    "field2": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "Approved nonnegative int4 field (score is local only)",
+      "defaultValue": "score"
+    },
+    "safefield2": {
+      "type": "derived",
+      "valueSource": "field2",
+      "valueTransform": "factname",
+      "replaces": "secondFieldSeed"
+    },
+    "positive": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "Approved result label",
+      "defaultValue": "eligible"
+    },
+    "safepositive": {
+      "type": "derived",
+      "valueSource": "positive",
+      "valueTransform": "factname",
+      "replaces": "positiveSeed"
+    },
+    "negative": {
+      "type": "parameter",
+      "datatype": "string",
+      "description": "Approved result label",
+      "defaultValue": "ineligible"
+    },
+    "safenegative": {
+      "type": "derived",
+      "valueSource": "negative",
+      "valueTransform": "factname",
+      "replaces": "negativeSeed"
+    },
     "safename": {
       "type": "derived",
       "valueSource": "name",

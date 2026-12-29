@@ -1,8 +1,8 @@
 {
   "snapshots": {
     "generic.json": "7e8ee480a0b677e9a4563a23504d23b0d8148ae7ff31033b8d42c904a8c85de7",
-    "order.json": "d0921ae178a0b86a2e1c84538b57f8c6ff9a5273baeae834ff28dc312eff2077",
-    "inventory.json": "76bd49687e255bf855e07dd8ace258cdb97a0fa4a8093b6d9cbe4b74a4b4706d",
+    "order.json": "78283ef722da9b479fa109dc29728316ce3bddfe4798f56e7b5d6d5cdc95b2af",
+    "inventory.json": "e56973015337f0aee7a52daa1ff8c0d5c8983407420e2b92dc0ae74f39a7e3f3",
     "stock.json": "c5f1bff77b9d828be592e5b8d327ef8fa6cdfdf4901e1b9c70acf06e75841681",
     "discovery.json": "cd2bfeaf571cfe8f59e02aebf7705358b38cb9ada8d1b11bf3dccced3196352b"
   }

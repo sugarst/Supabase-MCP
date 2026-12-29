@@ -252,7 +252,7 @@ internal sealed class Delegation(Settings cfg, Identity identity, State state, V
         {
             Require(req.Headers[$"X-{service}-Subject"] == g.Subject);
             var proof = req.Headers[$"X-{service}-Workload"].ToString();
-            Rule.VerifyProof(proof, cfg.Workload(rule));
+            cfg.VerifyWorkload(rule, proof);
         }
         if (call)
         {

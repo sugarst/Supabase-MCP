@@ -1,7 +1,7 @@
 {
   "specVersion": "1.2",
-  "sdk": "1.0.0-preview.3",
-  "hosting": "1.0.0-preview.3",
-  "verifier": "1.0.0-preview.3",
+  "sdk": "1.0.0-preview.4",
+  "hosting": "1.0.0-preview.4",
+  "verifier": "1.0.0-preview.4",
   "contract": "serviceSeed.v1"
 }

@@ -36,7 +36,7 @@ public class BoundaryTests
         using var handler = new Handler((_, _) => throw new InvalidOperationException());
         using var http = handler.CreateClient("orders");
         await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            new SingleReadClient(http, OrderCatalog.Policy).GetAsync(User(null), Guid.NewGuid(), Token));
+            new SingleReadClient(http, OrderCatalog.Policy).GetAsync<OrderMcp.Host.OrderFact>(User(null), Guid.NewGuid(), Token));
         Assert.Equal(0, handler.Calls);
     }
 
@@ -55,7 +55,7 @@ public class BoundaryTests
         });
         using var http = handler.CreateClient("orders");
         await Assert.ThrowsAsync<HttpRequestException>(() =>
-            new SingleReadClient(http, OrderCatalog.Policy).GetAsync(user, Guid.NewGuid(), Token));
+            new SingleReadClient(http, OrderCatalog.Policy).GetAsync<OrderMcp.Host.OrderFact>(user, Guid.NewGuid(), Token));
         Assert.Equal(1, handler.Calls);
     }
 
@@ -71,7 +71,7 @@ public class BoundaryTests
         });
         using var http = handler.CreateClient("orders");
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
-            new SingleReadClient(http, OrderCatalog.Policy).GetAsync(User(RandomKey()), Guid.NewGuid(), cancel.Token));
+            new SingleReadClient(http, OrderCatalog.Policy).GetAsync<OrderMcp.Host.OrderFact>(User(RandomKey()), Guid.NewGuid(), cancel.Token));
         Assert.Equal(1, handler.Calls);
     }
 

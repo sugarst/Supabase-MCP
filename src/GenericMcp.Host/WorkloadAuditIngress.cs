@@ -38,7 +38,9 @@ internal static class WorkloadAuditIngress
             foreach (var tool in tools)
                 Register(item.Key, tool.Key, tool["Key"]);
         }
-        if (registry.Count == 0) return;
+        var live = app.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(RuntimeCatalog));
+        if (live && registry.Count > 0) throw new InvalidOperationException("Static audit credentials are disabled.");
+        if (!live && registry.Count == 0) return;
         if (audit is not IWorkloadAuditSink sink)
             throw new InvalidOperationException("Workload audit requires PostgreSQL audit.");
         var limiter = app.Services.GetRequiredService<IRateLimiter>();
@@ -46,13 +48,28 @@ internal static class WorkloadAuditIngress
         app.MapWhen(ctx => ctx.Connection.LocalPort == 8082, branch => branch.Run(async context =>
         {
             var request = context.Request;
-            if ((!request.IsHttps && !development) || !registry.TryGetValue(request.Path.Value ?? "", out var workload) ||
-                !HttpMethods.IsPost(request.Method))
+            var path = request.Path.Value ?? "";
+            var known = registry.TryGetValue(path, out var workload);
+            var bearer = request.Headers.Authorization.ToString();
+            bool authorized;
+            if (live)
+            {
+                var catalog = context.RequestServices.GetRequiredService<RuntimeCatalog>();
+                var match = System.Text.RegularExpressions.Regex.Match(path,
+                    @"\A/internal/([a-z][a-z0-9]{0,23})-audit/([a-z][a-z0-9_]{0,63})\z");
+                workload = (match.Groups[1].Value, match.Groups[2].Value, []);
+                var source = workload.Service + "__" + workload.Tool;
+                known = catalog.AuditVerifiers.TryGetValue(source, out var hash);
+                authorized = known && bearer.StartsWith("Bearer ", StringComparison.Ordinal) &&
+                    CatalogVerifiers.Matches(bearer[7..], hash!);
+            }
+            else authorized = known && CryptographicOperations.FixedTimeEquals(workload.Proof, Encoding.UTF8.GetBytes(bearer));
+            if ((!request.IsHttps && !development) || !known || !HttpMethods.IsPost(request.Method))
             {
                 context.Response.StatusCode = 404;
                 return;
             }
-            if (!CryptographicOperations.FixedTimeEquals(workload.Proof, Encoding.UTF8.GetBytes(request.Headers.Authorization.ToString())))
+            if (!authorized)
             {
                 context.Response.StatusCode = 401;
                 return;

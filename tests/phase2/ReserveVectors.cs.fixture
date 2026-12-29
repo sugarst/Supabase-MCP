@@ -19,7 +19,7 @@ public sealed class ReserveVectors
         foreach (int score in new[] { 0, 4, 5, 6, 9, 10, 11, int.MaxValue })
         {
             var fixture = new SingleReadFixture(id, JsonSerializer.Serialize(new { id, score }));
-            var result = await new ReadHandler(fixture, Policy.MeetsThreshold)
+            var result = await new ReadHandler<FirstFact>(fixture, Policy.MeetsThreshold)
                 .ExecuteAsync(id, context, Xunit.TestContext.Current.CancellationToken);
             Assert.Equal(score - 1 >= reserve ? "eligible" : "ineligible", result.Result);
             Assert.Equal(1, fixture.Calls);

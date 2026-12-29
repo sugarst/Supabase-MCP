@@ -98,7 +98,7 @@ internal static class ReleasePlan
             Require(prior==Sha(builds[index-1].Files["manifest.json"]),"unexpected registration predecessor");
         var stage=Delivery.Build(directory,current,hash,previous,prior,profile,revision,commit,request.Text("environment"),dirty,
             request.Obj("visibility"),profile=="registered"?request.Text("registrySha256"):null,
-            standalone ? request.Obj("runtime") : null);
+            standalone ? request.Obj("runtime") : null, request["previous"]?["directory"]?.GetValue<string>());
         var plan=stage.Obj("plan");
         if (profile=="partners")
         {
@@ -121,13 +121,71 @@ internal static class ReleasePlan
         return plan;
     }
 
+    // The trusted release job observes the full ready Pod set (including unchanged
+    // router instances). It must re-read that set before submitting the activation.
+    private static void CheckRecipients(JsonObject plan, JsonObject evidence)
+    {
+        var change = plan.Obj("inPlace");
+        var record = plan.Obj("record");
+        Fields(evidence,"environment previousManifestSha256 pods");
+        Require(evidence.Text("environment") == record.Text("environment") &&
+            evidence.Text("previousManifestSha256") == record.Text("previousManifestSha256"), "wrong active release");
+        var targets = change.Obj("targets");
+        var pods = evidence.Items("pods").ToArray();
+        var ids = new HashSet<Guid>();
+        Require(pods.Length == targets.Sum(t => t.Value!.AsObject().Number("replicas")), "unexpected replica count");
+        foreach (var (name, spec) in targets)
+        {
+            var selected = pods.Where(p => p.Text("component") == name).ToArray();
+            Require(selected.Length == spec!.AsObject().Number("replicas"), "missing component acknowledgement");
+            string? verifierSet = null;
+            foreach (var pod in selected)
+            {
+                var business = spec!.AsObject().ContainsKey("contractSha256");
+                Fields(pod,"component uid ready templateSha256 " + (business ? "contractSha256 readinessSha256" :
+                    (name == "gateway" ? "routeSha256 " : "activePolicy activeProjection stagedVerifiers ") +
+                    "stagedPolicy stagedProjection stagedRevision"));
+                Require(Guid.TryParseExact(pod.Text("uid"), "D", out var uid) && uid != Guid.Empty && ids.Add(uid) &&
+                    pod["ready"]!.GetValue<bool>() && pod.Text("templateSha256") == spec.AsObject().Text("templateSha256"),
+                    "unready, stale or duplicate recipient");
+                if (business)
+                {
+                    Require(pod.Text("contractSha256") == spec.AsObject().Text("contractSha256"),
+                        "business contract mismatch");
+                    Observation.Hash(pod.Text("readinessSha256"));
+                    continue;
+                }
+                if (name != "gateway")
+                {
+                    var digest = pod.Text("stagedVerifiers");
+                    Observation.Hash(digest);
+                    verifierSet ??= digest;
+                    Require(digest == verifierSet, "inconsistent workload proof replicas");
+                }
+                Require((name == "gateway" ? pod.Text("routeSha256") == change.Text("routeSha256") :
+                    pod.Text("activePolicy") == change.Text("priorPolicy") &&
+                    pod.Text("activeProjection") == change.Text("priorProjection")) &&
+                    pod.Text("stagedPolicy") == record.Text("policySha256") &&
+                    pod.Text("stagedProjection") == record.Text("genericSha256") &&
+                    pod.Number("stagedRevision") == record.Number("revision"), "inconsistent catalog acknowledgement");
+            }
+        }
+    }
+
     // The caller supplies a recomputed plan. This function only renders the transaction.
     internal static string Activation(JsonObject proposal,JsonObject approval)
     {
         var bound = proposal["runtime"]?["foundations"] != null;
         Require(bound || proposal["runtime"]?["layout"]?.ToString() == "IsolatedLab",
             "unbound catalog is review-only");
-        Fields(approval,"planSha256 businessApproval dataApproval" + (bound ? " preflight" : ""));
+        var reload = proposal.ContainsKey("inPlace");
+        Fields(approval,"planSha256 businessApproval dataApproval" + (bound ? " preflight" : "") +
+            (reload ? " recipients" : ""));
+        if (reload)
+        {
+            Require(bound, "unbound catalog update");
+            CheckRecipients(proposal, approval.Obj("recipients"));
+        }
         if (bound)
         {
             // Evidence is supplied by the trusted release job. No cluster access here.

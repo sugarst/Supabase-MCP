@@ -62,7 +62,7 @@ internal static class DelegationEndpoint
             Guid? reservedSession = null;
             try
             {
-                if (!redeem && cfg.Native && cfg.Rules.Length > 0 && req.Method == "GET" &&
+                if (!redeem && cfg.Native && req.Method == "GET" &&
                     req.Path == "/internal/workload/jwks" && !req.QueryString.HasValue)
                 {
                     await res.WriteAsJsonAsync(app.Services.GetRequiredService<WorkloadTokens>().Jwks, ct);
@@ -263,21 +263,25 @@ internal static class DelegationEndpoint
                     else if (response.StatusCode == System.Net.HttpStatusCode.NotFound && !initializing)
                         await runtime!.Drop(personal, handle, ct);
                 }
+                async Task CheckVersion()
+                {
+                    if (decision?.Epoch is not { } epoch) return;
+                    var authz = app.Services.GetRequiredService<ReleaseAuthorization>();
+                    var latest = await authz.CurrentStatus(directorySubject!, ct);
+                    Require(latest.Epoch == epoch);
+                }
                 if (!redeem && body.Text("method") == "tools/list")
                 {
                     if (!response.IsSuccessStatusCode) return;
                     var filtered = await CatalogResponse.Filter(response.Content, body, decision!, ct);
-                    {
-                        var authz = app.Services.GetRequiredService<ReleaseAuthorization>();
-                        var latest = await authz.CurrentStatus(directorySubject!, ct);
-                        Require(latest!.Epoch == decision!.Epoch);
-                    }
                     if (recheck != null) await recheck(false, ct);
+                    await CheckVersion();
                     res.Headers.CacheControl = "no-store";
                     await res.Body.WriteAsync(filtered, ct);
                     return;
                 }
                 if (recheck != null && response.IsSuccessStatusCode) await recheck(false, ct);
+                if (response.IsSuccessStatusCode) await CheckVersion();
                 timeout.CancelAfter(Timeout.InfiniteTimeSpan);
                 if (recheck != null && response.IsSuccessStatusCode)
                     await Monitor(cancel => response.Content.CopyToAsync(res.Body, cancel),

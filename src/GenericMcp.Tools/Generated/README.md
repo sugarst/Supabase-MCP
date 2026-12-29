@@ -1,10 +1,5 @@
-# 生成只读投影
+# 只读投影与运行目录
 
-公共工具项目排除本目录的 C# 文件。以审批目录和受限连接生成新的隔离目录，复核投影、主键、操作与源文件，独立记录 projection.json 的 SHA-256。发布命令使用独立审批值校验所有源文件。无业务时直接发布 GenericMcp.Host。
+正式 Generic Host 从 `catalog-live` 读取成对的 `generic.json` 和 `delegation.json`。表、字段和操作由 [目录编译器](../../../tools/GenericMcp.Catalog/Business.cs) 生成描述，授权生效后按请求使用。更新步骤见[部署说明](../../../deploy/k3s/overlays/README.md)。
 
-```powershell
-dotnet run --project tools/GenericMcp.Generator -- --catalog $catalog --output $newFolder
-./tools/GenericMcp.Generator/Publish-Projection.ps1 -Source $newFolder -Catalog $catalog -ApprovedSha256 $approval -Destination $newPublish
-```
-
-发布时先在临时目录执行 Host 自检。编译标记、表、列、操作与目录不一致时，发布失败且不会创建交付目录。独立复核已发布的 Host 时，在发布目录运行 `dotnet GenericMcp.Host.dll --verify-projection $catalog $catalogSha256`，其中 `$catalogSha256` 是获批 `generic.json` 的原始字节摘要。
+公共工具项目排除本目录的 C# 文件。既有生成器与示例类型用于隔离验证，不参与正式 Host 的按表注册。复核候选时使用 `dotnet GenericMcp.Host.dll --verify-projection <候选目录>/generic.json <文件SHA256>`。实际激活还需核验完整清单、审批和环境活动头。

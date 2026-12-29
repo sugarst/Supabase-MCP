@@ -1,6 +1,4 @@
-using OpenTelemetry.Metrics;
-using OpenTelemetry.Resources;
-using OpenTelemetry.Trace;
+using GenericMcp;
 using GenericMcp.Core;
 using GenericMcp.Core.Auditing;
 using GenericMcp.Core.Auth;
@@ -20,12 +18,7 @@ public static partial class WorkloadHost
         if (builder.Configuration["SecretsDirectory"] is { } directory)
             builder.Configuration.AddKeyPerFile(directory, optional: false, reloadOnChange: false);
 
-        // Only export our bounded tool dimensions. Never auto-collect URLs, headers or request bodies.
-        if (builder.Configuration.GetValue<bool>("Telemetry:Enabled"))
-            builder.Services.AddOpenTelemetry()
-                .ConfigureResource(resource => resource.AddService(workload.Service))
-                .WithTracing(t => t.AddSource("GenericMcp.Core").AddOtlpExporter())
-                .WithMetrics(m => m.AddMeter("GenericMcp.Core").AddOtlpExporter());
+        builder.Services.AddMcpTelemetry(builder.Configuration, workload.Service);
 
         var config = builder.Configuration;
         var auth = new AuthOptions();

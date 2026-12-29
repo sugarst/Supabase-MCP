@@ -3,9 +3,6 @@ using GenericMcp;
 using GenericMcp.Delegation;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Npgsql;
-using OpenTelemetry.Metrics;
-using OpenTelemetry.Resources;
-using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
@@ -15,8 +12,8 @@ var approved = bound.Where(key => config[key] != null).ToDictionary(key => key, 
 if (config["SecretsDirectory"] is { } path) config.AddKeyPerFile(path, optional: false, reloadOnChange: false);
 if (approved.Any(pair => config[pair.Key] != pair.Value))
     throw new InvalidOperationException("A secret conflicts with the approved identity or database configuration.");
-var cfg = new Settings(config);
-cfg.Validate();
+var catalogs = LivePolicy.Create(config);
+var cfg = new Settings(config, catalogs.Prepare());
 var certDir = cfg.Required("CERTIFICATE_DIRECTORY");
 var cert = X509Certificate2.CreateFromPemFile(Path.Combine(certDir, "tls.crt"), Path.Combine(certDir, "tls.key"));
 var db = PostgresConnection.Configure(cfg.Required("IDENTITY_DB"));
@@ -45,7 +42,7 @@ builder.Services.AddSingleton<State, PostgresState>();
 if (cfg.Native)
 {
     builder.Services.AddSingleton<IIdentityGuard, SupabaseGuard>();
-    if (cfg.Rules.Length > 0) builder.Services.AddSingleton<WorkloadTokens>();
+    builder.Services.AddSingleton<WorkloadTokens>();
 }
 else
 {
@@ -79,13 +76,10 @@ foreach (var name in new[] { "identity", "upstream" })
         }).RemoveAllLoggers();
 
 Instrumentation.Profile = config.GetValue<bool>("Telemetry:Profile");
-const string source = Instrumentation.Name;
-if (config.GetValue<bool>("Telemetry:Enabled"))
-    builder.Services.AddOpenTelemetry().ConfigureResource(r => r.AddService("delegation"))
-        .WithTracing(t => t.AddSource(source).AddOtlpExporter())
-        .WithMetrics(m => m.AddMeter(source).AddOtlpExporter());
+builder.Services.AddMcpTelemetry(config, "delegation", Instrumentation.Name);
 
 var app = builder.Build();
-if (cfg.Native && cfg.Rules.Length > 0) _ = app.Services.GetRequiredService<WorkloadTokens>();
+if (cfg.Native) _ = app.Services.GetRequiredService<WorkloadTokens>();
+app.UseLivePolicy(cfg, catalogs);
 app.Run(DelegationEndpoint.Create(app));
 app.Run();

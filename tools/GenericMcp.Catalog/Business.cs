@@ -1,4 +1,6 @@
 using System.Text;
+using System.Text.Json;
+using GenericMcp.Core;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using static Canonical;
@@ -75,7 +77,7 @@ internal sealed class Business
         foreach (var registration in input.Items("contracts")) Register(registration,isolation,false);
         if (pins!=null)
         {
-            var expected=input.Obj("data").Items("resources").Select(r=>r.Text("snapshot"))
+            var expected=input.Obj("data").Items("resources").Where(r=>r.ContainsKey("snapshot")).Select(r=>r.Text("snapshot"))
                 .Concat(registrations.Keys).Append("discovery").Select(n=>n+".json").ToArray();
             Distinct(expected);
             Require(pins.Select(p=>p.Key).ToHashSet().SetEquals(expected) &&
@@ -106,14 +108,15 @@ internal sealed class Business
         Match(profile.Text("releaseId"),@"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}");
         var resources=data.Items("resources").ToArray();
         if (resources.Length>0) Distinct(resources.Select(r=>r.Text("table")).ToArray());
-        if (resources.Length>0) Distinct(resources.Select(r=>r.Text("snapshot")).ToArray());
+        var snapshots = resources.Where(r=>r.ContainsKey("snapshot")).Select(r=>r.Text("snapshot")).ToArray();
+        if (snapshots.Length>0) Distinct(snapshots);
         Require(profile.Obj("views").Count==0 && resources.Length==profile.Obj("tables").Count,"incomplete resource registration");
         foreach (var item in resources)
         {
-            Fields(item,"table snapshot read export");
+            Fields(item,item.ContainsKey("snapshot") ? "table snapshot read export" : "table read export");
             var table=item.Text("table");
             Match(table,Identifier);
-            Match(item.Text("snapshot"),Identifier);
+            if (item.ContainsKey("snapshot")) Match(item.Text("snapshot"),Identifier);
             Require(table!="mcp_exposed_tables" && !tables.ContainsKey(table),"reserved or duplicate table");
             var read=item.Text("read");
             var export=item.Text("export");
@@ -121,7 +124,7 @@ internal sealed class Business
             Match(export,Scope);
             Require(read!=export || read==Entry,"read and export scopes must differ");
             var resource=profile.Obj("tables").Obj(table);
-            Fields(resource,"columns metadataScopes operations");
+            Fields(resource,"columns shape metadataScopes operations");
             var columns=Strings(resource["columns"]!);
             var visible=Strings(resource["metadataScopes"]!);
             Distinct(columns);
@@ -131,7 +134,16 @@ internal sealed class Business
             Require(columns.Contains("id") && visible.Contains(Entry) && visible.Contains(read),"missing key or metadata permission");
             metadata.Add(table,resource["metadataScopes"]!.DeepClone());
             var operations=new JsonObject();
-            var evidence=Snapshot(item.Text("snapshot"));
+            var shape = resource.Obj("shape").Deserialize<ReadShape>(JsonSerializerOptions.Web)
+                ?? throw new InvalidDataException("missing column contract");
+            shape.Validate(columns, resource.Obj("operations").Select(p=>p.Key));
+            var evidence = item.ContainsKey("snapshot") ? Snapshot(item.Text("snapshot")) :
+                new JsonArray(resource.Obj("operations").Select(p => (JsonNode)ObjOf(new
+                {
+                    operation = p.Key,
+                    sdk = new { name = p.Key[4..]+"_"+table+(p.Key=="row.export"?"_csv":""),
+                        inputSchema = shape.Arguments(p.Key), annotations = new { readOnlyHint = true } }
+                })).ToArray());
             var rows=evidence as JsonArray;
             if (rows==null)
             {
@@ -167,12 +179,15 @@ internal sealed class Business
                         schema.Obj("properties").Obj("id").Text("format")=="uuid","unexpected row key");
                     rule["key"]="id";
                 }
-                contracts.Add(tool,sdk.DeepClone());
+                // Evidence verifies the binding. The published contract must match runtime discovery,
+                // even if an old SDK fixture contains extra annotations or descriptions.
+                var description = ObjOf(new { name, inputSchema = shape.Arguments(op), annotations = new { readOnlyHint = true } });
+                contracts.Add(tool,description);
                 direct.Add(rule);
                 operations.Add(op,new JsonArray("role:authenticated"));
             }
             Require(operations.Count==resource.Obj("operations").Count && direct.Count<=128,"operation set mismatch");
-            tables.Add(table,ObjOf(new {columns,metadataScopes=new[]{"role:authenticated"},operations}));
+            tables.Add(table,ObjOf(new {columns,metadataScopes=new[]{"role:authenticated"},operations,shape=resource["shape"]}));
         }
         return profile.Text("releaseId");
     }
@@ -222,6 +237,17 @@ internal sealed class Business
                     target=="get_"+route.Text("resource")[7..],"invalid row target");
             Require(value.Length>0 && JsonNode.DeepEquals(sample["lookup"],ObjOf(new {name=target,arguments=new JsonObject{[to]=value}})),
                 "nested lookup drift");
+            var boundTable = table ? value : route.Text("resource")[7..];
+            Require(tables[boundTable]!["shape"]!["nested"]![service+"__"+name] is JsonArray,
+                "missing business field projection");
+            if (!table)
+            {
+                var shape = tables[boundTable]!.Obj("shape");
+                var consumed = new JsonObject();
+                foreach (var column in Strings(shape.Obj("nested")[service+"__"+name]!))
+                    consumed.Add(column, shape.Obj("types").Text(column));
+                Require(JsonNode.DeepEquals(consumed, sample["columns"]), "business projection differs from SDK facts");
+            }
             var rule=ObjOf(new {service,audience=service+"-mcp",tool=service+"__"+name,scope,from=field,target,to});
             if (table) rule["table"]=value;
             rule["workloadKeyRef"]=service.ToUpperInvariant()+"_WORKLOAD_KEY";
@@ -277,9 +303,8 @@ internal sealed class Business
                 ["workbuddy.json"]=Pretty(new {releaseId=id,scopes=optionalScopes.Prepend("openid"),tools=directory,retryOnSession404=directory}),
                 ["prepare.sql"]=Audit(pairs,false), ["after-drain.sql"]=Audit(retired,true)
             };
-            var services=names.ToDictionary(n=>n,n=>registrations[n].Scope);
-            services.Add("generic",Entry);
-            Manifests.Route(files,services,tools,scopes);
+            Observation.CatalogBudget(direct.Count, Encoding.UTF8.GetByteCount(files["generic.json"]),
+                Encoding.UTF8.GetByteCount(files["delegation.json"]), Encoding.UTF8.GetByteCount(files["contracts.json"]));
             Manifests.Render(files,names,pairs,isolation,images);
             files.Add("manifest.json",Pretty(new {releaseId=id,sha256=files.ToDictionary(p=>p.Key,p=>Sha(p.Value))}));
             yield return new(revision,files);

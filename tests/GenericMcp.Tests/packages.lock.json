@@ -494,8 +494,8 @@
       "genericmcp.business.client": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Business.Contracts": "[1.0.0-preview.3, )",
-          "GenericMcp.Core": "[0.5.0, )",
+          "GenericMcp.Business.Contracts": "[1.0.0-preview.4, )",
+          "GenericMcp.Core": "[0.6.0, )",
           "ModelContextProtocol.Core": "[2.5.0, 2.5.0]"
         }
       },
@@ -505,7 +505,7 @@
       "genericmcp.business.hosting": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Business.Client": "[1.0.0-preview.3, )",
+          "GenericMcp.Business.Client": "[1.0.0-preview.4, )",
           "ModelContextProtocol": "[2.5.0, 2.5.0]",
           "ModelContextProtocol.AspNetCore": "[2.5.0, 2.5.0]",
           "ModelContextProtocol.Core": "[2.5.0, 2.5.0]",
@@ -517,14 +517,13 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.Bcl.Cryptography": "[10.0.16, )",
-          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
-          "Npgsql": "[10.0.4, )"
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )"
         }
       },
       "genericmcp.generator": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Core": "[0.5.0, )"
+          "GenericMcp.Tools": "[1.0.0, )"
         }
       },
       "genericmcp.host": {
@@ -543,8 +542,9 @@
       "genericmcp.tools": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Core": "[0.5.0, )",
+          "GenericMcp.Core": "[0.6.0, )",
           "ModelContextProtocol.Core": "[2.5.0, 2.5.0]",
+          "Npgsql": "[10.0.4, )",
           "Supabase.Postgrest": "[8.19.0, )"
         }
       },

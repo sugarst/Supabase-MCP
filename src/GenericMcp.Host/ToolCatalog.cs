@@ -16,9 +16,27 @@ internal sealed class ToolCatalog
     internal IReadOnlyList<McpServerTool> Tools => tools;
     internal IEnumerable<CatalogTool> Entries => entries.Values;
     internal CatalogTool? Find(string name) => entries.GetValueOrDefault(name);
+    internal ReadSnapshot? Runtime { get; }
+    internal IReadOnlyDictionary<string, (string Target, string Resource)>? BusinessBindings { get; }
     internal FeatureOptions Features { get; }
     internal ReadCatalog? Profile { get; }
     internal IWriteAdapter? Adapter { get; }
+
+    // The governed host registers discovery once. Row operations are indexed per revision.
+    internal ToolCatalog(FeatureOptions features, ReadCatalog profile,
+        IReadOnlyDictionary<string, (string Target, string Resource)>? bindings = null) : this(features, null, [])
+    {
+        Profile = profile;
+        Runtime = new ReadSnapshot(profile);
+        BusinessBindings = bindings;
+        foreach (var (name, read) in Runtime.Reads)
+        {
+            if (!features.Crud.Read || (read.Operation == "row.export" && !features.ExportCsv)) continue;
+            var parameters = read.Description.InputSchema.GetProperty("properties").EnumerateObject()
+                .Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+            entries.Add(name, new(name, read.Operation, read.Table, parameters));
+        }
+    }
 
     internal ToolCatalog(FeatureOptions features, ReadCatalog? profile, IEnumerable<Type> generatedTypes, IWriteAdapter? adapter = null)
     {
@@ -124,7 +142,7 @@ internal sealed class ToolCatalog
     // A live column withdrawal disables the whole compiled projection. Added columns stay hidden.
     internal TableInfo? Project(TableInfo? table)
     {
-        if (table is null || table.Schema != "public") return null;
+        if (table is null || table.Schema != "public" || Runtime?.Matches(table) == false) return null;
         var (columns, key) = projections.GetValueOrDefault(table.Name);
         if (key != null && !table.Columns.Where(c => c.IsPrimaryKey).Select(c => c.Name).SequenceEqual([key]))
             return null;

@@ -10,13 +10,13 @@ Generic MCP handles data access. Domain teams own their business rules and roll 
 - **Generic MCP** provides reusable data access tools.
 - **Business MCP services** implement business rules that can evolve independently.
 - **Entry, Delegation and the MCP gateway** handle the public endpoint, identity and authorization, and aggregation of approved tools respectively.
-- **OpenTelemetry** provides optional observability. Enable it as needed.
+- **OpenTelemetry** provides optional observability. OTLP export is off by default and can be enabled per service. Database auditing stays active independently.
 
 Deploy and verify Supabase first. Supabase Auth service is the default. Enterprise deployments also require a ready, independently managed Keycloak instance when selected. Teams can use any AI coding assistant with the [SDK and templates](templates/README.md). An [implementation release](deploy/k3s/overlays/README.md) patches just one registered business container. New tools, access changes and data projections require catalog review. The public MCP endpoint remains `/mcp`.
 
 For example, Order MCP calls Generic MCP to retrieve an order, then checks its amount and status. The same Order MCP could later add a shipping eligibility tool with its own permissions and data dependencies. Order is an independent example.
 
-Built on .NET 10, Generic MCP restricts access to allowlisted tables and runs queries under the authenticated user's identity. The empty platform advertises only three discovery tools. Table operations require an approved catalog and its matching compiled projection.
+Built on .NET 10, Generic MCP restricts access to allowlisted tables and runs queries under the authenticated user's identity. The empty platform advertises only three discovery tools. The independently deployed .NET gateway discovers approved business backends at runtime. Once the shared services have been upgraded, adding supported tables or columns and revoking access require an approved catalog change. Generic MCP, Delegation and the gateway reload the catalog in place. Database schema changes alone grant no access. See the [rollout and recovery guide](deploy/k3s/overlays/README.md).
 
 [Project article (Chinese)](https://supabase-mcp-story.neoncompass6.chatgpt.site/) · [Interactive architecture diagram (Chinese)](https://supabase-mcp-unified.neoncompass6.chatgpt.site/)
 

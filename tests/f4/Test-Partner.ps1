@@ -10,9 +10,9 @@ $env:MCP_CATALOG_OUTPUT="$Box/evidence"
 Copy-Item "$PSScriptRoot/../../global.json" $Box
 Push-Location $Box
 try {
-    dotnet new install "$env:MCP_BUSINESS_FEED/GenericMcp.Business.Templates.1.0.0-preview.3.nupkg"
+    dotnet new install "$env:MCP_BUSINESS_FEED/GenericMcp.Business.Templates.1.0.0-preview.4.nupkg"
     dotnet new mcpbiz-dual -n Partner --service partner --tool1 order_seen --key1 orderId --target1 get_orders `
-        --tool2 stock_seen --key2 itemId --target2 get_stock_items --local-dev false --no-update-check -o consumer
+        --tool2 stock_seen --key2 itemId --target2 get_stock_items --field1 visibility --field2 visibility --local-dev false --no-update-check -o consumer
     Set-Location consumer
     git init -q
     git config user.name 'Partner fixture'
@@ -30,6 +30,13 @@ try {
     $spec=Get-Content spec.lock.json -Raw | ConvertFrom-Json
     $spec.contract='visibility.v1'
     $spec | ConvertTo-Json | Set-Content spec.lock.json
+    $cap = Get-Content capabilities.lock.json -Raw | ConvertFrom-Json
+    foreach ($tool in $cap.tools) {
+        $tool.columns=@{id='uuid'}
+        $tool.results=@($tool.name.Replace('_seen','_visible'),'not_visible')
+    }
+    $cap | ConvertTo-Json -Depth 8 | Set-Content capabilities.lock.json
+    $approved=(Get-FileHash capabilities.lock.json).Hash
     $budget=(Get-Content SPEC.md -Raw).Split('## B15')[-1]
     "# Partner visibility v1`n`n仅查本人可见的行，分别返回 order_visible 或 stock_visible。不可见返回 not_visible，禁止返回原始行。`n`n## B15$budget" | Set-Content SPEC.md
     dotnet restore
@@ -37,7 +44,7 @@ try {
     git add -- .
     git commit -qm 'Register two visibility tools'
     dotnet test -c Release --no-restore -warnaserror
-    dotnet publish Partner.Host -c Release --no-restore -o "$Box/publish" -p:UseAppHost=false
+    dotnet publish Partner.Host -c Release --no-restore -o "$Box/publish" -p:UseAppHost=false "-p:ApprovedCapabilitySha256=$approved"
     if ((git status --porcelain) -or !(Test-Path "$Box/evidence/partner.json")) { throw 'Missing evidence or untracked change' }
     git rev-parse HEAD
 } finally { Pop-Location }

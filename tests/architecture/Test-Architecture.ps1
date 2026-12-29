@@ -70,14 +70,19 @@ try {
         $folder = Split-Path $project
         $name = [IO.Path]::GetFileNameWithoutExtension($project)
         $profile = switch -Regex ($name) {
-            '^(GenericMcp\.Tools|GenericMcp\.Business\.Client)$' { 'Core' }
+            '^GenericMcp\.(Tools|Generator|Business\.(Client|Testing))$' { 'Core' }
             '^(GenericMcp\.(Host|Tests|Business\.(Hosting|Sdk))|DatabaseChecks|(Order|Inventory)Mcp\.(Host|Tests))$' { 'Host' }
             default { 'None' }
         }
         Assert-McpLock "$folder/packages.lock.json" $profile
-        if ($Feed) { Assert-McpAssets "$folder/obj/project.assets.json" $profile }
+        $database = $name -cin 'GenericMcp.Delegation.Host','GenericMcp.Host','GenericMcp.Tools','DatabaseChecks',
+            'GenericMcp.Delegation.Tests','GenericMcp.Tests','GenericMcp.Generator'
+        if (!$database -and (Select-String -LiteralPath "$folder/packages.lock.json" -Pattern '"Npgsql"\s*:')) {
+            throw "Unexpected PostgreSQL driver in $project"
+        }
+        if ($Feed) { Assert-McpAssets "$folder/obj/project.assets.json" $profile -PlatformDatabase:$database }
     }
-    if ($PublishedHost) { Assert-McpAssets "$PublishedHost/GenericMcp.Host.deps.json" Host }
+    if ($PublishedHost) { Assert-McpAssets "$PublishedHost/GenericMcp.Host.deps.json" Host -PlatformDatabase }
     if ($Feed) {
         $packages = @('GenericMcp.Core') + @(('Contracts','Client','Hosting','Sdk','Analyzers','Testing','Cli','Templates') |
             ForEach-Object { "GenericMcp.Business.$_" })
@@ -102,6 +107,17 @@ try {
                 }
             } finally { $zip.Dispose() }
         }
+    }
+
+    if ($Feed) {
+        $rejected=$false
+        try { Assert-McpAssets 'src/GenericMcp.Host/obj/project.assets.json' Host }
+        catch {
+            if ($_.Exception.Message -notlike 'Unexpected PostgreSQL driver*') { throw }
+            $rejected=$true
+        }
+        if (!$rejected) { throw 'Business consumer accepted platform database dependencies' }
+        Write-Output 'PASS business assets reject the platform driver'
     }
 
     # Reproduce drift without writing to any tracked lock.

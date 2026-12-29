@@ -142,6 +142,7 @@ public class CatalogTests
             Assert.Equal(id, lookup.GetProperty("arguments").GetProperty("id").GetGuid());
             Assert.Equal(("/internal/partner-audit/" + tool, key), Assert.Single(wire.Audits));
             samples.Add(tool, new { arguments, rejectedArguments, text = value.ToJsonString(),
+                columns = BusinessMcp.ReadFacts.Columns<VisibleRow>(),
                 lookup = new { name = target, arguments = lookup.GetProperty("arguments") } });
         }
         if (Environment.GetEnvironmentVariable("MCP_CATALOG_OUTPUT") is { Length: > 0 } output)

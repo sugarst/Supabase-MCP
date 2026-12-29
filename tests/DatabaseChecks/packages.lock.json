@@ -345,8 +345,7 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.Bcl.Cryptography": "[10.0.16, )",
-          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
-          "Npgsql": "[10.0.4, )"
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )"
         }
       },
       "genericmcp.delegation.host": {
@@ -375,8 +374,9 @@
       "genericmcp.tools": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Core": "[0.5.0, )",
+          "GenericMcp.Core": "[0.6.0, )",
           "ModelContextProtocol.Core": "[2.5.0, 2.5.0]",
+          "Npgsql": "[10.0.4, )",
           "Supabase.Postgrest": "[8.19.0, )"
         }
       },

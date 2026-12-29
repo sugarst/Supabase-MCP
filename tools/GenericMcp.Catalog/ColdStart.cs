@@ -96,7 +96,7 @@ internal sealed partial class ColdStart
         .Replace("__SERVICE_DOMAIN__", suffix).Replace("__ORIGIN__", origin.GetLeftPart(UriPartial.Authority))
         .Replace("__AUTHORITY__", origin.Authority).Replace("__PORT__", origin.Port.ToString(System.Globalization.CultureInfo.InvariantCulture))
         .Replace("https://mcp.example.invalid/mcp", origin.GetLeftPart(UriPartial.Authority)+"/mcp")
-        .Replace("__PUBLIC_JWKS__", jwks);
+        .Replace("\"__PUBLIC_JWKS__\"", jwks);
 
     private void Add(string version, string kind, string name, object spec) =>
         resources.Add(ObjOf(new { apiVersion=version, kind, metadata=new { name }, spec }));
@@ -227,7 +227,8 @@ internal sealed partial class ColdStart
         var maps=resources.Where(r=>r.Text("kind")=="ConfigMap").ToDictionary(r=>r.Obj("metadata").Text("name"));
         var mounted=new JsonObject();
         foreach (var volume in pod.ContainsKey("volumes") ? pod.Items("volumes") : [])
-            if (volume["configMap"] is JsonObject map && maps.TryGetValue(map.Text("name"),out var resource))
+            if (volume["configMap"] is JsonObject map && map.Text("name") != "catalog-live" &&
+                maps.TryGetValue(map.Text("name"),out var resource))
                 mounted[map.Text("name")]=resource.Obj("data").DeepClone();
         if (app=="generic") mounted["verification"]=maps["catalog-verification"].Obj("data").DeepClone();
         if (app=="delegation")
@@ -244,7 +245,7 @@ internal sealed partial class ColdStart
         });
     }
 
-    private JsonObject Assemble(JsonArray rendered,string policy)
+    private JsonObject Assemble(JsonArray rendered)
     {
         var routes=0;
         foreach (var item in rendered)
@@ -277,7 +278,7 @@ internal sealed partial class ColdStart
             .Except(["delegation","gateway","generic"]).Order(StringComparer.Ordinal).ToArray();
         Require(!business.Intersect(Foundation.Concat(["auth","deny-unmatched","delegation-cleanup"])).Any(),
             "reserved infrastructure name");
-        Map("catalog-approval",new {environment=ns,delegationSha256=policy});
+        Map("catalog-approval",new {environment=ns});
         Map("catalog-verification",new {delegationCertificateSha256=config.Text("delegationCertificateSha256")});
         if (external == null)
             Add("v1","PersistentVolumeClaim","pgdata",new {accessModes=new[]{"ReadWriteOnce"},
@@ -358,6 +359,6 @@ internal sealed partial class ColdStart
         return result;
     }
 
-    internal static JsonObject Render(JsonObject input,string environment,JsonArray rendered,JsonObject pins,string policy) =>
-        new ColdStart(input,environment,pins).Assemble(rendered,policy);
+    internal static JsonObject Render(JsonObject input,string environment,JsonArray rendered,JsonObject pins) =>
+        new ColdStart(input,environment,pins).Assemble(rendered);
 }

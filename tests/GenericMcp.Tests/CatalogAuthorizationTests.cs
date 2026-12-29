@@ -84,7 +84,7 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         Assert.Throws<InvalidOperationException>(() => new ToolCatalog(new(), null, [typeof(StockItemsTools)]));
         Assert.Throws<InvalidOperationException>(() => new ToolCatalog(new(), catalog with { ReleaseId = "other" }, [typeof(StockItemsTools)]));
         Assert.Throws<InvalidOperationException>(() => new ToolCatalog(new(), catalog, [typeof(StockItemsTools), typeof(StockItemsTools)]));
-        var narrower = ReadCatalog.Parse(Example.Replace(", \"available\"", ""));
+        var narrower = ReadCatalog.Parse(Example.Replace("\"sku\", \"available\"]", "\"sku\"]"));
         Assert.Throws<InvalidOperationException>(() => new ToolCatalog(new(), narrower, [typeof(StockItemsTools)]));
         var disabled = new ToolCatalog(new() { ExportCsv = false }, catalog, [typeof(StockItemsTools)]);
         Assert.Null(disabled.Find("export_stock_items_csv"));

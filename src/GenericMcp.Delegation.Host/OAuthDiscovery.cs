@@ -78,13 +78,13 @@ internal sealed class GatewayTokens : IDisposable
     private readonly SigningCredentials signing;
     private readonly string issuer;
     private readonly string audience;
-    private readonly ReleasePolicy policy;
+    private readonly Settings settings;
 
     public GatewayTokens(Settings cfg)
     {
         issuer = cfg.Required("GATEWAY_TOKEN_ISSUER");
         audience = cfg.Required("GATEWAY_TOKEN_AUDIENCE");
-        policy = cfg.Candidate!;
+        settings = cfg;
         key = RSA.Create();
         try
         {
@@ -105,7 +105,13 @@ internal sealed class GatewayTokens : IDisposable
 
     internal string Issue(Login user, Decision? decision, long now)
     {
+        var policy = settings.Candidate ?? throw new Rejected(503);
         Rejected.Require(user.Exp > now && user.Has(policy.EntryScope), 401);
+        // The internal router authorizes exact local names on every request, including discovery.
+        var generic = policy.Direct.Where(d => decision?.Tools.Contains(d.Tool) == true && d.Scopes.All(user.Has))
+            .Select(d => d.Tool["generic__".Length..]).Order(StringComparer.Ordinal).ToArray();
+        var business = policy.Rules.Where(r => decision?.Tools.Contains(r.Tool) == true && r.Allows(user))
+            .Select(r => r.Tool).Order(StringComparer.Ordinal).ToArray();
         var scopes = policy.Direct.Where(d => decision?.Tools.Contains(d.Tool) == true).SelectMany(d => d.Scopes)
             .Concat(policy.Rules.Where(r => decision?.Tools.Contains(r.Tool) == true && r.Allows(user)).Select(r => r.Scope))
             .Prepend(policy.EntryScope).Where(user.Has).Distinct(StringComparer.Ordinal);
@@ -117,7 +123,10 @@ internal sealed class GatewayTokens : IDisposable
             SigningCredentials = signing, TokenType = "at+jwt",
             Claims = new Dictionary<string, object> {
                 ["sub"] = user.Subject, ["scope"] = string.Join(' ', scopes),
-                ["pilot"] = user.Pilot ? "enabled" : "disabled"
+                ["pilot"] = user.Pilot ? "enabled" : "disabled",
+                ["generic_tools"] = generic, ["business_tools"] = business,
+                ["catalog_policy"] = settings.ActiveDigest!, ["catalog_projection"] = settings.MountedProjection ?? "",
+                ["catalog_revision"] = policy.Revision, ["catalog_epoch"] = decision?.Epoch ?? 0
             }
         });
     }

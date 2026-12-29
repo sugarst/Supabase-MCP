@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using GenericMcp.Business.Contracts;
 using GenericMcp.Core;
 using GenericMcp.Core.Auditing;
 using GenericMcp.Core.Auth;
@@ -32,7 +33,7 @@ public sealed class CatalogTests
         }
     }
 
-    private sealed class Lookup(ToolGuard downstream) : HttpMessageHandler
+    private sealed class Lookup(ToolGuard downstream, Task? release = null) : HttpMessageHandler
     {
         internal JsonElement? Call { get; private set; }
 
@@ -59,8 +60,9 @@ public sealed class CatalogTests
                 Assert.Equal("tools/call", rpc.GetProperty("method").GetString());
                 Assert.Null(Call);
                 Call = rpc.GetProperty("params");
+                if (release != null) await release.WaitAsync(ct);
                 var text = await downstream.RunAsync("get_stock_items", Actor, false, _ =>
-                    Task.FromResult(JsonSerializer.Serialize(new { id = Id, sku = "hidden", available = 2 })), ct);
+                    Task.FromResult(JsonSerializer.Serialize(new { id = Id, available = 2 })), ct);
                 result = new { content = new[] { new { type = "text", text } } };
             }
             return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { jsonrpc = "2.0", id, result }) };
@@ -69,6 +71,43 @@ public sealed class CatalogTests
 
     private static readonly AuthenticatedPrincipal Actor = new("actor", null, new HashSet<string>(),
         "fixture", new ClaimsPrincipal(new ClaimsIdentity([new Claim("inventory_grant", "fixture")])));
+
+    private sealed class ConcurrentRead(ISingleRead reader, TaskCompletionSource release)
+        : IBusinessTool<Guid, StockResult>
+    {
+        public async Task<StockResult> ExecuteAsync(Guid request, IBusinessContext context, CancellationToken ct)
+        {
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => reader.ReadAsync<StockFact>(Guid.NewGuid(), ct));
+            var first = reader.ReadAsync<StockFact>(request, ct);
+            try
+            {
+                Assert.False(first.IsCompleted);
+                await Assert.ThrowsAsync<UnauthorizedAccessException>(() => reader.ReadAsync<StockFact>(request, ct));
+            }
+            finally { release.TrySetResult(); }
+            Assert.Equal(2, (await first)!.Available);
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(() => reader.ReadAsync<StockFact>(request, ct));
+            return new StockResult("sufficient");
+        }
+    }
+
+    [Fact]
+    public async Task OnlyOneBoundReadCanRunEvenWithAConcurrentCaller()
+    {
+        using var activity = new System.Diagnostics.Activity("inventory-test").Start();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var limiter = new ToolRateLimiter(Options.Create(new RateLimitOptions()));
+        var guard = new ToolGuard(new Audit(), limiter);
+        using var lookup = new Lookup(guard, release.Task);
+        using var http = new HttpClient(lookup) { BaseAddress = new Uri("https://fixture.invalid/mcp") };
+        var accessor = new Microsoft.AspNetCore.Http.HttpContextAccessor
+            { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() };
+        accessor.HttpContext.Items[typeof(AuthenticatedPrincipal)] = Actor;
+        var execution = new BusinessExecution(accessor, new SingleReadClient(http, StockCatalog.Policy), guard, StockCatalog.Policy);
+        await execution.RunAsync<Guid, StockResult>(Id, Id, read => new ConcurrentRead(read, release),
+            value => value.Result == "sufficient", TestContext.Current.CancellationToken);
+        Assert.NotNull(lookup.Call);
+    }
 
     [Fact]
     public async Task CatalogSnapshotOfInventoryTool()
@@ -145,7 +184,7 @@ public sealed class CatalogTests
             Directory.CreateDirectory(output);
             var samples = new Dictionary<string, object> { [tool.Name] = new
             {
-                arguments, rejectedArguments, text = value.ToJsonString(),
+                arguments, rejectedArguments, text = value.ToJsonString(), columns = ReadFacts.Columns<StockFact>(),
                 lookup = new { name = nested.GetProperty("name"), arguments = nested.GetProperty("arguments") }
             } };
             await File.WriteAllTextAsync(Path.Combine(output, "inventory.json"),
@@ -159,15 +198,15 @@ public sealed class CatalogTests
     [InlineData(1, "insufficient")]
     [InlineData(0, "insufficient")]
     public void StockDecision(int available, string expected) =>
-        Assert.Equal(expected, CheckStock.Compare(Id, 2, JsonSerializer.Serialize(new { id = Id, available })));
+        Assert.Equal(expected, CheckStock.Compare(Id, 2, new StockFact(Id, available)));
 
     [Fact]
     public void RejectsMalformedOrMismatchedRows()
     {
-        Assert.Equal("not_visible", CheckStock.Compare(Id, 1, "null"));
+        Assert.Equal("not_visible", CheckStock.Compare(Id, 1, null));
         foreach (var row in new object[] { new { id = Guid.Empty, available = 4 }, new { id = Id },
-                     new { id = Id, available = -1 }, new { id = Id, available = 1.5 } })
-            Assert.Throws<InvalidDataException>(() => CheckStock.Compare(Id, 1, JsonSerializer.Serialize(row)));
+                     new { id = Id, sku = "hidden", available = 3 }, new { id = Id, available = -1 }, new { id = Id, available = 1.5 } })
+            Assert.Throws<InvalidDataException>(() => CheckStock.Compare(Id, 1, BusinessMcp.ReadFacts.Decode<StockFact>(Id, JsonSerializer.Serialize(row))));
     }
 
     [Fact]

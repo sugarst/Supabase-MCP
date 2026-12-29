@@ -64,12 +64,52 @@ public sealed class WorkloadAuditTests
     }
 
     private static string Key() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-    private static WebApplication Build()
+    [Fact]
+    public async Task AuditFollowsTheActiveDirectoryAndUsesOnlyTheVerifierForThatTool()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var receiver = new Receiver();
+        IReadOnlyDictionary<string,string> current = new Dictionary<string,string>();
+        var data = new ToolCatalog(new(), GenericMcp.Core.ReadCatalog.Parse("""{"releaseId":"audit","tables":{},"views":{}}"""));
+        await using var app = Build(() => new RuntimeCatalog(data, new CatalogGate("", "", "", ""), current));
+        app.UseWorkloadAudit(receiver);
+        await app.StartAsync(ct);
+        var proof = Key();
+        using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        async Task<HttpStatusCode> Send(string key)
+        {
+            http.DefaultRequestHeaders.Authorization = new("Bearer", key);
+            var value = new ReadAuditResult(Guid.NewGuid(), Key()[..32], Key()[..16], Key(), 5, "ok");
+            using var content = new StringContent(JsonSerializer.Serialize(value), Encoding.UTF8,"application/json");
+            using var response = await http.PostAsync("/internal/iris-audit/check_stock",content,ct);
+            return response.StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.NotFound, await Send(proof));
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(proof)));
+            File.WriteAllText(Path.Combine(dir.FullName,"iris__check_stock"),hash);
+            current = CatalogVerifiers.Load(dir.FullName, ["iris__check_stock"]);
+            Assert.Equal(HttpStatusCode.Unauthorized, await Send(hash));
+            Assert.Equal(HttpStatusCode.NoContent, await Send(proof));
+            File.WriteAllText(Path.Combine(dir.FullName,"other__check_stock"),hash);
+            Assert.Throws<InvalidDataException>(() => CatalogVerifiers.Load(dir.FullName,
+                ["iris__check_stock","other__check_stock"]));
+            current = new Dictionary<string,string>();
+            Assert.Equal(HttpStatusCode.NotFound, await Send(proof));
+            Assert.Single(receiver.Events);
+        }
+        finally { dir.Delete(true); }
+    }
+
+    private static WebApplication Build(Func<RuntimeCatalog>? runtime = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddSingleton(Options.Create(new RateLimitOptions()));
         builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
+        if (runtime != null) builder.Services.AddScoped(_ => runtime());
         var app = builder.Build();
         app.Use((context, next) =>
         {

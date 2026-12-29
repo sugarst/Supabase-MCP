@@ -243,7 +243,7 @@ if (!$rows -or @($rows | Where-Object { $_.Version -cne '2.5.0' -or !$_.Hash }).
 
 ### 5.3 补充验证与集群审批输入
 
-**C2 发布**　[发布脚本](../tools/GenericMcp.Generator/Publish-Projection.ps1)先输出到临时目录，再调用 `dotnet GenericMcp.Host.dll --verify-projection CATALOG SHA256`。此处 SHA256 是 `generic.json` 原始字节的摘要，区别于脚本接收的 `projection.json` 审批摘要。Host 校验编译标记、发布标识、表集合并构造实际工具目录，检查投影列和工具数量。任何一步失败均不得创建最终交付目录。纯平台没有编译标记，目录中不得包含表。
+**C2 发布路径已由 S1/S4 接替**。原按表生成并编译 Host 的脚本已退役。使用同一 Host 校验运行目录，由[受控激活流程](../deploy/k3s/overlays/README.md)核对两份文件摘要与生效版本。
 
 **C3 本机复跑**　准备 PowerShell 7.4 及以上、本地 Linux 容器引擎和已缓存的两份同架构 Alpine 镜像。使用本次快照和镜像锁，在同一 `MCP_CATALOG_OUTPUT` 下通过 Catalog 的 `business --inventory-only` 生成 `inventory-only/r1` 至 `r3`，通过 `rehearse` 生成唯一的 `rehearsal-*/review.json`。先完成依赖还原，再从仓库根目录运行。以下摘要为本次通过的组合。
 

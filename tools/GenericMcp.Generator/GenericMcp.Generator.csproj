@@ -6,7 +6,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\GenericMcp.Core\GenericMcp.Core.csproj" />
+    <ProjectReference Include="..\..\src\GenericMcp.Tools\GenericMcp.Tools.csproj" />
   </ItemGroup>
 
   <ItemGroup>

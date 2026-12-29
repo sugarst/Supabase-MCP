@@ -191,8 +191,8 @@
       "genericmcp.business.client": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Business.Contracts": "[1.0.0-preview.3, )",
-          "GenericMcp.Core": "[0.5.0, )",
+          "GenericMcp.Business.Contracts": "[1.0.0-preview.4, )",
+          "GenericMcp.Core": "[0.6.0, )",
           "ModelContextProtocol.Core": "[2.5.0, 2.5.0]"
         }
       },
@@ -202,7 +202,7 @@
       "genericmcp.business.hosting": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Business.Client": "[1.0.0-preview.3, )",
+          "GenericMcp.Business.Client": "[1.0.0-preview.4, )",
           "ModelContextProtocol": "[2.5.0, 2.5.0]",
           "ModelContextProtocol.AspNetCore": "[2.5.0, 2.5.0]",
           "ModelContextProtocol.Core": "[2.5.0, 2.5.0]",
@@ -217,7 +217,6 @@
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.16, )",
           "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
-          "Npgsql": "[10.0.4, )",
           "System.Threading.RateLimiting": "[10.0.16, )"
         }
       },
@@ -287,15 +286,6 @@
         "dependencies": {
           "Microsoft.Extensions.AI.Abstractions": "11.1.0",
           "Microsoft.Extensions.Logging.Abstractions": "11.0.1"
-        }
-      },
-      "Npgsql": {
-        "type": "CentralTransitive",
-        "requested": "[10.0.4, )",
-        "resolved": "10.0.4",
-        "contentHash": "m2VCpcU9MKD8lLxTn+YaNIRWd+Gz3y/9wIaM+2ifDF24xZ2Kvvjx4CDB2BIgobr1Gj6a/gsdmfz1sQ+kmd7liw==",
-        "dependencies": {
-          "Microsoft.Extensions.Logging.Abstractions": "10.0.0"
         }
       },
       "OpenTelemetry.Exporter.OpenTelemetryProtocol": {

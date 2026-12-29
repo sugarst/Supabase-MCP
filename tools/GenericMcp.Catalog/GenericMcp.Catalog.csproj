@@ -4,6 +4,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/GenericMcp.Core/ReadShape.cs" Link="ReadShape.cs" />
     <ProjectReference Include="../GenericMcp.Governance/GenericMcp.Governance.csproj" />
     <PackageReference Include="YamlDotNet" />
     <InternalsVisibleTo Include="GenericMcp.Governance.Tests" />

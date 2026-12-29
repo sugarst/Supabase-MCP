@@ -1,6 +1,5 @@
 using OrderMcp.Domain;
 using System.Globalization;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace OrderMcp.Host;
@@ -21,28 +20,24 @@ internal sealed record OrderCheck(Guid Id, decimal? Amount, string? Status)
         return new(id, amount is null ? null : decimal.Parse(amount, CultureInfo.InvariantCulture), status);
     }
 
-    public CheckResult Compare(string json)
+    public CheckResult Compare(OrderFact? row)
     {
-        using var doc = JsonDocument.Parse(json);
-        var row = doc.RootElement;
-        if (row.ValueKind == JsonValueKind.Null) return new("not_found_or_not_visible", [], []);
-        if (row.ValueKind != JsonValueKind.Object || !row.TryGetProperty("id", out var id) || id.GetGuid() != Id)
-            throw new InvalidDataException("Unexpected order response.");
+        if (row == null) return new("not_found_or_not_visible", [], []);
+        if (row.Id != Id) throw new InvalidDataException("Unexpected order response.");
+        if (!Known(row.Status) || row.Amount is < 0 or > 9999999999.99m ||
+            ((decimal.GetBits(row.Amount)[3] >> 16) & 255) > 2)
+            return new("needs_review", [], []);
 
         List<string> checks = [], differences = [];
         if (Amount is not null)
         {
-            if (!row.TryGetProperty("amount", out var value) || value.ValueKind != JsonValueKind.Number ||
-                !value.TryGetDecimal(out var amount)) return new("needs_review", [], []);
             checks.Add("amount");
-            if (!OrderPolicy.AmountMatches(amount, Amount.Value)) differences.Add("amount");
+            if (!OrderPolicy.AmountMatches(row.Amount, Amount.Value)) differences.Add("amount");
         }
         if (Status is not null)
         {
-            if (!row.TryGetProperty("status", out var value) || value.ValueKind != JsonValueKind.String ||
-                !Known(value.GetString())) return new("needs_review", [], []);
             checks.Add("status");
-            if (!OrderPolicy.StatusMatches(value.GetString(), Status)) differences.Add("status");
+            if (!OrderPolicy.StatusMatches(row.Status, Status)) differences.Add("status");
         }
         return new(differences.Count == 0 ? "match" : "mismatch", [.. differences], [.. checks]);
     }

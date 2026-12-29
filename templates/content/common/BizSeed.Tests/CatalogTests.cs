@@ -8,7 +8,8 @@ using ModelContextProtocol.Protocol;
 
 public class CatalogTests
 {
-    private sealed record Binding(string Name, string From, string Target, string To, int MaxCalls, bool ReadOnly);
+    private sealed record Binding(string Name, string From, string Target, string To, int MaxCalls, bool ReadOnly,
+        Dictionary<string,string> Columns, string[] Results, int DeadlineMs);
     private sealed record Profile(string Service, string Scope, Binding[] Tools);
 
     [Fact]
@@ -26,7 +27,10 @@ public class CatalogTests
         Assert.Distinct(profile.Tools.Select(t => t.From.ToLowerInvariant()));
         var reads = new List<JsonElement>();
         var boundaryId = Guid.Parse("55555555-5555-4555-8555-555555555555");
-        using var wire = new FixtureWire((_, id) => JsonSerializer.Serialize(new { id, score = id == boundaryId ? 5 : 10, hidden = true }))
+        using var wire = new FixtureWire((target, id) => JsonSerializer.Serialize(new Dictionary<string, object>
+        {
+            ["id"] = id, [profile.Tools.First(t => t.Target == target).Columns.Single(p => p.Value == "integer").Key] = id == boundaryId ? 5 : 10
+        }))
             { Observe = reads.Add };
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -49,7 +53,11 @@ public class CatalogTests
             Assert.Equal(tools.Select(t => t.Name), boundary.Keys.Order(StringComparer.Ordinal));
         foreach (var binding in profile.Tools)
         {
+            Assert.Equal(binding.Columns.OrderBy(p => p.Key, StringComparer.Ordinal),
+                BusinessTools.Projection(binding.Name).OrderBy(p => p.Key, StringComparer.Ordinal));
             Assert.True(binding.ReadOnly);
+            Assert.Equal(6000, binding.DeadlineMs);
+            Assert.Equal(["positiveSeed", "negativeSeed", "not_visible"], binding.Results);
             Assert.Equal(1, binding.MaxCalls);
             Assert.Equal("id", binding.To);
             var tool = tools.Single(t => t.Name == binding.Name);
@@ -75,7 +83,7 @@ public class CatalogTests
             Assert.False(reply.IsError == true, JsonSerializer.Serialize(reply.Content));
             var value = JsonNode.Parse(Assert.IsType<TextContentBlock>(Assert.Single(reply.Content)).Text!)!;
             Assert.Equal(2, value.AsObject().Count);
-            Assert.Equal("eligible", value["result"]!.GetValue<string>());
+            Assert.Equal("positiveSeed", value["result"]!.GetValue<string>());
             Assert.Matches("^[0-9a-f]{32}$", value["traceId"]!.GetValue<string>());
             value["traceId"] = "<traceId>";
             var call = Assert.Single(reads);
@@ -83,6 +91,7 @@ public class CatalogTests
             Assert.Single(call.GetProperty("arguments").EnumerateObject());
             Assert.Equal(id, call.GetProperty("arguments").GetProperty("id").GetGuid());
             samples.Add(tool.Name, new { arguments, rejectedArguments, text = value.ToJsonString(),
+                columns = BusinessTools.Projection(binding.Name),
                 lookup = new { name = call.GetProperty("name"), arguments = call.GetProperty("arguments") } });
             if (boundary != null)
             {

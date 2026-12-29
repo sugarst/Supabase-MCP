@@ -1,6 +1,6 @@
 # 业务 MCP 定开接入指南
 
-> **当前接入使用 C1 独立模板。** 业务包统一为 `1.0.0-preview.3`，GenericMcp.Core 为 `0.5.0`，ModelContextProtocol 三个 NuGet 包精确锁定为 `[2.5.0]`。以下新流程取代原库存模板和按工具数区分任务版本的做法。请先阅读[当前模板说明](../templates/README.md)及[发行清单](../templates/tests/Release.json)。
+> **当前接入使用独立业务模板。** 业务包统一为 `1.0.0-preview.4`，GenericMcp.Core 为 `0.6.0`，ModelContextProtocol 三个 NuGet 包精确锁定为 `[2.5.0]`。以下新流程取代原库存模板和按工具数区分任务版本的做法。请先阅读[当前模板说明](../templates/README.md)及[发行清单](../templates/tests/Release.json)。
 
 ## 当前接入步骤
 
@@ -12,21 +12,29 @@ $feed = (Resolve-Path ./feed).Path
 $env:MCP_BUSINESS_FEED = $feed
 $env:NUGET_PACKAGES = Join-Path $PWD 'approved-cache'
 $env:MCP_CATALOG_OUTPUT = Join-Path $PWD 'observed'
-dotnet new install "$feed/GenericMcp.Business.Templates.1.0.0-preview.3.nupkg"
-dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.3 --tool-path ./tools --source $feed
-dotnet new mcpbiz -n Approval --service orderaudit --tool check_order --target get_orders --key orderId
+dotnet new install "$feed/GenericMcp.Business.Templates.1.0.0-preview.4.nupkg"
+dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.4 --tool-path ./tools --source $feed
+# 示例只演示单字段阈值。审批方须确认真实投影、结果、规则和测试。
+dotnet new mcpbiz -n Approval --service stockaudit --tool check_units --target get_stock_items --key itemId --field available --positive sufficient --negative insufficient
 Set-Location Approval
 dotnet restore Approval.slnx
 dotnet restore Approval.slnx --locked-mode
 dotnet test Approval.slnx -c Release --no-restore -warnaserror
-dotnet publish Approval.Host -c Release --no-restore -o publish -p:UseAppHost=false
+# 受信发布作业在仓外配置批准值
+dotnet publish Approval.Host -c Release --no-restore -o publish -p:UseAppHost=false "-p:ApprovedCapabilitySha256=$env:MCP_APPROVED_CAPABILITY_SHA256"
 Import-Module ./eng/McpPackages.psm1
 Assert-McpConsumer Approval
 ```
 
-3. 核对并提交锁文件。由平台独立签收 `orderaudit.json`、权限映射、工具名称、参数和服务身份。以后还原必须带 `--locked-mode`。
-4. 三类规则任务一律使用 `specVersion: "1.2"`。外部任务提供 `base`、`snapshot`、`allowedFiles` 和单次只读能力。以本例为例，公开名为 `orderaudit__check_order`，读取映射为 `orderId → get_orders(id)`，规则文件为 `Approval.Domain/Policy.cs`。双工具的同伴领域不可编辑。不得修改受信锁来适配任务。
+3. 核对并提交锁文件。由平台独立签收 `stockaudit.json`、权限映射、工具名称、参数和服务身份。以后还原必须带 `--locked-mode`。
+4. 三类规则任务一律使用 `specVersion: "1.2"`。外部任务提供 `base`、`snapshot`、`allowedFiles` 和单次只读能力。以本例为例，公开名为 `stockaudit__check_units`，读取映射为 `itemId → get_stock_items(id)`，规则文件为 `Approval.Domain/Policy.cs`。双工具的同伴领域不可编辑。不得修改受信锁来适配任务。
 5. 在干净的已提交候选仓运行 `../tools/mcpbiz verify --task ../task.json --format json`。验证成功后再提交登记与隔离验收。缺少能力或旧任务被拒绝时，向审批方申请新任务。
+
+### 能力与发布边界
+
+- 首次绑定由受信作业核对能力锁、工具实测快照和平台批准投影，冻结输入、字段及类型、权限、结果和执行预算。`MCP_APPROVED_CAPABILITY_SHA256` 是审批方持有的 `capabilities.lock.json` 原始字节摘要，不得由待发布仓自行生成。默认 `score` 和 `get_demo_records` 仅限本地开发。
+- SDK 用 `ISingleRead.ReadAsync<T>` 绑定原始 UUID。只读一次，总预算 6000 毫秒，不重试。无可见行与返回行不符合投影分开处理。复杂输入见[订单](../samples/OrderMcp/capabilities.lock.json)和[库存](../samples/InventoryMcp/capabilities.lock.json)。首次绑定时需安装已审核的适配器及测试，参考[模板离线验收](../templates/tests/Test-Templates.ps1)。
+- 业务层不需要配置采集器或编写导出代码。业务宿主统一使用[可选 OpenTelemetry](../README.md#可选的-opentelemetry)。接入与否不改变认证、审计和限流。业务后端只向内部网关登记，外部客户端只连 `/mcp`。
 
 ## 历史 F4 演练记录
 

@@ -1,5 +1,16 @@
 # SOP：新增暴露表
 
+## 当前只读平台的操作路径
+
+1. 先核对 Supabase 表结构、主键、列类型、租户策略、数据库权限及 RLS。创建表或新增数据库字段不会自动向 MCP 开放。
+2. 参照[资源登记示例](../catalog/business/services.json)中的 `data.resources` 登记读与导出范围，在[表结构示例](../catalog/combined.example.json)对应的 `tables` 节点声明 `columns`、`shape`、`metadataScopes` 和 `operations`。由[目录编译器](../tools/GenericMcp.Catalog/Business.cs)校验表与资源一一对应，单独审核每个业务工具的最小消费范围。核对生成的工具契约、数据类型、配额、原活动版本和已登记业务的依赖。新增类型或执行语义需要单独评审平台改造。
+3. 首次部署按[部署指南](../deploy/k3s/README.md)执行。已有动态运行时按[目录发布与恢复步骤](../deploy/k3s/overlays/README.md)走 G 类变更。只用获批补丁预备 `catalog-live` 内的 `generic.json` 和 `delegation.json`。核对全部共享副本后完成数据库激活、逐副本确认和对账。无需生成表专用 C#、重新构建镜像或滚动共享服务。
+4. 在同一个公开 `/mcp` 入口验证授权用户的发现、调用、允许列和审计。向无权用户隐藏工具并拒绝缓存名称调用，检查跨租户读取和撤权效果。业务 SDK 只读获准的消费子集。激活后需修正时使用更高修订重新审批。
+
+详见[架构收敛方案](通用MCP能力沉淀与业务SDK、工程模板及独立发布架构收敛技术方案.md)。以下为旧流程留档，不能把其中的脚本、直接开关和重新编译步骤用于当前发布。
+
+## 历史生成器流程
+
 > 本文记录当时的设计或验收结果。已退役的源码链接固定到清理前的提交。新安装和验证请使用[当前架构方案](Generic-MCP-全新架构与历史兼容清理技术方案.md)和[部署指南](../deploy/k3s/README.md)。
 
 > 目标读者：负责把业务表接入通用 MCP 的开发 / DBA。
@@ -15,7 +26,7 @@
 
 受控发布还需按[交付与治理](Generic-MCP-交付与治理.md)登记表和 SDK 快照，检查新增列、权限和业务依赖。仅在隔离生成库开启暴露，目标库先保持关闭，随激活事务切换。下文的直接开关命令适用于隔离库和未启用治理的兼容场景。
 
-先区分三个检查点。`list_tables` 和 `describe_table` 读取元数据，`tools/list` 列出已编译且有权使用的工具，实际行数据由 PostgREST 以用户身份查询。前两者成功，仍可能没有业务行权限。[SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) 固定读取 `public`，基础表需要在白名单中、开启 RLS 且对内省账号可见。`list_views` 只列白名单视图名，生成器不为视图生成 CRUD。
+先区分三个检查点。`list_tables` 和 `describe_table` 读取元数据，`tools/list` 列出已编译且有权使用的工具，实际行数据由 PostgREST 以用户身份查询。前两者成功，仍可能没有业务行权限。[SchemaIntrospector](https://github.com/sugarst/Supabase-MCP/blob/ede01ed7c5d54e07ae2898f3a8309a352335f5c4/src/GenericMcp.Core/SchemaIntrospector.cs) 固定读取 `public`，基础表需要在白名单中、开启 RLS 且对内省账号可见。`list_views` 只列白名单视图名，生成器不为视图生成 CRUD。
 
 ## 步骤 1：确认表已开启 RLS
 

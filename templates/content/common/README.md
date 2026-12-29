@@ -1,14 +1,14 @@
 # BizSeed
 
-服务 `serviceSeed`，作用域 `serviceSeed.check`。先读 SPEC.md、AGENTS.md 和 capabilities.lock.json。此示例只使用合成的 id 与 score，登记前需审核真实投影和规则。不要给模拟环境输入真实数据或凭据。
+服务 `serviceSeed`，作用域 `serviceSeed.check`。先读 SPEC.md、AGENTS.md 和 capabilities.lock.json。由受信初始化方核对能力锁中的列名、类型、工具输入、结果、授权及单次调用预算。合成字段 score 仅用于开发。业务团队日常只改已批准的领域规则。不要给模拟环境输入真实数据或凭据。
 
-使用 .NET 10 SDK，将环境变量 MCP_BUSINESS_FEED 设为已批准的包源地址或绝对目录。
+发布时由仓外审批方提供 MCP_APPROVED_CAPABILITY_SHA256，绑定 capabilities.lock.json 原始字节，禁止从待发布工作树自签。可观测默认关闭。开启时由部署方为目标服务提供 Telemetry__Enabled=true 和 OTEL_EXPORTER_OTLP_ENDPOINT。审计、认证和限流始终独立运行。使用 .NET 10 SDK，将环境变量 MCP_BUSINESS_FEED 设为已批准的包源地址或绝对目录。
 
 ```powershell
 dotnet restore BizSeed.slnx
 dotnet build BizSeed.slnx -c Release --no-restore -warnaserror
 dotnet test BizSeed.slnx -c Release --no-build
-dotnet publish BizSeed.Host/BizSeed.Host.csproj -c Release --no-restore -o publish -p:UseAppHost=false
+dotnet publish BizSeed.Host/BizSeed.Host.csproj -c Release --no-restore -o publish -p:UseAppHost=false "-p:ApprovedCapabilitySha256=$env:MCP_APPROVED_CAPABILITY_SHA256"
 Import-Module ./eng/McpPackages.psm1
 Assert-McpConsumer 'BizSeed'
 ```

@@ -12,7 +12,7 @@ $env:MCP_CATALOG_OUTPUT="$Box/baseline"
 & "$PSScriptRoot/New-MultiRuleSample.ps1" -Source $Source -Destination "$Box/consumer"
 Push-Location "$Box/consumer"
 try {
-    dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.3 --tool-path "$Box/tools" --source $env:MCP_BUSINESS_FEED
+    dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.4 --tool-path "$Box/tools" --source $env:MCP_BUSINESS_FEED
     git init -q
     git config user.name 'Dual fixture'
     git config user.email 'dual@example.invalid'

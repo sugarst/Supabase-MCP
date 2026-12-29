@@ -177,7 +177,7 @@ public sealed class CatalogTests
             Directory.CreateDirectory(output);
             var samples = new Dictionary<string, object> { [tool.Name] = new
             {
-                arguments, rejectedArguments, text = value.ToJsonString(),
+                arguments, rejectedArguments, text = value.ToJsonString(), columns = BusinessMcp.ReadFacts.Columns<OrderMcp.Host.OrderFact>(),
                 lookup = new { name = nested.GetProperty("name"), arguments = nested.GetProperty("arguments") }
             } };
             await File.WriteAllTextAsync(Path.Combine(output, "order.json"),

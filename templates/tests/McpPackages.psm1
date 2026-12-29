@@ -64,10 +64,11 @@ function Assert-McpLock([string]$Path, [string]$Profile) {
     }
 }
 
-function Assert-McpAssets([string]$Path, [string]$Profile) {
+function Assert-McpAssets([string]$Path, [string]$Profile, [switch]$PlatformDatabase) {
     $assets = Get-Content -Raw -LiteralPath $Path | ConvertFrom-Json -AsHashtable
     if ($null -eq $assets.libraries -or !$assets.targets.Count) { throw "Incomplete assets in $Path" }
     foreach ($set in @($assets.libraries) + @($assets.targets.Values)) {
+        if (!$PlatformDatabase -and ($set.Keys -match '^Npgsql/')) { throw "Unexpected PostgreSQL driver in $Path" }
         $names = foreach ($key in $set.Keys) {
             if ($key -notmatch '^ModelContextProtocol[./]') { continue }
             $id, $version = $key.Split('/')

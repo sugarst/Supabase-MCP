@@ -1,14 +1,14 @@
 # GenericMcp.Core
 
-当前包版本为 **0.5.0** (Apache-2.0)。供通用 Host 和独立定开服务复用身份验证、工具守卫、限流、审计契约、确认令牌和数据访问抽象。订单服务通过 NuGet 消费本包，只调用受限的通用工具，不直接访问业务库。
+当前包版本为 **0.6.0** (Apache-2.0)。供通用 Host 和独立定开服务复用身份验证、工具守卫、限流、审计契约、确认令牌和数据访问抽象。订单服务通过 NuGet 消费本包，只调用受限的通用工具，不直接访问业务库。
 
 ## 提供的公共 API
 
 | 命名空间 | 类型 | 说明 |
 | --- | --- | --- |
 | `GenericMcp.Core` | `SqlGuard` | 只读 SQL 守卫：剥离字面量与注释后做词法检查，拒绝写操作、多语句与危险函数调用 |
-| `GenericMcp.Core` | `ISqlExecutor` / `PostgrestRpcSqlExecutor` / `NpgsqlReadOnlySqlExecutor` | 用户态只允许单表 SELECT 子集，走 `mcp_select_rows` 结构化 RPC 和 RLS。运维态执行器不在 Host 注册 |
-| `GenericMcp.Core` | `ISchemaIntrospector` / `SchemaIntrospector` | Schema 发现：读 `information_schema` + `pg_description`，按 `mcp_exposed_tables` 白名单过滤 |
+| `GenericMcp.Core` | `ISqlExecutor` / `PostgrestRpcSqlExecutor` | 用户态只允许单表 SELECT 子集，走 `mcp_select_rows` 结构化 RPC 和 RLS。运维态执行器不在 Host 注册 |
+| `GenericMcp.Core` | `ISchemaIntrospector` | Schema 发现：读 `information_schema` + `pg_description`，按 `mcp_exposed_tables` 白名单过滤 |
 | `GenericMcp.Core` | `ToolGuard` | 工具调用统一包装：限流 + 审计，工具方法只写业务逻辑 |
 | `GenericMcp.Core.Auth` | `IAuthProvider` / `SupabaseAuthProvider` / `KeycloakAuthProvider` | 由宿主按模式注册一个实现。Supabase 和 Keycloak 均使用 JWKS |
 | `GenericMcp.Core.Auth` | `AuthenticatedPrincipal` / `ICurrentPrincipalAccessor` | 与身份源无关的统一身份主体 |
@@ -32,7 +32,7 @@ services.Configure<RateLimitOptions>(config.GetSection(RateLimitOptions.SectionN
 services.AddSingleton<IAuthProvider, SupabaseAuthProvider>();   // 或 KeycloakAuthProvider
 
 // 3) 能力层
-services.AddSingleton<ISchemaIntrospector, SchemaIntrospector>();
+// 仅平台端引用 GenericMcp.Tools 后注册 SchemaIntrospector。
 // 使用执行器需先注册宿主的 IPostgrestGateway 实现、ISchemaIntrospector 与 DatabaseOptions。
 services.AddSingleton<ISqlExecutor, PostgrestRpcSqlExecutor>();
 services.AddSingleton<IAuditSink, LoggingAuditSink>();
@@ -59,7 +59,7 @@ public async Task<string> MyTool(string arg, CancellationToken ct = default) =>
 
 ## 依赖
 
-`Npgsql`、`System.Threading.RateLimiting`、`Microsoft.IdentityModel.*`、`Microsoft.Extensions.*`。
+0.6.0 将 SchemaIntrospector、NpgsqlReadOnlySqlExecutor 和 Npgsql 驱动移至平台 GenericMcp.Tools。业务应用只消费契约、认证、守卫与限流能力。依赖包括 `System.Threading.RateLimiting`、`Microsoft.IdentityModel.*`、`Microsoft.Extensions.*`。
 
 **不依赖** `supabase` 组合包：PostgREST / Storage / Functions 访问通过 `IPostgrestGateway` /
 `IStorageGateway` / `IFunctionsGateway` 抽象，具体实现由宿主项目提供。这样定开 MCP

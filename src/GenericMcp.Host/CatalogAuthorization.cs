@@ -13,9 +13,10 @@ internal sealed class CatalogAuthorization(ToolCatalog catalog, ISchemaIntrospec
     private CapabilityRequest? restriction;
     private Task<ToolRoles>? roles;
 
-    private Task CheckCurrentAsync(CancellationToken ct)
+    internal string? Source => restriction?.Source;
+    internal Task CheckCurrentAsync(CancellationToken ct)
     {
-        var gate = services.GetService<CatalogGate>();
+        var gate = services.GetService<ICatalogGate>();
         if (gate != null) return gate.CheckAsync(restriction, ct);
         if (restriction is { Epoch: not null } or { Policy: not null } or { Source: not null } or { Environment: not null })
             throw new UnauthorizedAccessException();
@@ -37,6 +38,13 @@ internal sealed class CatalogAuthorization(ToolCatalog catalog, ISchemaIntrospec
             request.Tools.Distinct(StringComparer.Ordinal).Count() != request.Tools.Length ||
             request.Resources.Distinct(StringComparer.Ordinal).Count() != request.Resources.Length)
             throw new UnauthorizedAccessException();
+        if (request.Kind == "nested" && catalog.Runtime != null)
+        {
+            if (request.Source == null || catalog.BusinessBindings == null ||
+                !catalog.BusinessBindings.TryGetValue(request.Source, out var binding) ||
+                binding != (request.Tools[0][9..], request.Resources[0]))
+                throw new UnauthorizedAccessException();
+        }
         restriction = request;
     }
 
@@ -61,7 +69,10 @@ internal sealed class CatalogAuthorization(ToolCatalog catalog, ISchemaIntrospec
         if (table == null || !Includes(table.Name)) return null;
         if (profile != null && (!profile.Tables.TryGetValue(table.Name, out var rule) ||
             !Meets(rule.MetadataScopes, principal))) return null;
-        return catalog.Project(table);
+        var approved = catalog.Project(table);
+        if (approved == null || Source == null || catalog.Runtime == null) return approved;
+        var fields = profile!.Tables[approved.Name].Shape!.Nested[Source];
+        return approved with { Columns = approved.Columns.Where(c => fields.Contains(c.Name)).ToArray() };
     }
 
     public bool VisibleView(string name, AuthenticatedPrincipal principal) =>

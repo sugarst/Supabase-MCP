@@ -7,6 +7,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       MCP_BUSINESS_FEED: ${{ vars.MCP_BUSINESS_FEED }}
+      ApprovedCapabilitySha256: ${{ vars.MCP_APPROVED_CAPABILITY_SHA256 }}
       MCP_CATALOG_OUTPUT: ${{ github.workspace }}/TestResults/observed
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09

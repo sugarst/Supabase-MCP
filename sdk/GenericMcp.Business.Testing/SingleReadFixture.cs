@@ -9,11 +9,11 @@ public sealed class SingleReadFixture(Guid expectedId, string response) : ISingl
     private int calls;
     public int Calls => calls;
 
-    public Task<string> ReadAsync(Guid id, CancellationToken cancellationToken)
+    public Task<T?> ReadAsync<T>(Guid id, CancellationToken cancellationToken) where T : class, IReadFact
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (expectedId == Guid.Empty || id != expectedId || Interlocked.Increment(ref calls) != 1)
             throw new InvalidOperationException("AI005: unexpected lookup.");
-        return Task.FromResult(response);
+        return Task.FromResult(BusinessMcp.ReadFacts.Decode<T>(expectedId, response));
     }
 }

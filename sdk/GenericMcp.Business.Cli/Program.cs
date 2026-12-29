@@ -88,6 +88,16 @@ try
         var evidence = Directory.CreateDirectory(Path.Combine(box,"observed")).FullName;
         Run(box,"dotnet",["restore",solution,"--locked-mode"]);
         Run(box,"dotnet",["build",solution,"-c","Release","--no-restore","-warnaserror"]);
+        foreach (var path in Directory.EnumerateFiles(box, "packages.lock.json", SearchOption.AllDirectories))
+        {
+            using var graph = JsonDocument.Parse(File.ReadAllBytes(path));
+            foreach (var target in graph.RootElement.GetProperty("dependencies").EnumerateObject())
+            foreach (var lib in target.Value.EnumerateObject())
+                if (lib.Name.Equals("Npgsql", StringComparison.OrdinalIgnoreCase) ||
+                    lib.Name.StartsWith("ModelContextProtocol", StringComparison.OrdinalIgnoreCase) &&
+                    lib.Value.GetProperty("resolved").GetString() != "2.5.0")
+                    return Report(2,"AI003: unapproved runtime dependency");
+        }
         string[] domains = suite.Tools.Length == 1 ? [project+".Domain"] :
             suite.Tools.Select(t => project+"_"+t.Name+".Domain").ToArray();
         foreach (var domain in domains)

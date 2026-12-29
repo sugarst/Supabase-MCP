@@ -6,6 +6,7 @@ public sealed class GovernanceTests
 {
     [Theory]
     [InlineData(0,0)]
+    [InlineData(0x4D435031,3)]
     [InlineData(0x4D435031,2)]
     public void RejectsForeignOrUnsupportedLedger(int appId,int version)
     {
@@ -107,6 +108,40 @@ public sealed class GovernanceTests
     }
 
     [Fact]
+    public void CapacityReservesSurgeOnceAndIncludesThePlatform()
+    {
+        var cases = new (string[] Services,int Concurrency,int Rate)[]
+        {
+            ([],2,12), (["order"],4,36), (["order","inventory"],6,60),
+            (["order","depotunit1","depotunit2"],6,60)
+        };
+        foreach (var (services,peak,perMinute) in cases)
+        {
+            var result=Observation.Capacity(services);
+            Assert.Equal(peak,result.Number("concurrency"));
+            Assert.Equal(perMinute,result.Number("perMinute"));
+            Assert.Equal(result.Text("isolationSha256"),Digest(Observation.Isolation(services)));
+        }
+        Assert.Throws<InvalidDataException>(()=>Observation.Capacity(new[]{"order","inventory"}.Union(["third"])));
+        Assert.Throws<InvalidDataException>(()=>Observation.Capacity(["order","order"]));
+        var revised=Observation.Isolation([]).Obj("policy");
+        revised["version"]=2;
+        revised["pool"]=8;
+        revised["genericPerMinute"]=84;
+        string[] expanded=["order","inventory","third"];
+        var approval=Digest(revised);
+        Assert.Equal(6,Observation.ReviewCapacity(expanded,revised,approval).Number("peak"));
+        revised["pool"]=9;
+        Assert.Throws<InvalidDataException>(()=>Observation.ReviewCapacity(expanded,revised,approval));
+        Assert.Throws<InvalidDataException>(()=>Observation.Capacity(expanded));
+        Observation.CatalogBudget(128,400_000,600_000,1_000_000);
+        Assert.Throws<InvalidDataException>(()=>Observation.CatalogBudget(129,1,1,1));
+        Assert.Throws<InvalidDataException>(()=>Observation.CatalogBudget(128,400_000,600_001,1));
+        Assert.Throws<InvalidDataException>(()=>Observation.CatalogBudget(128,1,1,1_000_001));
+        Assert.Throws<InvalidDataException>(()=>Observation.CatalogBudget(128,int.MaxValue,1,1));
+    }
+
+    [Fact]
     public void CapacityIncludesBothToolUnits()
     {
         var isolation = Observation.Isolation(["depotunit2","depotunit1","order"]);
@@ -114,6 +149,64 @@ public sealed class GovernanceTests
         Assert.Equal(48,isolation.Number("rate"));
         Assert.Throws<InvalidDataException>(() => Observation.Isolation(["depotunit1"]));
         Assert.Throws<InvalidDataException>(() => Observation.Isolation(["one","two","three"]));
+    }
+
+    [Fact]
+    public void ReviewedReadmissionBindsBothServiceVersionsAndDrainEvidence()
+    {
+        var prior=new JsonObject { ["image"]="registry.example/team/stock@sha256:"+Digest("a"),["sdk"]=Digest("one") };
+        var next=new JsonObject { ["image"]="registry.example/team/stock@sha256:"+Digest("b"),["sdk"]=Digest("two") };
+        var proof=new JsonObject { ["from"]=Digest(prior),["to"]=Digest(next),
+            ["approval"]="independent-review",["drain"]=Digest("verified exit") };
+        Ledger.CheckUpgrade(prior,next,proof);
+        next["sdk"]=Digest("three");
+        Assert.Throws<InvalidDataException>(()=>Ledger.CheckUpgrade(prior,next,proof));
+        proof["to"]=Digest(next);
+        proof["drain"]="unknown";
+        Assert.Throws<InvalidDataException>(()=>Ledger.CheckUpgrade(prior,next,proof));
+    }
+
+    [Fact]
+    public void SealedJournalIsBackedUpOnceAndOpenJournalCannotUpgrade()
+    {
+        var directory=Directory.CreateTempSubdirectory();
+        try
+        {
+            foreach (var pending in new[]{true,false})
+            {
+                var path=Path.Combine(directory.FullName,pending?"pending.db":"closed.db");
+                using (var connection=new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False"))
+                {
+                    connection.Open();
+                    using var command=connection.CreateCommand();
+                    command.CommandText="""
+                        PRAGMA application_id=0x4D435031;
+                        PRAGMA user_version=1;
+                        CREATE TABLE journal(seq INTEGER PRIMARY KEY,id TEXT UNIQUE NOT NULL,body TEXT NOT NULL,
+                            approval TEXT NOT NULL,receipt TEXT);
+                        INSERT INTO journal VALUES(1,$id,$body,'fixture',$receipt);
+                        """;
+                    var plan=Parse("""{"seq":1,"kind":"initialization","after":{"services":{}}}""");
+                    command.Parameters.AddWithValue("$id",Digest(plan));
+                    command.Parameters.AddWithValue("$body",Encode(plan));
+                    command.Parameters.AddWithValue("$receipt",pending ? DBNull.Value : Digest(plan["after"]));
+                    command.ExecuteNonQuery();
+                }
+                if (pending)
+                {
+                    Assert.Throws<InvalidDataException>(()=>new Ledger(path));
+                    Assert.False(File.Exists(path+".v1.bak"));
+                    continue;
+                }
+                for(var i=0;i<2;i++)
+                {
+                    using var ledger=new Ledger(path);
+                    Assert.Empty(ledger.Run(Parse("""{"action":"status"}""")).Obj("confirmed").Obj("services"));
+                    Assert.True(File.Exists(path+".v1.bak"));
+                }
+            }
+        }
+        finally { directory.Delete(true); }
     }
 
     [Fact]

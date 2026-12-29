@@ -132,7 +132,7 @@ internal sealed partial class ColdStart
                 Set("KEYCLOAK_BACKCHANNEL", f.Keycloak.Origin + f.Realm);
                 Set("EXCHANGE_CLIENT", f.Exchange!);
             }
-            else if (business.Length > 0) Set("WORKLOAD_TOKEN_ISSUER", WorkloadIssuer);
+            else Set("WORKLOAD_TOKEN_ISSUER", WorkloadIssuer);
         }
         else if (app == "delegation-cleanup")
         {

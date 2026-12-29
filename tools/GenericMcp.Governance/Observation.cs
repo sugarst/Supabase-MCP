@@ -43,17 +43,84 @@ public static class Observation
             var pods = snapshot.OfType<JsonObject>().Where(o => o.Text("kind") == "Pod" &&
                 o["metadata"]?["labels"]?["app"]?.ToString() == name).ToArray();
             Require(pods.Length == replicas,"missing business Pods or old Pods still draining");
-            foreach (var pod in pods)
-            {
-                Require(pod["metadata"]?["deletionTimestamp"] == null && pod["status"]?["phase"]?.ToString() == "Running" &&
-                    pod.Obj("status").Items("conditions").Single(c => c.Text("type") == "Ready").Text("status") == "True",
-                    "business Pod is not ready");
-                foreach (var container in Pod(spec).Items("containers"))
-                {
-                    var actual = pod.Obj("spec").Items("containers").Single(c => c.Text("name") == container.Text("name"));
-                    Require(actual.Text("image") == container.Text("image"),"business Pod image drift");
-                }
-            }
+            Require(pods.Select(p=>p.Obj("metadata").Text("uid")).Distinct().Count()==pods.Length,"duplicate Pod");
+            foreach (var pod in pods) _ = RuntimeIdentity(snapshot,deployment,pod);
+        }
+    }
+
+    private static string Controller(JsonObject obj,string kind)
+    {
+        var parent=obj.Obj("metadata").Items("ownerReferences").Single(r=>r["controller"]?.GetValue<bool>()==true);
+        Require(parent.Text("kind")==kind && !string.IsNullOrWhiteSpace(parent.Text("uid")),"invalid rollout owner");
+        return parent.Text("uid");
+    }
+
+    private static JsonObject RuntimeIdentity(JsonArray snapshot,JsonObject deployment,JsonObject pod)
+    {
+        var meta=deployment.Obj("metadata");
+        var podMeta=pod.Obj("metadata");
+        var setId=Controller(pod,"ReplicaSet");
+        var set=snapshot.OfType<JsonObject>().Single(o=>o.Text("kind")=="ReplicaSet" && o.Obj("metadata").Text("uid")==setId);
+        Require(Controller(set,"Deployment")==meta.Text("uid") && !string.IsNullOrWhiteSpace(meta.Text("uid")) &&
+            podMeta.Text("namespace")==meta.Text("namespace") && set.Obj("metadata").Text("namespace")==meta.Text("namespace") &&
+            !string.IsNullOrWhiteSpace(podMeta.Text("uid")) && podMeta["deletionTimestamp"]==null &&
+            pod.Obj("status").Text("phase")=="Running" &&
+            pod.Obj("status").Items("conditions").Single(c=>c.Text("type")=="Ready").Text("status")=="True",
+            "missing live ownership or readiness");
+        var actual=new JsonObject();
+        var expected=Pod(deployment.Obj("spec")).Items("containers").ToArray();
+        var statuses=pod.Obj("status").Items("containerStatuses").ToArray();
+        Require(expected.Length==statuses.Length && pod.Obj("spec").Items("containers").Count()==expected.Length,
+            "container membership changed");
+        foreach(var container in expected)
+        {
+            var name=container.Text("name");
+            var image=container.Text("image");
+            Image(image);
+            var status=statuses.Single(s=>s.Text("name")==name);
+            var digest=image.Split('@')[1];
+            var live=status.Text("imageID");
+            Require((live==digest || live.EndsWith("@"+digest,StringComparison.Ordinal)) &&
+                pod.Obj("spec").Items("containers").Single(c=>c.Text("name")==name).Text("image")==image &&
+                status["ready"]!.GetValue<bool>() && status.Number("restartCount")>=0 &&
+                !string.IsNullOrWhiteSpace(status.Obj("state").Obj("running").Text("startedAt")),"running image or readiness drift");
+            actual.Add(name,new JsonObject {["imageID"]=live,["restarts"]=status.Number("restartCount"),
+                ["startedAt"]=status.Obj("state").Obj("running").Text("startedAt")});
+        }
+        return new JsonObject { ["deployment"]=meta.Text("uid"),["replicaSet"]=setId,["containers"]=actual };
+    }
+
+    public static JsonObject Continuity(JsonArray snapshot)
+    {
+        var evidence=new JsonObject();
+        foreach(var name in new[]{"generic","delegation","gateway"})
+        {
+            var deployment=snapshot.OfType<JsonObject>().Single(o=>o.Text("kind")=="Deployment" && o.Obj("metadata").Text("name")==name);
+            var spec=deployment.Obj("spec");
+            Require(deployment.Obj("metadata")["deletionTimestamp"]==null,"shared deployment is draining");
+            var pods=snapshot.OfType<JsonObject>().Where(o=>o.Text("kind")=="Pod" &&
+                o["metadata"]?["labels"]?["app"]?.ToString()==name).ToArray();
+            Require(spec.Number("replicas")>0 && pods.Length==spec.Number("replicas"),"missing shared replicas");
+            var identities=new JsonObject();
+            foreach(var pod in pods) identities.Add(pod.Obj("metadata").Text("uid"),RuntimeIdentity(snapshot,deployment,pod));
+            evidence.Add(name,new JsonObject { ["spec"]=SpecDigest(spec),["pods"]=identities });
+        }
+        return evidence;
+    }
+
+    public static void CheckReplicas(JsonObject delivery,JsonArray snapshot,JsonObject evidence)
+    {
+        var record=delivery.Obj("record");
+        var continuity=Continuity(snapshot);
+        var pods=evidence.Obj("pods");
+        var ids=continuity.SelectMany(p=>p.Value!.Obj("pods").Select(v=>v.Key)).ToArray();
+        Require(ids.Length==pods.Count && ids.Distinct().Count()==ids.Length && evidence.Number("builds")==0 &&
+            evidence.Number("pushes")==0 && evidence.Number("rollouts")==0,"unexpected deployment activity");
+        foreach(var id in ids)
+        {
+            var pod=pods.Obj(id);
+            Require(pod.Text("policy")==record.Text("policySha256") && pod.Text("projection")==record.Text("genericSha256") &&
+                pod.Number("revision")==record.Number("revision"),"replica on wrong revision");
         }
     }
 
@@ -125,11 +192,40 @@ public static class Observation
     }
 
     private static bool IsUnit(string name) => Regex.IsMatch(name, @"\A[a-z][a-z0-9]{0,18}unit[12]\z");
-    public static JsonObject Isolation(IEnumerable<string> services)
+    // Reserve one full snapshot for the candidate while the previous one is serving.
+    // The discovery ceiling is an admission budget, not an estimate of wire latency.
+    public static void CatalogBudget(int direct, int projectionBytes, int policyBytes, int discoveryBytes)
+    {
+        Require(direct is >= 3 and <= 128 && projectionBytes>0 && policyBytes>0 &&
+            (long)projectionBytes+policyBytes<=1_000_000 && discoveryBytes is >0 and <=1_000_000,
+            "catalog exceeds operation, projected volume or discovery budget");
+    }
+
+    public static JsonObject Capacity(IEnumerable<string> services)
+    {
+        var isolation=Calculate(services,Policy,out var rate);
+        return new JsonObject { ["isolationSha256"]=Digest(isolation),
+            ["concurrency"]=checked(isolation.Number("peak")+Policy.Number("reserved")),
+            ["perMinute"]=checked(rate+Policy.Number("reservedPerMinute")) };
+    }
+
+    // Proposed capacity is review-only. Admission always uses the packaged budget.
+    public static JsonObject ReviewCapacity(IEnumerable<string> services,JsonObject budget,string approvedDigest)
+    {
+        Require(Digest(budget)==approvedDigest && budget.Number("version")>Policy.Number("version") &&
+            budget.Count==Policy.Count && JsonNode.DeepEquals(budget["workload"],Policy["workload"]) &&
+            budget.Number("reserved")>=Policy.Number("reserved") &&
+            budget.Number("reservedPerMinute")>=Policy.Number("reservedPerMinute"),"unapproved capacity change");
+        return Calculate(services,budget,out _);
+    }
+
+    public static JsonObject Isolation(IEnumerable<string> services) => Calculate(services,Policy,out _);
+
+    private static JsonObject Calculate(IEnumerable<string> services,JsonObject budget,out int rate)
     {
         var names = services.Order(StringComparer.Ordinal).ToArray();
         var units = names.Where(IsUnit).ToArray();
-        var w = Policy.Obj("workload");
+        var w = budget.Obj("workload");
         Require(names.Distinct().Count() == names.Length &&
             units.All(x => units.Contains(x[..^1] + (x.EndsWith('1') ? "2" : "1"))) &&
             Unit.Text("strategy") == "Recreate" && Unit.Number("maxSurge") == 0 && Unit.Number("replicas") == 1 &&
@@ -138,11 +234,11 @@ public static class Observation
             "B15 invalid workload budget");
         var pods = checked((names.Length - units.Length) * (w.Number("replicas") + w.Number("maxSurge")));
         int peak = checked(pods * w.Number("maxConcurrent") + units.Length);
-        int rate = checked(pods * w.Number("permitsPerMinute") + 2 * units.Length * Unit.Number("permitsPerMinute"));
-        Require(Policy.Number("version") == 1 && Policy.Number("reserved") > 0 && Policy.Number("reservedPerMinute") > 0 &&
-            (long)peak + Policy.Number("reserved") <= Math.Min(Policy.Number("pool"), Policy.Number("genericConcurrency")) &&
-            (long)rate + Policy.Number("reservedPerMinute") <= Policy.Number("genericPerMinute"), "B15 shared capacity exceeded");
-        var result = new JsonObject { ["policy"]=Policy.DeepClone(), ["services"]=new JsonArray(names.Select(n => (JsonNode)n).ToArray()), ["peak"]=peak };
+        rate = checked(pods * w.Number("permitsPerMinute") + 2 * units.Length * Unit.Number("permitsPerMinute"));
+        Require(budget.Number("version") > 0 && budget.Number("reserved") > 0 && budget.Number("reservedPerMinute") > 0 &&
+            (long)peak + budget.Number("reserved") <= Math.Min(budget.Number("pool"), budget.Number("genericConcurrency")) &&
+            (long)rate + budget.Number("reservedPerMinute") <= budget.Number("genericPerMinute"), "B15 shared capacity exceeded");
+        var result = new JsonObject { ["policy"]=budget.DeepClone(), ["services"]=new JsonArray(names.Select(n => (JsonNode)n).ToArray()), ["peak"]=peak };
         if (units.Length != 0)
         {
             result["units"] = new JsonArray(units.Select(n => (JsonNode)n).ToArray());
@@ -280,7 +376,14 @@ public static class Observation
             var metadata = resource.Obj("metadata");
             Require(metadata.Text("namespace") == state.Text("environment"), "unexpected namespace");
             var kind = resource.Text("kind");
-            if (kind == "Pod") continue;
+            if (kind=="Pod") continue;
+            if (kind=="ReplicaSet")
+            {
+                var owner=Controller(resource,"Deployment");
+                Require(snapshot.OfType<JsonObject>().Any(d=>d.Text("kind")=="Deployment" &&
+                    d.Obj("metadata")["uid"]?.ToString()==owner),"unmanaged ReplicaSet");
+                continue;
+            }
             var name = metadata.Text("name");
             foreach (var key in new[]{"uid","resourceVersion","generation","creationTimestamp","managedFields"})
                 metadata.Remove(key);
