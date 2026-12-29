@@ -149,7 +149,34 @@ try {
     $env:MCP_CATALOG_IMAGES="$work/locks.json"
     $env:MCP_CATALOG_OUTPUT=$inputs
     $images | ConvertTo-Json | Set-Content $env:MCP_CATALOG_IMAGES
+    # Compare two isolated data projections with identical service and image inputs.
+    # Only the offline registration and its SDK evidence change, never a generated assembly.
+    $narrow = Get-Content $registry -Raw | ConvertFrom-Json -AsHashtable -Depth 40
+    $narrow.registration.data.profile.tables.stock_items.columns = @('id','available')
+    $stock = Get-Content "$inputs/stock.json" -Raw | ConvertFrom-Json -AsHashtable -Depth 40
+    $listing = $stock | Where-Object operation -eq 'row.list'
+    $listing.sdk.inputSchema.properties.Remove('sku')
+    $stock | ConvertTo-Json -Depth 40 | Set-Content "$inputs/stock.json"
+    $narrow.snapshots['stock.json'] = Get-Sha "$inputs/stock.json"
+    $narrow | ConvertTo-Json -Depth 40 | Set-Content $registry
+    Invoke-Candidate limitedFields
+    Copy-Item -LiteralPath "$Evidence/stock.json" -Destination "$inputs/stock.json" -Force
+    $reg | ConvertTo-Json -Depth 25 | Set-Content $registry
     Invoke-Candidate newService
+    $limited = "$work/limitedFields/r1"
+    $expanded = "$work/newService/r1"
+    if ((Get-Sha "$limited/generic.json") -ceq (Get-Sha "$expanded/generic.json") -or
+        (Get-Sha "$limited/contracts.json") -ceq (Get-Sha "$expanded/contracts.json") -or
+        (Get-Sha "$limited/route.yaml") -cne (Get-Sha "$expanded/route.yaml") -or
+        (Get-Sha "$work/empty/r1/route.yaml") -ceq (Get-Sha "$expanded/route.yaml")) {
+        throw 'Unexpected projection, SDK contract or gateway route delta'
+    }
+    $directNames = @((Get-Content "$expanded/delegation.json" -Raw | ConvertFrom-Json).direct.tool)
+    $visibleNames = @((Get-Content "$expanded/contracts.json" -Raw | ConvertFrom-Json -AsHashtable).Keys)
+    if ($directNames.Count -ne 7 -or (Compare-Object $directNames $visibleNames -CaseSensitive)) {
+        throw 'Delegated capabilities and contract names disagree'
+    }
+    Write-Output 'PASS S0/S4 offline data-only candidates: field change preserves routes, table admission changes routes'
     $previous=$null
     $registryDigest=Get-Sha $registry
     foreach ($revision in 1..3) {
@@ -299,6 +326,22 @@ try {
                 Test-IndependentRelease $split $runtime $directory $pins $(if ($enterprise) {'Keycloak'} else {'Supabase'})
                 $actual=@{}
                 foreach ($app in $objects | Where-Object kind -eq Deployment) { $actual[$app.metadata.name]=$app.spec.template.spec }
+                # S0/S4: measure the current templates, do not infer online reload from equal image tags.
+                $rolls = foreach ($prior in $emptyPlan.runtime.batches.resources.items | Where-Object kind -eq Deployment) {
+                    $name = $prior.metadata.name
+                    $next = @($objects | Where-Object { $_.kind -eq 'Deployment' -and $_.metadata.name -eq $name })
+                    if ($next.Count -ne 1 -or
+                        ($prior.spec.template.spec.containers.image -join ',') -cne ($next[0].spec.template.spec.containers.image -join ',')) {
+                        throw "Existing workload missing or image changed during registration: $name"
+                    }
+                    $before = $prior.spec.template | ConvertTo-Json -Depth 80 -Compress
+                    $after = $next[0].spec.template | ConvertTo-Json -Depth 80 -Compress
+                    if ($before -cne $after) { $name }
+                }
+                if ($rolls | Where-Object { $_ -notin 'generic','delegation','gateway' }) {
+                    throw "Registration unexpectedly changes unrelated Pod templates: $rolls"
+                }
+                Write-Output "S0/S4 offline registration: unchanged existing images, changed Pod templates: $($rolls -join ',')"
                 $identity=($objects | Where-Object { $_.metadata.name -eq 'workload-identity' }).data
                 $locations=($objects | Where-Object { $_.metadata.name -eq 'entry-nginx' }).data.'locations.conf'
                 $generic=$actual.generic.containers | Where-Object name -eq generic
