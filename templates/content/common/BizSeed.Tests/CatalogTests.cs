@@ -53,6 +53,8 @@ public class CatalogTests
             Assert.Equal(tools.Select(t => t.Name), boundary.Keys.Order(StringComparer.Ordinal));
         foreach (var binding in profile.Tools)
         {
+            Assert.Equal(binding.Columns.OrderBy(p => p.Key, StringComparer.Ordinal),
+                BusinessTools.Projection(binding.Name).OrderBy(p => p.Key, StringComparer.Ordinal));
             Assert.True(binding.ReadOnly);
             Assert.Equal(6000, binding.DeadlineMs);
             Assert.Equal(["positiveSeed", "negativeSeed", "not_visible"], binding.Results);

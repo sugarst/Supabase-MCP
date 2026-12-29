@@ -5,8 +5,9 @@ builder.Configuration.Sources.Clear();
 builder.WebHost.ConfigureKestrel(options => options.Listen(System.Net.IPAddress.Loopback, 0));
 using var profile = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "capabilities.lock.json")));
 var targets = profile.RootElement.GetProperty("tools").EnumerateArray()
-    .ToDictionary(t => t.GetProperty("target").GetString()!,
-        t => t.GetProperty("columns").EnumerateObject().Single(p => p.Value.GetString() == "integer").Name,
+    .GroupBy(t => t.GetProperty("target").GetString()!, StringComparer.Ordinal)
+    .ToDictionary(g => g.Key, g => g.Select(
+        t => t.GetProperty("columns").EnumerateObject().Single(p => p.Value.GetString() == "integer").Name).Distinct(StringComparer.Ordinal).Single(),
         StringComparer.Ordinal);
 var rows = JsonSerializer.Deserialize<JsonElement[]>(
     File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fixtures", "records.json")))!

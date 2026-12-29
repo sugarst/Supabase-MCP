@@ -66,7 +66,7 @@ function Test-Rule([string]$Project, $Profile, [bool]$Dual) {
         'actual == expected','expected == actual').Replace('available >= required','required <= available') | Set-Content $file
     git commit -qam 'Change only the approved domain rule'
     $vector = $env:MCP_FIXTURE_SCORE_FIVE | ConvertFrom-Json -AsHashtable
-    $vector[$binding.name] = 'ineligible'
+    $vector[$binding.name] = $binding.results[1]
     $env:MCP_FIXTURE_SCORE_FIVE = $vector | ConvertTo-Json -Compress
     $result = & "$box/tools/mcpbiz" verify --task "$box/task.json" --format json
     Write-Output $result
@@ -131,7 +131,7 @@ function Test-Consumer([string]$Project, [string]$Service, [int]$Count, [bool]$D
         $profile = Get-Content capabilities.lock.json -Raw | ConvertFrom-Json
         if ($profile.service -cne $Service -or $profile.tools.Count -ne $Count) { throw 'Unexpected bindings' }
         $vector = @{}
-        foreach ($binding in $profile.tools) { $vector[$binding.name] = 'eligible' }
+        foreach ($binding in $profile.tools) { $vector[$binding.name] = $binding.results[0] }
         $env:MCP_FIXTURE_SCORE_FIVE = $vector | ConvertTo-Json -Compress
         dotnet restore $solution
         dotnet restore $solution --locked-mode
@@ -192,7 +192,7 @@ try {
     if (!$oldCode) { throw 'Retired template still installed' }
     dotnet tool install GenericMcp.Business.Cli --version $release.business --tool-path "$box/tools" --source $Feed
     dotnet new mcpbiz -n Minimal --service minimal --local-dev false --docker false --no-update-check
-    dotnet new mcpbiz -n Approval --service orderaudit --tool check_order --key orderId --target get_orders --field units --ci github --no-update-check
+    dotnet new mcpbiz -n Approval --service orderaudit --tool check_order --key orderId --target get_orders --field units --positive accepted --negative refused --ci github --no-update-check
     dotnet new mcpbiz-dual -n Pair --service pair --tool1 check_order --key1 orderId --target1 get_orders --field1 units --tool2 rate_item --target2 get_stock_items --field2 available --key2 itemId --no-update-check
     dotnet new mcpbiz-isolated -n Route --logical-service depot --slot 1 --tool order_route --target get_orders --field units --key orderId --no-update-check
     dotnet new mcpbiz-isolated -n Signal --logical-service depot --slot 2 --tool stock_signal --target get_stock_items --field available --key itemId --local-dev false --no-update-check

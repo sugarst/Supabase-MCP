@@ -2,6 +2,7 @@ using GenericMcp.Core.Auth;
 using GenericMcp.Business.Contracts;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -54,6 +55,13 @@ public static class ReadFacts
 
     private static readonly JsonSerializerOptions Strict = new()
     {
+        // Every projected column must be present, even with an optional constructor
+        // parameter or a property initializer. Absence is not a business default.
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver().WithAddedModifier(info =>
+        {
+            if (typeof(IReadFact).IsAssignableFrom(info.Type))
+                foreach (var property in info.Properties) property.IsRequired = true;
+        }),
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         AllowDuplicateProperties = false,
         RespectNullableAnnotations = true,
