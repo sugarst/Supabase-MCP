@@ -33,6 +33,7 @@ public sealed partial class ReadOnlyHttpIntegrationTests
     private sealed class BusinessTransport : HttpMessageHandler
     {
         internal bool Offline;
+        internal bool Slow;
         internal int Calls;
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -52,6 +53,7 @@ public sealed partial class ReadOnlyHttpIntegrationTests
                 Assert.DoesNotContain(request.Headers, p => p.Key.StartsWith("X-", StringComparison.OrdinalIgnoreCase));
             }
             var local = generic ? "get_stock" : "check_stock";
+            if (Slow && service == "iris") await Task.Delay(Timeout.Infinite, ct);
             if (Offline && service == "iris") throw new HttpRequestException();
             var rpc = await request.Content!.ReadFromJsonAsync<JsonElement>(ct);
             if (!rpc.TryGetProperty("id", out var id)) return new(HttpStatusCode.Accepted);
@@ -135,7 +137,7 @@ public sealed partial class ReadOnlyHttpIntegrationTests
                         ["sub"] = "actor", ["scope"] = "generic.read iris.check orchid.check", ["pilot"] = "enabled",
                         ["catalog_policy"] = Hash(policy), ["catalog_projection"] = Hash(projection),
                         ["catalog_revision"] = revision, ["catalog_epoch"] = revision,
-                        ["generic_tools"] = revision == 4 ? new[] { "get_stock" } : Array.Empty<string>(),
+                        ["generic_tools"] = revision == 5 ? new[] { "get_stock" } : Array.Empty<string>(),
                         ["business_tools"] = services.Select(s => s + "__check_stock").ToArray()
                     }
                 });
@@ -149,7 +151,7 @@ public sealed partial class ReadOnlyHttpIntegrationTests
             }
             http.DefaultRequestHeaders.Authorization = new("Bearer", await Stage(1));
             // Ready but idle. A new volume arrives before the first client connects.
-            var both = await Stage(2, "iris", "orchid");
+            var single = await Stage(2, "iris");
             using var init = await RequestAsync(http, "initialize", ct, new { protocolVersion = "2025-11-25",
                 clientInfo = new { name = "fixture", version = "1" }, capabilities = new { } });
             init.EnsureSuccessStatusCode();
@@ -158,6 +160,12 @@ public sealed partial class ReadOnlyHttpIntegrationTests
             using var initialized = await http.PostAsJsonAsync("mcp", new { jsonrpc = "2.0", method = "notifications/initialized" }, ct);
             initialized.EnsureSuccessStatusCode();
             Assert.Empty(await List());
+            http.DefaultRequestHeaders.Authorization = new("Bearer", single);
+            Assert.Equal(["iris__check_stock"], await List());
+            using (var early = await RequestAsync(http, "tools/call", ct, new { name = "orchid__check_stock", arguments = new { } }))
+            using (var refusal = await ParseAsync(early, ct))
+                Assert.True(IsError(refusal.RootElement));
+            var both = await Stage(3, "iris", "orchid");
             http.DefaultRequestHeaders.Authorization = new("Bearer", both);
             Assert.Equal(["iris__check_stock","orchid__check_stock"], await List());
             http.DefaultRequestHeaders.Remove("X-iris-Token");
@@ -167,12 +175,15 @@ public sealed partial class ReadOnlyHttpIntegrationTests
                 Assert.True(IsError(refusal.RootElement));
             Assert.Equal(0, backend.Calls);
             http.DefaultRequestHeaders.Add("X-iris-Token", "Bearer iris");
+            backend.Slow = true;
+            Assert.Equal(["orchid__check_stock"], await List().WaitAsync(TimeSpan.FromSeconds(7), ct));
+            backend.Slow = false;
             backend.Offline = true;
             Assert.Equal(["orchid__check_stock"], await List());
             using var call = await RequestAsync(http, "tools/call", ct, new { name = "orchid__check_stock", arguments = new { } });
             using var result = await ParseAsync(call, ct);
             Assert.Contains("orchid", result.RootElement.GetRawText());
-            http.DefaultRequestHeaders.Authorization = new("Bearer", await Stage(3,"iris"));
+            http.DefaultRequestHeaders.Authorization = new("Bearer", await Stage(4,"iris"));
             backend.Offline = false;
             Assert.Equal(["iris__check_stock"], await List());
             using var denied = await RequestAsync(http, "tools/call", ct, new { name = "orchid__check_stock", arguments = new { } });
@@ -182,7 +193,7 @@ public sealed partial class ReadOnlyHttpIntegrationTests
             http.DefaultRequestHeaders.Authorization = new("Bearer", both);
             using var stale = await RequestAsync(http, "tools/list", ct);
             Assert.False(stale.IsSuccessStatusCode);
-            http.DefaultRequestHeaders.Authorization = new("Bearer", await Stage(4));
+            http.DefaultRequestHeaders.Authorization = new("Bearer", await Stage(5));
             Assert.Equal(["generic__get_stock"], await List());
             using var read = await RequestAsync(http, "tools/call", ct, new { name = "generic__get_stock", arguments = new { } });
             using var payload = await ParseAsync(read, ct);

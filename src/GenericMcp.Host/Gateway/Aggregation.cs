@@ -210,6 +210,10 @@ internal sealed class Dispatch(HttpContext http, IReadOnlyDictionary<string, Bac
         {
             try
             {
+                // Discovery fans out in parallel. A slow optional backend must not consume
+                // the full call budget of every healthy service.
+                using var discovery = CancellationTokenSource.CreateLinkedTokenSource(ct, http.RequestAborted);
+                if (service != "generic") discovery.CancelAfter(TimeSpan.FromSeconds(2));
                 return await Send(service, async (client, token) =>
                 {
                     var tools = new Dictionary<string,Tool>(StringComparer.Ordinal);
@@ -231,9 +235,9 @@ internal sealed class Dispatch(HttpContext http, IReadOnlyDictionary<string, Bac
                     } while (cursor != null && seen.Count < 16 && seen.Add(cursor));
                     if (cursor != null) throw new InvalidDataException("Invalid backend pagination.");
                     return tools.Values.ToArray();
-                }, ct);
+                }, discovery.Token);
             }
-            catch (Exception) when (service != "generic" && !ct.IsCancellationRequested)
+            catch (Exception) when (service != "generic" && !ct.IsCancellationRequested && !http.RequestAborted.IsCancellationRequested)
             {
                 // An unavailable business cannot hide or redirect another service.
                 return Array.Empty<Tool>();

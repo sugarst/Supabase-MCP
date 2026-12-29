@@ -303,8 +303,8 @@ internal sealed class Business
                 ["workbuddy.json"]=Pretty(new {releaseId=id,scopes=optionalScopes.Prepend("openid"),tools=directory,retryOnSession404=directory}),
                 ["prepare.sql"]=Audit(pairs,false), ["after-drain.sql"]=Audit(retired,true)
             };
-            Require(Encoding.UTF8.GetByteCount(files["generic.json"])+Encoding.UTF8.GetByteCount(files["delegation.json"])<=1000000,
-                "catalog exceeds projected volume budget");
+            Observation.CatalogBudget(direct.Count, Encoding.UTF8.GetByteCount(files["generic.json"]),
+                Encoding.UTF8.GetByteCount(files["delegation.json"]), Encoding.UTF8.GetByteCount(files["contracts.json"]));
             Manifests.Render(files,names,pairs,isolation,images);
             files.Add("manifest.json",Pretty(new {releaseId=id,sha256=files.ToDictionary(p=>p.Key,p=>Sha(p.Value))}));
             yield return new(revision,files);

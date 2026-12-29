@@ -22,6 +22,83 @@ function Assert-Rejected([scriptblock]$Action) {
     try { & $Action } catch { return }
     throw 'Unexpected projection acceptance'
 }
+function Test-CatalogLedger($Before,$Next,$OldRequest,$NewRequest,$Mode) {
+    # Only a clean checkout can exercise a bound release. Never override plan.dirty.
+    if ($Next.dirty) { Write-Output "SKIP $Mode release approval requires a clean checkout"; return }
+    $release='tools/GenericMcp.Release/bin/Release/net10.0/GenericMcp.Release.dll'
+    $db="$work/$Mode-catalog.db"
+    function Get-Snapshot($Proposal,$Source,$Epoch) {
+        $path="$work/$Mode-$Epoch.json"
+        @{directory=$Source.directory;manifest=(Get-Sha "$($Source.directory)/manifest.json");epoch=$Epoch
+          environment='offline';sdk=@{};runtime=$Source.runtime;runtimeSha256=$Proposal.runtimeSha256} |
+            ConvertTo-Json -Depth 30 | Set-Content $path
+        $archive=dotnet $compiler implementation $path | ConvertFrom-Json -AsHashtable -Depth 90
+        $objects=$archive.objects
+        $map=$objects | Where-Object { $_.kind -eq 'ConfigMap' -and $_.metadata.name -eq 'catalog-live' }
+        $map.metadata.uid='catalog-uid'
+        $map.metadata.resourceVersion=[string]$Epoch
+        foreach ($dep in $objects | Where-Object { $_.kind -eq 'Deployment' -and $_.metadata.name -in 'gateway','generic','delegation' }) {
+            $n=$dep.metadata.name
+            $dep.metadata.uid="$n-owner"
+            $objects+=@{kind='ReplicaSet';metadata=@{namespace='offline';name="$n-set";uid="$n-rs"
+                ownerReferences=@(@{kind='Deployment';controller=$true;uid="$n-owner"})}}
+            foreach ($index in 1..$dep.spec.replicas) {
+                $objects+=@{kind='Pod';metadata=@{namespace='offline';labels=@{app=$n};name="$n-$index";uid="$n-$index"
+                    ownerReferences=@(@{kind='ReplicaSet';controller=$true;uid="$n-rs"})}
+                    spec=$dep.spec.template.spec;status=@{phase='Running';conditions=@(@{type='Ready';status='True'})
+                        containerStatuses=@(foreach ($c in $dep.spec.template.spec.containers) {
+                            @{name=$c.name;imageID=$c.image;ready=$true;restartCount=0;state=@{running=@{startedAt='fixture'}}}
+                        })}}
+            }
+        }
+        $archive.objects=$objects
+        return $archive
+    }
+    function Send-Observation($Body,$Archive) {
+        $Body.observed=$Archive.state
+        $Body.objects=$Archive.objects
+        $Body | ConvertTo-Json -Depth 98 -Compress | dotnet $release $db | ConvertFrom-Json -AsHashtable -Depth 98
+    }
+    $old=Get-Snapshot $Before $OldRequest 1
+    $new=Get-Snapshot $Next $NewRequest 2
+    $null=Send-Observation @{action='initialize';approval='offline'} $old
+    $proposal=Send-Observation @{action='platform';candidateObjects=$new.objects;candidate=@{
+        candidate=$new.state;evidence=$Next.planSha256;delivery=$Next}} $old
+    $start=Send-Observation @{action='begin';candidateObjects=$new.objects;plan=$proposal.plan;
+        approvedId=$proposal.id;approval='offline'} $old
+    if ($start.patch -or $start.catalogPatch.Count -ne 6 -or $start.catalogPatch[-1].path -ne '/data') {
+        throw 'Data release modified a workload'
+    }
+    $proof=@{plan=$Next.planSha256;manifest=$old.state.manifest;epoch=1;receipt='4'*64}
+    $step=@{action='reconcile';stage='prepared';id=$proposal.id;evidence=$proof}
+    $staged=@{state=$old.state;objects=$new.objects}
+    $null=Send-Observation $step $staged
+    $complete=@{action='reconcile';id=$proposal.id;receipt='9'*64}
+    Assert-Rejected { Send-Observation $complete $new }
+    $proof.manifest=$new.state.manifest
+    $proof.epoch=2
+    $step.stage='activated'
+    $null=Send-Observation $step $new
+    $null=Send-Observation $step $new
+    $step.stage='confirmed'
+    $proof.pods=@{}
+    $proof.builds=$proof.pushes=$proof.rollouts=0
+    $replicas=@($new.objects | Where-Object kind -eq Pod)
+    foreach ($pod in $replicas) {
+        $proof.pods[$pod.metadata.uid]=@{policy=$Next.record.policySha256;projection=$Next.record.genericSha256;revision=$Next.record.revision}
+    }
+    $replicas[0].status.containerStatuses[0].restartCount=1
+    Assert-Rejected { Send-Observation $step $new }
+    $replicas[0].status.containerStatuses[0].restartCount=0
+    $proof.pushes=1
+    Assert-Rejected { Send-Observation $step $new }
+    $proof.pushes=0
+    $null=Send-Observation $step $new
+    $null=Send-Observation $complete $new
+    $again=Send-Observation $complete $new
+    if ($again.status -ne 'active') { throw 'Lost activation receipt' }
+    Write-Output "PASS $Mode catalog-only patch, restart detection, replica confirmation and idempotent receipt"
+}
 function Test-IndependentRelease($Plan, $Runtime, $Directory, $Pins, $Mode) {
     $release='tools/GenericMcp.Release/bin/Release/net10.0/GenericMcp.Release.dll'
     $db="$work/$Mode.db"
@@ -52,11 +129,20 @@ function Test-IndependentRelease($Plan, $Runtime, $Directory, $Pins, $Mode) {
     $pods=@{}
     foreach ($deployment in $managed | Where-Object { $_.kind -eq 'Deployment' -and $_.metadata.name -in 'iris','orchid' }) {
         $name=$deployment.metadata.name
+        $deployment.metadata.uid="$name-owner"
+        $deployment.metadata.resourceVersion='101'
         $deployment.metadata.generation=1
         $deployment.status=@{observedGeneration=1;replicas=1;updatedReplicas=1;readyReplicas=1;availableReplicas=1}
         $pods[$name]=@{apiVersion='v1';kind='Pod';metadata=@{namespace='offline';name="$name-1";labels=@{app=$name}}
             spec=($deployment.spec.template.spec | ConvertTo-Json -Depth 40 | ConvertFrom-Json -AsHashtable)
             status=@{phase='Running';conditions=@(@{type='Ready';status='True'})}}
+        $pods[$name].metadata.uid="$name-pod"
+        $pods[$name].metadata.ownerReferences=@(@{kind='ReplicaSet';controller=$true;uid="$name-rs"})
+        $managed+=@{kind='ReplicaSet';metadata=@{namespace='offline';name="$name-set";uid="$name-rs"
+            ownerReferences=@(@{kind='Deployment';controller=$true;uid="$name-owner"})}}
+        $pods[$name].status.containerStatuses=@(foreach ($c in $pods[$name].spec.containers) {
+            @{name=$c.name;imageID=$c.image;ready=$true;restartCount=0;state=@{running=@{startedAt='2026-01-01T00:00:00Z'}}}
+        })
         $managed+=$pods[$name]
     }
     $null=Invoke-Journal @{action='initialize';approval='approved-baseline'}
@@ -88,11 +174,14 @@ function Test-IndependentRelease($Plan, $Runtime, $Directory, $Pins, $Mode) {
         $app.image=$patch[-1].value
         $state=$change.after
         $target.metadata.generation++
+        $target.metadata.resourceVersion=[string](100+$target.metadata.generation)
         $check=@{action='reconcile';id=$proposal.id;receipt='c'*64}
         Assert-Rejected { Invoke-Journal $check }
         $target.status.observedGeneration=$target.metadata.generation
         Assert-Rejected { Invoke-Journal $check }
         $pods.orchid.spec.containers[0].image=$candidate.image
+        Assert-Rejected { Invoke-Journal $check }
+        $pods.orchid.status.containerStatuses[0].imageID=$candidate.image
         $pods.orchid.status.conditions[0].status='False'
         Assert-Rejected { Invoke-Journal $check }
         $pods.orchid.status.conditions[0].status='True'
@@ -102,6 +191,8 @@ function Test-IndependentRelease($Plan, $Runtime, $Directory, $Pins, $Mode) {
         Assert-Rejected { Invoke-Journal $check }
         $managed=$managed[0..($managed.Count-2)]
         $receipt=Invoke-Journal $check
+        $null=Invoke-Journal $check
+        Assert-Rejected { Invoke-Journal @{action='reconcile';id=$proposal.id;receipt='d'*64} }
         $state | ConvertTo-Json -Depth 40 | Set-Content "$work/approved.json"
         $replay=dotnet $compiler implementation $archive "$work/approved.json" | ConvertFrom-Json -Depth 90
         if ($receipt.status -cne 'active' -or $replay.state.services.orchid.image -cne $candidate.image -or
@@ -109,6 +200,66 @@ function Test-IndependentRelease($Plan, $Runtime, $Directory, $Pins, $Mode) {
             throw 'Release replay mismatch'
         }
     }
+    $other=$managed | Where-Object { $_.kind -eq 'Deployment' -and $_.metadata.name -eq 'iris' }
+    function Set-ObservedImage($Deployment,$Image) {
+        $name=$Deployment.metadata.name
+        $Deployment.metadata.generation++
+        $Deployment.metadata.resourceVersion=[string](100+$Deployment.metadata.generation)
+        $Deployment.status.observedGeneration=$Deployment.metadata.generation
+        $Deployment.spec.template.spec.containers[0].image=$Image
+        $state.services[$name].image=$Image
+        $pods[$name].spec.containers[0].image=$Image
+        $pods[$name].status.containerStatuses[0].imageID=$Image
+    }
+    function Start-Reviewed($Proposal,$Deployment) {
+        Invoke-Journal @{action='begin';plan=$Proposal.plan;deployment=$Deployment;approvedId=$Proposal.id;approval='fixture'}
+    }
+    $candidate.Remove('rollback')
+    $candidate.image='registry.example.org/team/orchid@sha256:'+('8'*64)
+    $peer=$candidate.Clone()
+    $peer.service='iris'
+    $peer.image='registry.example.org/team/iris@sha256:'+('9'*64)
+    $a=Invoke-Journal @{action='propose';candidate=$candidate}
+    $b=Invoke-Journal @{action='propose';candidate=$peer}
+    $target.metadata.resourceVersion='stale'
+    Assert-Rejected { Start-Reviewed $a $target }
+    $target.metadata.resourceVersion='103'
+    $null=Start-Reviewed $a $target
+    Assert-Rejected { Invoke-Journal @{action='propose';candidate=$candidate} }
+    $null=Start-Reviewed $b $other
+    if ((Invoke-Journal @{action='status'}).open.Count -ne 2) { throw 'Missing unit reservation' }
+    Set-ObservedImage $other $peer.image
+    $null=Invoke-Journal @{action='reconcile';id=$b.id;receipt='3'*64}
+    Set-ObservedImage $target $candidate.image
+    $null=Invoke-Journal @{action='reconcile';id=$a.id;receipt='4'*64}
+    $head=Invoke-Journal @{action='status'}
+    if ($head.open.Count -or $head.confirmed.services.iris.image -cne $peer.image -or
+        $head.confirmed.services.orchid.image -cne $candidate.image) { throw 'Stale peer state overwritten' }
+    $failed=$candidate.Clone()
+    $failed.image='registry.example.org/team/orchid@sha256:'+('6'*64)
+    $c=Invoke-Journal @{action='propose';candidate=$failed}
+    $null=Start-Reviewed $c $target
+    Set-ObservedImage $target $failed.image
+    $pods.orchid.status.conditions[0].status='False'
+    $restore=@{action='reconcile';stage='recover';id=$c.id;evidence='5'*64}
+    $repair=Invoke-Journal $restore
+    $restore.approvedId=$repair.id
+    $restore.approval='restore-approval'
+    $recovery=Invoke-Journal $restore
+    if ($recovery.patch.Count -ne 7 -or $recovery.patch[-1].value -cne $candidate.image) { throw 'Unexpected restore' }
+    Set-ObservedImage $target $candidate.image
+    $pods.orchid.status.conditions[0].status='True'
+    $null=Invoke-Journal @{action='reconcile';stage='restored';id=$c.id;receipt='6'*64
+        evidence=@{id=$c.id;approval='restore';fence='4'*64;receipt='6'*64}}
+    $d=Invoke-Journal @{action='propose';candidate=$failed}
+    $null=Start-Reviewed $d $target
+    $cancel=@{action='reconcile';stage='cancelled';id=$d.id;receipt='7'*64
+        evidence=@{id=$d.id;approval='cancel';fence='5'*64;receipt='7'*64}}
+    Assert-Rejected { Invoke-Journal $cancel }
+    $target.metadata.resourceVersion='110'
+    $null=Invoke-Journal $cancel
+    if ((Invoke-Journal @{action='status'}).open.Count) { throw 'Unreleased reservation' }
+    Write-Output "PASS $Mode independent concurrent releases, stale approval, fenced cancellation and recovery"
     $request.runtimeSha256='0'*64
     $request | ConvertTo-Json -Depth 20 | Set-Content $archive
     Assert-Rejected { dotnet $compiler implementation $archive }
@@ -365,6 +516,7 @@ try {
                 $hot | ConvertTo-Json -Depth 12 | Set-Content $file
                 $changed=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
                 if ($changed.inPlace.map -cne 'catalog-live') { throw 'Missing live catalog plan' }
+                Test-CatalogLedger $emptyPlan $changed $baseOnly $hot $(if ($enterprise) {'Keycloak'} else {'Supabase'})
                 $before=$emptyPlan.runtime.batches.resources.items
                 $after=$changed.runtime.batches.resources.items
                 $live=@($after | Where-Object { $_.kind -eq 'ConfigMap' -and $_.metadata.name -eq 'catalog-live' })

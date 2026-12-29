@@ -282,7 +282,10 @@ public static class Delivery
                     var route = binding.Items("batches").SelectMany(b => b.Obj("resources").Items("items"))
                         .Single(r => r.Text("kind") == "ConfigMap" && r.Obj("data").ContainsKey("route.yaml"));
                     plan["inPlace"] = Candidate.ObjOf(new {
-                        map = "catalog-live", targets, added, removed, routeSha256 = Candidate.Sha(route.Obj("data").Text("route.yaml")),
+                        map = "catalog-live", targets, added, removed,
+                        capacity = Observation.Capacity(oldNames.Union(workloads)),
+                        imageReplacements = Array.Empty<string>(),
+                        routeSha256 = Candidate.Sha(route.Obj("data").Text("route.yaml")),
                         priorPolicy = previous.Obj("manifest").Obj("sha256").Text("delegation.json"),
                         priorProjection = previous.Obj("manifest").Obj("sha256").Text("generic.json")
                     });
