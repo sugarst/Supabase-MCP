@@ -426,6 +426,12 @@ try {
             $pods.delegation.hostAliases[0].ip -ne $bound.runtime.entryIp -or
             $pods.ContainsKey('orchid') -ne $active -or
             $steps[-1].resources.items[0].kind -ne 'HTTPRoute') { throw 'Incorrect cold start dependencies' }
+        $labRoute=$steps[-1].resources.items[0].spec
+        if ($labRoute.hostnames.Count -ne 1 -or $labRoute.hostnames[0] -cne ([uri]$bound.runtime.origin).Host -or
+            $labRoute.rules.Count -ne 1 -or $labRoute.rules[0].matches.Count -ne 1 -or
+            $labRoute.rules[0].matches[0].path.type -cne 'PathPrefix' -or
+            $labRoute.rules[0].matches[0].path.value -cne '/' -or
+            $labRoute.rules[0].backendRefs[0].name -cne 'entry') { throw 'Lab host must reject unknown paths at Entry' }
         $config=$steps[1].resources.items | Where-Object {$_.metadata.name -like 'gateway-edge-*'}
         if ($config.data.'nginx.conf' -notmatch 'resolver 10\.43\.0\.10 valid=10s' -or
             $config.data.'nginx.conf' -notmatch 'proxy_connect_timeout 3s;' -or

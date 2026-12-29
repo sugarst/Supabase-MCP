@@ -16,6 +16,40 @@ namespace GenericMcp.Tests;
 
 public sealed class WorkloadAuditTests
 {
+    [Fact]
+    public void ProjectedVerifierFollowsSecretRotationAndChecksExactBytes()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(dir.FullName, "order");
+            var first = new string('a', 64);
+            var second = new string('b', 64);
+            if (!OperatingSystem.IsWindows())
+            {
+                // Match kubelet's key -> ..data/key -> version/key projection.
+                Directory.CreateDirectory(Path.Combine(dir.FullName, "v1"));
+                Directory.CreateDirectory(Path.Combine(dir.FullName, "v2"));
+                File.WriteAllText(Path.Combine(dir.FullName, "v1", "order"), first);
+                File.WriteAllText(Path.Combine(dir.FullName, "v2", "order"), second);
+                var data = Path.Combine(dir.FullName, "..data");
+                Directory.CreateSymbolicLink(data, "v1");
+                File.CreateSymbolicLink(path, "..data/order");
+                Assert.Equal(first, CatalogVerifiers.Load(dir.FullName, ["order"])["order"]);
+                Directory.Delete(data);
+                Directory.CreateSymbolicLink(data, "v2");
+            }
+            else File.WriteAllText(path, second);
+            Assert.Equal(second, CatalogVerifiers.Load(dir.FullName, ["order"])["order"]);
+            foreach (var invalid in new[] { second[..63], second + "\n", second.ToUpperInvariant(), "\uFEFF" + second })
+            {
+                File.WriteAllText(path, invalid);
+                Assert.Throws<InvalidDataException>(() => CatalogVerifiers.Load(dir.FullName, ["order"]));
+            }
+        }
+        finally { dir.Delete(true); }
+    }
+
     private sealed class Receiver : IWorkloadAuditSink
     {
         internal readonly List<(string Service, string Tool, ReadAuditResult Result)> Events = [];

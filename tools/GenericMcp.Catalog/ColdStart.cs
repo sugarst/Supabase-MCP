@@ -291,9 +291,11 @@ internal sealed partial class ColdStart
             });
         foreach (var app in Dependencies) Infrastructure(app);
         Policies(business);
-        // Only the isolated Keycloak lab also serves its issuer on the Entry hostname.
-        string[] exact = ["/", "/mcp", "/healthz", "/.well-known/oauth-protected-resource/mcp", "/link", "/session"];
-        string[] prefixes = external == null && !native ? ["/console","/docs","/realms/mcp","/resources"] : ["/console","/docs"];
+        // The lab owns its hostname. Entry must reject unknown paths itself, otherwise
+        // they can reach an unrelated wildcard backend on the shared Gateway.
+        string[] exact = external == null ? [] :
+            ["/", "/mcp", "/healthz", "/.well-known/oauth-protected-resource/mcp", "/link", "/session"];
+        string[] prefixes = external == null ? ["/"] : ["/console","/docs"];
         var matches = exact.Select(value => new { path=new {type="Exact",value} })
             .Concat(prefixes.Select(value => new { path=new {type="PathPrefix",value} }));
         Add("gateway.networking.k8s.io/v1","HTTPRoute","generic-mcp",new {
