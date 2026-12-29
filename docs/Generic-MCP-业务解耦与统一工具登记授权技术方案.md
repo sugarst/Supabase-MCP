@@ -34,7 +34,7 @@
 
 | 链路 | 基线实现与限制 | 改造动作 |
 | --- | --- | --- |
-| 元数据与工具生成 | [SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) 检查 `public`、白名单、可见列和基础表 RLS。[生成器](../tools/GenericMcp.Generator/Program.cs) 生成强类型 C#，单列主键决定是否有 `get`。基线缺少共享的机器可读契约，现已冻结 8 项工具 | 保留生成流程，同时输出工具描述。把生成物视为可替换的业务产物 |
+| 元数据与工具生成 | [SchemaIntrospector](https://github.com/sugarst/Supabase-MCP/blob/ede01ed7c5d54e07ae2898f3a8309a352335f5c4/src/GenericMcp.Core/SchemaIntrospector.cs) 检查 `public`、白名单、可见列和基础表 RLS。[生成器](../tools/GenericMcp.Generator/Program.cs) 生成强类型 C#，单列主键决定是否有 `get`。基线缺少共享的机器可读契约，现已冻结 8 项工具 | 保留生成流程，同时输出工具描述。把生成物视为可替换的业务产物 |
 | 目录与授权 | [McpEndpoints](../src/GenericMcp.Host/McpEndpoints.cs) 分别注册发现、生成及扩展工具。改造前非扩展模式下调用过滤器直接进入工具，生成方法另查白名单。[ToolRoles](../src/GenericMcp.Host/ToolRoles.cs) 对生成读取默认允许，部分权限靠拼接名称判断 | 第 2 步已在 [CatalogAuthorization](../src/GenericMcp.Host/CatalogAuthorization.cs) 统一判定，保留执行前的实时校验 |
 | 委托 | [Delegation](../src/GenericMcp.Delegation.Host/Delegation.cs) 固定 7 个读取名、3 个订单写入名和回执名。[Settings](../src/GenericMcp.Delegation.Host/Settings.cs) 单独处理 Order 密钥，按 `get_` 前缀及回执例外判定目标 | 将直接调用和业务委托都绑定到确切工具与策略版本。按服务解析密钥引用 |
 | 网关与部署 | [route.yaml](../deploy/k3s/phase2/route.yaml) 重复列出后端选择和授权规则。[gateway.conf](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/phase2/gateway.conf)、[generic.conf](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/phase2/generic.conf)、[网络策略](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/phase2/policies.yaml) 和 [Kustomize](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/deploy/k3s/phase2/kustomization.yaml) 显式配置 Order | 保留默认拒绝，用同一发布清单渲染路由、精确身份匹配、网络边界和工作负载资源 |

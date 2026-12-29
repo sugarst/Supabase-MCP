@@ -187,7 +187,7 @@ WorkBuddy 固定 Bearer 可使用 PAT。企业模式可启用 OAuth 发现并配
 
 | 工程 | 主要职责 | 阅读入口 |
 | --- | --- | --- |
-| `GenericMcp.Core` | 可独立打包的 .NET 公共库，提供身份抽象、元数据、工具执行守卫、审计、限流和确认机制 | [Core 说明](../src/GenericMcp.Core/README.md)、[SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) |
+| `GenericMcp.Core` | 可独立打包的 .NET 公共库，提供身份抽象、元数据、工具执行守卫、审计、限流和确认机制 | [Core 说明](../src/GenericMcp.Core/README.md)、[SchemaIntrospector](https://github.com/sugarst/Supabase-MCP/blob/ede01ed7c5d54e07ae2898f3a8309a352335f5c4/src/GenericMcp.Core/SchemaIntrospector.cs) |
 | `GenericMcp.Tools` | 实现发现工具、表契约、导出及写入执行器，订单生成物由示例扩展编译 | [DiscoveryTools](../src/GenericMcp.Tools/DiscoveryTools.cs)、[OrdersTools](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/samples/OrderExtension/Host/Generated/OrdersTools.cs) |
 | `GenericMcp.Host` | ASP.NET Core 服务宿主，注册和过滤工具，接入数据源、实时授权和审计 | [McpEndpoints](../src/GenericMcp.Host/McpEndpoints.cs)、[ToolCatalog](../src/GenericMcp.Host/ToolCatalog.cs)、[CatalogAuthorization](../src/GenericMcp.Host/CatalogAuthorization.cs) |
 | `GenericMcp.Generator` | 开发期读取获批结构，生成强类型模型和表工具，产物随服务编译发布 | [生成器](../tools/GenericMcp.Generator)、[生成产物说明](../src/GenericMcp.Tools/Generated/README.md) |

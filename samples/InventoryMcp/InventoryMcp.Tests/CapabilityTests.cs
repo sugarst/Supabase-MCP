@@ -11,6 +11,6 @@ public sealed class CapabilityTests
             new GenericMcp.Business.Testing.TestContext(new string('a', 32)), Xunit.TestContext.Current.CancellationToken);
         Assert.Equal("not_visible", result.Result);
         Assert.Equal(1, fixture.Calls);
-        Assert.Throws<InvalidOperationException>(() => { _ = fixture.ReadAsync(id, Xunit.TestContext.Current.CancellationToken); });
+        Assert.Throws<InvalidOperationException>(() => { _ = fixture.ReadAsync<StockFact>(id, Xunit.TestContext.Current.CancellationToken); });
     }
 }

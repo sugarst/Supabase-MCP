@@ -24,7 +24,7 @@ public static class StockPolicy
 foreach ($name in 'CatalogTests','PolicyTests') {
     $path = "$Destination/Reserve.Tests/$name.cs"
     $source = Get-Content $path -Raw
-    $fixture = $source.Replace('? 5 : 10, hidden', '? 5 : 12, hidden').Replace('InlineData(10, true)', 'InlineData(12, true)')
+    $fixture = $source.Replace('? 5 : 10', '? 5 : 12').Replace('InlineData(10, true)', 'InlineData(12, true)')
     if ($fixture -ceq $source) { throw "Unexpected template fixture $name" }
     Set-Content $path $fixture
 }

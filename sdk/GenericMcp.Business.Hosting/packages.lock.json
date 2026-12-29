@@ -174,8 +174,8 @@
       "genericmcp.business.client": {
         "type": "Project",
         "dependencies": {
-          "GenericMcp.Business.Contracts": "[1.0.0-preview.3, )",
-          "GenericMcp.Core": "[0.5.0, )",
+          "GenericMcp.Business.Contracts": "[1.0.0-preview.4, )",
+          "GenericMcp.Core": "[0.6.0, )",
           "ModelContextProtocol.Core": "[2.5.0, 2.5.0]"
         }
       },
@@ -186,8 +186,7 @@
         "type": "Project",
         "dependencies": {
           "Microsoft.Bcl.Cryptography": "[10.0.16, )",
-          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )",
-          "Npgsql": "[10.0.4, )"
+          "Microsoft.IdentityModel.JsonWebTokens": "[8.25.0, )"
         }
       },
       "Microsoft.Bcl.Cryptography": {
@@ -214,12 +213,6 @@
         "dependencies": {
           "Microsoft.IdentityModel.Tokens": "8.25.0"
         }
-      },
-      "Npgsql": {
-        "type": "CentralTransitive",
-        "requested": "[10.0.4, )",
-        "resolved": "10.0.4",
-        "contentHash": "m2VCpcU9MKD8lLxTn+YaNIRWd+Gz3y/9wIaM+2ifDF24xZ2Kvvjx4CDB2BIgobr1Gj6a/gsdmfz1sQ+kmd7liw=="
       }
     }
   }

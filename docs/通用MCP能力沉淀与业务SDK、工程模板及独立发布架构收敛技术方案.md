@@ -1,6 +1,6 @@
 # 通用 MCP 能力沉淀、业务 SDK、工程模板及独立发布架构收敛技术方案
 
-> S0 已完成离线验证，S1 与 S4 的只读目录及业务后端动态接入已接入运行路径并通过离线验证，尚未部署。代码基线为 [main 合并 PR #21 后的 ede01ed7](https://github.com/sugarst/Supabase-MCP/commit/ede01ed7c5d54e07ae2898f3a8309a352335f5c4)。下文“现状”描述该提交，第 5.2 至 5.4 节记录本轮验证证据及已实现边界，其余阶段和验收条目仍为目标。
+> S0 至 S4 的只读单次调用、独立业务模板、动态目录与业务后端接入已完成本轮离线验证。未发布公共包，未部署到真实环境。代码基线为 [main 合并 PR #21 后的 ede01ed7](https://github.com/sugarst/Supabase-MCP/commit/ede01ed7c5d54e07ae2898f3a8309a352335f5c4)。下文“现状”描述该提交，第 5.2 至 5.5 节记录本轮验证证据和交付边界。真实环境门槛和未开放的组合调用仍按后续章节验收。
 
 **本轮核心决策**。将 Generic MCP 的表结构、列投影和操作绑定从程序集移到受审批的运行时只读目录。首次改造需要一次平台软件升级。升级完成后，在已支持的数据类型、操作和容量范围内，首次接入一张表、批准一个新字段、收回字段或停用表，均只发布配置，**不生成表专用 C#，不编译、构建、推送或重新发布 Generic 镜像，不靠重启加载**。不改业务契约时，业务镜像和 SDK 锁也保持原值。上述为完整改造目标，本轮验证范围见第 5.1 节。
 
@@ -56,7 +56,7 @@
 
 | 关联点 | 当前代码行为 | 改造后保留的约束 |
 | --- | --- | --- |
-| [数据库白名单](migrations/platform/001_registry.sql) 与 [SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) | 只读内省按 `public.mcp_exposed_tables.exposed`、`public` 基表及 RLS 标志过滤，排除白名单表自身 | 内省只提供可选对象，数据库和目录任一拒绝都有效。已有 `allow_write` 不得开启写入 |
+| [数据库白名单](migrations/platform/001_registry.sql) 与 [SchemaIntrospector](../src/GenericMcp.Tools/SchemaIntrospector.cs) | 只读内省按 `public.mcp_exposed_tables.exposed`、`public` 基表及 RLS 标志过滤，排除白名单表自身 | 内省只提供可选对象，数据库和目录任一拒绝都有效。已有 `allow_write` 不得开启写入 |
 | [ReadCatalog](../src/GenericMcp.Core/ReadCatalog.cs) 与 [业务目录生成](../tools/GenericMcp.Catalog/Business.cs) | 现有表描述包含列名、元数据范围和操作。候选依赖每表 SDK 快照，校验工具名、主键及操作。用户范围写入委托策略，Generic 侧表操作采用 `role:authenticated` | 不能只换 `generic.json`。保留委托权限、契约与工具清单的一致性校验，补齐运行所需的结构证据 |
 | [生成器](../tools/GenericMcp.Generator/Program.cs) 与 原投影发布脚本（现已退役） | 按表生成 Row 和 Tools 源码，复制到临时 Host 项目，将目录摘要写入 `AssemblyMetadata("Projection")` 再发布 | 保留独立审批、摘要校验和交付前自检。业务表、字段和目录摘要不进入编译输入 |
 | [ApprovedProjection](../src/GenericMcp.Host/ApprovedProjection.cs) 与 [ToolCatalog](../src/GenericMcp.Host/ToolCatalog.cs) | 非空目录须匹配程序集摘要，表数量、生成特性、releaseId、列顺序和操作依赖反射 | 用不可变运行时描述和能力版本校验替代逐表反射，拒绝缺失、多余、重复和不一致的绑定 |
@@ -175,6 +175,14 @@ dotnet test tests/GenericMcp.Tests -c Release --no-restore --filter "FullyQualif
 4. **激活与撤出**。按[发布指南](../deploy/k3s/overlays/README.md)核验前序归档、保留工作负载、三端候选摘要、同角色验证摘要及新增业务各副本就绪和契约。审批通过后才推进活动头。退出先阻断、排空，再激活移除版并回收独占资源。共享信任根、镜像或模板改变时退出原地流程。
 5. **离线证据**。[两种认证模式的清单测试](../tests/architecture/Test-Projection.ps1)以完全没有后续业务登记的目录起步，核对新增服务和退出时的共享模板、镜像与前后版本。[网关 HTTP 测试](../tests/GenericMcp.Tests/GatewayAggregationTests.cs)使用同一连接会话和模拟下游，验证按版本发现、凭据隔离、单业务故障、旧目录拒绝和退出后通用读取。现场还需比对 Pod UID、重启计数、证书、卷传播、授权回收及其他业务连续性。
 
+### 5.5 S2、S3 的实现与验证范围
+
+- **SDK 与消费投影**。Core `0.6.0` 将 PostgreSQL 内省及执行实现移至平台现有 Tools。业务包与模板候选为 `1.0.0-preview.4`，MCP 三包精确锁定 `[2.5.0]`。业务宿主通过 [ISingleRead](../sdk/GenericMcp.Business.Contracts/Contracts.cs) 和 [ReadFacts](../sdk/GenericMcp.Business.Client/SingleReadClient.cs) 取得不可见或类型化行。原始 UUID、一次调用和 6000 毫秒执行预算由 [BusinessExecution](../sdk/GenericMcp.Business.Hosting/BusinessExecution.cs) 绑定。SDK 不开放通用 JSON 读取或组合调用。
+- **批准与撤销**。按工具冻结 `capabilities.lock.json`，受信作业保管原始字节摘要和批准基线。测试从实际消费类型生成 `sample.columns`，验证器核对输入、结果和绑定，[目录编译](../tools/GenericMcp.Catalog/Business.cs) 对比业务投影的列名及类型。直接读取扩列不会修改既有消费锁。缺少必需列或超出业务投影则阻断。目录修订及运行时委托仍独立校验。
+- **模板与独立发布**。三种模板复用相同的绑定约束。参数生成支持一个 UUID 和一个非负整数字段，阈值、结果和测试须受审。多参数和复合投影由受信初始化方安装已审核的适配器、领域规则、契约及向量。[模板验收](../templates/tests/Test-Templates.ps1) 用独立临时仓验证订单、库存两套绑定、双工具和两个独立槽位。合成目标或字段禁止在生产 Host 启动和发布。发布时传入仓外 `ApprovedCapabilitySha256`，另由受信作业独立验证提交、依赖、锁和发布物。更改能力须重新签收，规则任务不能自行扩权。
+- **可选观测**。Generic、内部网关、Delegation 和业务 Hosting 复用[同一段注册逻辑](../src/GenericMcp.Host/OptionalTelemetry.cs)，业务无需引用平台宿主。默认关闭，显式开启时校验 OTLP 地址，按服务标识区分，应用仪表只记录受控维度。禁止把请求体、令牌、SQL 或用户标识作为遥测标签。开关在启动时加载，单独调整目标工作负载。采集器、容量和网络出口由环境方按需提供，不影响认证、审计、限流和唯一公开入口。
+- **离线证据**。使用本地候选包源、隔离消费目录及本机第三方依赖缓存，完成模板锁定还原、发布检查、订单和库存独立测试、AI 任务矩阵、合作方及多规则验证。订单两版规则的程序集差异仅为 `OrderMcp.Domain.dll`。模拟批准仅用于离线验收。真实采集器投递、集群无滚动和跨环境发布均未实测。
+
 ## 6. S0 · 固定边界并建立可复现基线
 
 **前置条件**
@@ -226,7 +234,7 @@ S0 通过。数据所有者已指定可登记表、列、操作、用户范围�
 3. **拆开可读、可筛选和可导出**。在现有结构中补充按操作、调用来源和授权范围限定的字段子集。显式声明可见元数据、返回列、等值过滤列、导出列和上限，均不得超出表级批准范围。新增列默认不进入任何既有子集。业务绑定必须指向明确字段集合，不能以“全表可读”作为默认。计数独立授权，不能隐式使用未授权列推断数据。
 4. **绑定结构证据**。从可信内省结果提取 Schema、表、已选列及顺序、类型、可空性、精度、主键、参数映射、RLS 状态和影响客户端的结构注释。按明确规则规范化并计算结构摘要。字段集合以批准列为准，库中多出无关列既不自动授权，也不应使旧投影无故失效。对同名表删除重建等变化复核对象身份与授权，禁止继承旧许可。
 5. **保持授权交集**。一项读取必须同时满足当前激活版本、表开关、操作与功能开关、用户所需全部权限、来源绑定、委托范围、数据库读取权限和 RLS。直接调用和业务嵌套分别计算范围。不同来源的许可不可合并，任何一层拒绝均优先。发现、描述及错误信息也不得泄露未授权列名、注释、行数或其他业务信息。
-6. **避免首次接入先暴露后审批**。当前 [SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) 只返回已开放的表，而[目录激活事务](migrations/platform/023_catalog_governance.sql) 的 `visibility` 仅更新已存在且状态发生变化的记录。新表须先由受权管理方预置关闭记录。候选阶段在现有审批流程中对指定待审表做受限结构核验，可使用数据所有者提供的受信结构证据，禁止为了获取快照提前把生产 `exposed` 打开。激活前由受信作业复核实库。若缺少独立预检权限或结构证据，阻断发布。正常请求的内省权限不扩大。
+6. **避免首次接入先暴露后审批**。当前 [SchemaIntrospector](../src/GenericMcp.Tools/SchemaIntrospector.cs) 只返回已开放的表，而[目录激活事务](migrations/platform/023_catalog_governance.sql) 的 `visibility` 仅更新已存在且状态发生变化的记录。新表须先由受权管理方预置关闭记录。候选阶段在现有审批流程中对指定待审表做受限结构核验，可使用数据所有者提供的受信结构证据，禁止为了获取快照提前把生产 `exposed` 打开。激活前由受信作业复核实库。若缺少独立预检权限或结构证据，阻断发布。正常请求的内省权限不扩大。
 
 **配置示例**。下列片段仅演示现有库存登记输入中的表级边界，不是完整的发布文件。操作级字段、来源约束和结构证据为拟补齐的内容，不能假设当前解析器已经支持这些扩展。
 

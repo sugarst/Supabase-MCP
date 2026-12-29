@@ -5,6 +5,11 @@
     {
       "name": "firstToolSeed",
       "target": "firstTargetSeed",
+      "columns": { "id": "uuid", "firstFieldSeed": "integer" },
+      "parameters": {},
+      "output": [],
+      "results": ["positiveSeed", "negativeSeed", "not_visible"],
+      "deadlineMs": 6000,
       "from": "firstKeySeed",
       "to": "id",
       "maxCalls": 1,
@@ -13,6 +18,11 @@
     {
       "name": "secondToolSeed",
       "target": "secondTargetSeed",
+      "columns": { "id": "uuid", "secondFieldSeed": "integer" },
+      "parameters": {},
+      "output": [],
+      "results": ["positiveSeed", "negativeSeed", "not_visible"],
+      "deadlineMs": 6000,
       "from": "secondKeySeed",
       "to": "id",
       "maxCalls": 1,

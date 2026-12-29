@@ -76,7 +76,7 @@ GSS Encryption Mode=Disable
 | `generic-env` 中的 `Audit__ConnectionString` | [PostgresAuditSink](../src/GenericMcp.Host/PostgresAuditSink.cs) | 在创建数据源前应用策略，保留独立审计角色、连接池上限、命令超时及关联密钥校验 |
 | `adapter-env` 中的 `IDENTITY_DB` | [Delegation Program](../src/GenericMcp.Delegation.Host/Program.cs) | 在现有 builder 中显式设置，保留 VerifyFull、连接池限制和错误信息保护 |
 
-基线中 `Configure<DatabaseOptions>` 与 `Get<DatabaseOptions>()` 分开绑定。本次由 [PostgresConnection](../src/GenericMcp.Host/PostgresConnection.cs) 统一校验，Generic 只绑定一次，向依赖注入提供同一份选项。[CatalogGate](../src/GenericMcp.Host/CatalogGate.cs)、[ToolRoles](../src/GenericMcp.Host/ToolRoles.cs)、[SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) 和 [SqlExecutor](../src/GenericMcp.Core/SqlExecutor.cs) 共享规范化结果。审计及身份连接复用该实现，禁止记录连接串。
+基线中 `Configure<DatabaseOptions>` 与 `Get<DatabaseOptions>()` 分开绑定。本次由 [PostgresConnection](../src/GenericMcp.Host/PostgresConnection.cs) 统一校验，Generic 只绑定一次，向依赖注入提供同一份选项。[CatalogGate](../src/GenericMcp.Host/CatalogGate.cs)、[ToolRoles](../src/GenericMcp.Host/ToolRoles.cs)、[SchemaIntrospector](../src/GenericMcp.Tools/SchemaIntrospector.cs) 和 [NpgsqlReadOnlySqlExecutor](../src/GenericMcp.Tools/NpgsqlReadOnlySqlExecutor.cs) 共享规范化结果。审计及身份连接复用该实现，禁止记录连接串。
 
 [配置样例](../src/GenericMcp.Host/appsettings.json) 已对齐 VerifyFull。非开发环境的只读和审计连接会拒绝 Require、VerifyCA 及未指定严格校验的输入。开发夹具可以显式使用本地非 TLS 连接。Delegation 始终要求 VerifyFull。更新前须核对 CA 和 SAN。
 

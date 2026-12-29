@@ -31,14 +31,20 @@ public sealed class BusinessExecution(IHttpContextAccessor http, SingleReadClien
 {
     private sealed record Context(string TraceId) : IBusinessContext;
 
-    private sealed class BoundRead(Guid expected, SingleReadClient client, AuthenticatedPrincipal user) : ISingleRead
+    private sealed class BoundRead(Guid expected, SingleReadClient client, AuthenticatedPrincipal user,
+        CancellationToken budget) : ISingleRead
     {
         private int consumed;
-        public Task<string> ReadAsync(Guid id, CancellationToken cancellationToken)
+        internal bool Completed => Volatile.Read(ref consumed) == 2;
+        public async Task<T?> ReadAsync<T>(Guid id, CancellationToken cancellationToken) where T : class, IReadFact
         {
-            if (id == Guid.Empty || id != expected || Interlocked.Exchange(ref consumed, 1) != 0)
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(budget, cancellationToken);
+            linked.Token.ThrowIfCancellationRequested();
+            if (id == Guid.Empty || id != expected || Interlocked.CompareExchange(ref consumed, 1, 0) != 0)
                 throw new UnauthorizedAccessException();
-            return client.GetAsync(user, id, cancellationToken);
+            var row = await client.GetAsync<T>(user, id, linked.Token);
+            Volatile.Write(ref consumed, 2);
+            return row;
         }
     }
 
@@ -52,8 +58,17 @@ public sealed class BusinessExecution(IHttpContextAccessor http, SingleReadClien
         {
             if (id == Guid.Empty) throw new ArgumentException("Missing resource identifier.");
             var context = new Context(Activity.Current?.TraceId.ToString() ?? throw new InvalidOperationException("Missing trace."));
-            var result = await create(new BoundRead(id, client, user)).ExecuteAsync(request, context, token);
-            if (!valid(result)) throw new InvalidDataException("Invalid tool result.");
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+            budget.CancelAfter(TimeSpan.FromSeconds(6));
+            var read = new BoundRead(id, client, user, budget.Token);
+            TResult result;
+            try
+            {
+                result = await create(read).ExecuteAsync(request, context, budget.Token).WaitAsync(budget.Token);
+                budget.Token.ThrowIfCancellationRequested();
+                if (!read.Completed || !valid(result)) throw new InvalidDataException("Invalid tool result.");
+            }
+            finally { await budget.CancelAsync(); }
             var body = JsonSerializer.SerializeToNode(result, JsonSerializerOptions.Web)!.AsObject();
             body.Add("traceId", context.TraceId);
             return body.ToJsonString();

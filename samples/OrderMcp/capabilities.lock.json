@@ -1,0 +1,34 @@
+{
+  "service": "order",
+  "scope": "order.check",
+  "tools": [
+    {
+      "name": "check_order",
+      "target": "get_orders",
+      "from": "orderId",
+      "parameters": {
+        "expectedAmount": "string?",
+        "expectedStatus": "string?"
+      },
+      "columns": {
+        "id": "uuid",
+        "amount": "numeric",
+        "status": "text"
+      },
+      "results": [
+        "match",
+        "mismatch",
+        "needs_review",
+        "not_found_or_not_visible"
+      ],
+      "output": [
+        "checked",
+        "differences"
+      ],
+      "to": "id",
+      "maxCalls": 1,
+      "deadlineMs": 6000,
+      "readOnly": true
+    }
+  ]
+}

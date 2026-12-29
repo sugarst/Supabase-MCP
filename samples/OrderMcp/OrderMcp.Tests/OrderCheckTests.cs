@@ -5,8 +5,7 @@ namespace OrderMcp.Tests;
 public class OrderCheckTests
 {
     private static readonly Guid Id = Guid.NewGuid();
-    private static string Row(string status = "paid") =>
-        System.Text.Json.JsonSerializer.Serialize(new { id = Id, amount = 12.3m, status, tenant_id = "private" });
+    private static OrderFact Row(string status = "paid") => new(Id, 12.3m, status);
 
     [Theory]
     [InlineData(null, null)]
@@ -45,10 +44,13 @@ public class OrderCheckTests
     public void DistinguishMissingUnknownAndMalformed()
     {
         var check = OrderCheck.Parse(Id, "12.30", "paid");
-        Assert.Equal("not_found_or_not_visible", check.Compare("null").Result);
+        Assert.Equal("not_found_or_not_visible", check.Compare(null).Result);
         Assert.Equal("needs_review", check.Compare(Row("unknown")).Result);
-        Assert.Throws<InvalidDataException>(() => check.Compare("{}"));
-        Assert.Throws<InvalidDataException>(() => check.Compare(Row().Replace(Id.ToString(), Guid.NewGuid().ToString())));
-        Assert.ThrowsAny<System.Text.Json.JsonException>(() => check.Compare("{"));
+        Assert.Equal("needs_review", check.Compare(Row() with { Amount = 12.345m }).Result);
+        Assert.Throws<InvalidDataException>(() => check.Compare(Row() with { Id = Guid.NewGuid() }));
+        foreach (var invalid in new[] { "{}", "{", $$"""{"id":"{{Id}}","amount":null,"status":"paid"}""",
+            $$"""{"id":"{{Id}}","amount":12,"status":"paid","tenant_id":"private"}""",
+            $$"""{"id":"{{Id}}","amount":12,"status":"paid","status":"created"}""" })
+            Assert.Throws<InvalidDataException>(() => BusinessMcp.ReadFacts.Decode<OrderFact>(Id, invalid));
     }
 }

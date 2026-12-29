@@ -3,9 +3,6 @@ using GenericMcp;
 using GenericMcp.Delegation;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Npgsql;
-using OpenTelemetry.Metrics;
-using OpenTelemetry.Resources;
-using OpenTelemetry.Trace;
 
 var builder = WebApplication.CreateBuilder(args);
 var config = builder.Configuration;
@@ -79,11 +76,7 @@ foreach (var name in new[] { "identity", "upstream" })
         }).RemoveAllLoggers();
 
 Instrumentation.Profile = config.GetValue<bool>("Telemetry:Profile");
-const string source = Instrumentation.Name;
-if (config.GetValue<bool>("Telemetry:Enabled"))
-    builder.Services.AddOpenTelemetry().ConfigureResource(r => r.AddService("delegation"))
-        .WithTracing(t => t.AddSource(source).AddOtlpExporter())
-        .WithMetrics(m => m.AddMeter(source).AddOtlpExporter());
+builder.Services.AddMcpTelemetry(config, "delegation", Instrumentation.Name);
 
 var app = builder.Build();
 if (cfg.Native) _ = app.Services.GetRequiredService<WorkloadTokens>();

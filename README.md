@@ -47,7 +47,7 @@ dotnet test GenericMcp.slnx -c Release --no-restore
 
 ## 构建与依赖管理
 
-主解决方案从 [Directory.Build.props](Directory.Build.props) 继承 .NET 10、可空检查、隐式 using 和依赖锁文件配置。订单与库存各有独立的 Domain、Host、Tests 和 `.slnx`，消费当前 SDK 和 Core 0.5.0。`dotnet test GenericMcp.slnx` 不含两个示例或 Node 回归。
+主解决方案从 [Directory.Build.props](Directory.Build.props) 继承 .NET 10、可空检查、隐式 using 和依赖锁文件配置。订单与库存各有独立的 Domain、Host、Tests 和 `.slnx`，消费当前 SDK 和 Core 0.6.0。`dotnet test GenericMcp.slnx` 不含两个示例或 Node 回归。
 
 - [Directory.Packages.props](Directory.Packages.props) 统一维护直接包版本。各项目仅声明所需包名。Core 保留独立的打包版本，不全局提升传递依赖。
 - [NuGet.Config](NuGet.Config) 在主解决方案仅启用 nuget.org。订单原型另用[专属配置](samples/OrderMcp/NuGet.Config)将 GenericMcp.Core 映射到本地候选包源。凭据留在开发机或 CI。
@@ -60,7 +60,7 @@ Host 需要 `Catalog__DelegatedOnly=true`、`Catalog__File=/catalog/generic.json
 
 ### 可选的 OpenTelemetry
 
-Generic 和 Order 默认均为 `Telemetry__Enabled=false`，不注册 OTLP 追踪和指标导出器，无需部署采集器。接入已有平台时，给两个服务设置 `Telemetry__Enabled=true` 和 `OTEL_EXPORTER_OTLP_ENDPOINT`，例如 `http://collector:4317`。开关在进程启动时读取。数据库审计和应用日志独立配置。
+Generic、Delegation、内部 MCP 网关与使用 Business.Hosting 的业务 MCP 共用[可选遥测配置](src/GenericMcp.Host/OptionalTelemetry.cs)。默认 `Telemetry__Enabled=false`，无需采集器。要接入已有观测平台，仅为目标服务设置 `Telemetry__Enabled=true` 和 `OTEL_EXPORTER_OTLP_ENDPOINT`（例如 `http://collector:4317`，HTTP(S) 绝对地址，不带凭据、查询或片段）。开关在启动时读取，切换需要更新该工作负载。按服务标识区分，命名空间为 `mcp`，只订阅指定的应用跟踪和指标源。认证、限流、数据库审计和应用日志独立运行。
 
 ## 生成与验证
 

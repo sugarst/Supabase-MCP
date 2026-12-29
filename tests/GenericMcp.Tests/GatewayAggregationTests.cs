@@ -13,6 +13,23 @@ namespace GenericMcp.Tests;
 
 public sealed partial class ReadOnlyHttpIntegrationTests
 {
+    [Fact]
+    public void TelemetryIsOptInAndIndependentOfTheAuditPath()
+    {
+        var builder = WebApplication.CreateBuilder();
+        var count = builder.Services.Count;
+        builder.Configuration["Telemetry:Enabled"] = "false";
+        builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"] = "https://user@collector.invalid";
+        builder.Services.AddMcpTelemetry(builder.Configuration, "stock");
+        Assert.Equal(count, builder.Services.Count);
+        builder.Configuration["Telemetry:Enabled"] = "true";
+        Assert.Throws<InvalidOperationException>(() => builder.Services.AddMcpTelemetry(builder.Configuration, "stock"));
+        builder.Configuration["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://collector.invalid:4317";
+        builder.Services.AddMcpTelemetry(builder.Configuration, "stock");
+        Assert.Contains(builder.Services, d => d.ServiceType == typeof(OpenTelemetry.Trace.TracerProvider));
+        Assert.Contains(builder.Services, d => d.ServiceType == typeof(OpenTelemetry.Metrics.MeterProvider));
+    }
+
     private sealed class BusinessTransport : HttpMessageHandler
     {
         internal bool Offline;

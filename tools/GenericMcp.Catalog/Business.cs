@@ -240,6 +240,14 @@ internal sealed class Business
             var boundTable = table ? value : route.Text("resource")[7..];
             Require(tables[boundTable]!["shape"]!["nested"]![service+"__"+name] is JsonArray,
                 "missing business field projection");
+            if (!table)
+            {
+                var shape = tables[boundTable]!.Obj("shape");
+                var consumed = new JsonObject();
+                foreach (var column in Strings(shape.Obj("nested")[service+"__"+name]!))
+                    consumed.Add(column, shape.Obj("types").Text(column));
+                Require(JsonNode.DeepEquals(consumed, sample["columns"]), "business projection differs from SDK facts");
+            }
             var rule=ObjOf(new {service,audience=service+"-mcp",tool=service+"__"+name,scope,from=field,target,to});
             if (table) rule["table"]=value;
             rule["workloadKeyRef"]=service.ToUpperInvariant()+"_WORKLOAD_KEY";

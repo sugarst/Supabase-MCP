@@ -172,6 +172,15 @@ try {
     $reg | ConvertTo-Json -Depth 25 | Set-Content $registry
     # Compare two isolated data projections with identical service and image inputs.
     # Only the offline registration and its SDK evidence change, never a generated assembly.
+    $drift = Get-Content $registry -Raw | ConvertFrom-Json -AsHashtable -Depth 40
+    $drift.registration.data.profile.tables.stock_items.shape.nested.orchid__check_stock = @('id')
+    $drift | ConvertTo-Json -Depth 40 | Set-Content $registry
+    Invoke-Candidate missingConsumedField -Reject
+    $drift.registration.data.profile.tables.stock_items.shape.nested.orchid__check_stock = @('id','available','sku')
+    $drift | ConvertTo-Json -Depth 40 | Set-Content $registry
+    Invoke-Candidate extraConsumedField -Reject
+    $reg | ConvertTo-Json -Depth 25 | Set-Content $registry
+    Write-Output 'PASS S2 SDK projection rejects missing and unconsumed fields'
     $narrow = Get-Content $registry -Raw | ConvertFrom-Json -AsHashtable -Depth 40
     $narrow.registration.data.profile.tables.stock_items.columns = @('id','available')
     $shape = $narrow.registration.data.profile.tables.stock_items.shape

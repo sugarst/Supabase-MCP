@@ -25,8 +25,8 @@ $schema=Get-Content "$PSScriptRoot/worker.schema.json" -Raw
 Copy-Item "$root/global.json" $box
 Push-Location $box
 try {
-    dotnet new install "$env:MCP_BUSINESS_FEED/GenericMcp.Business.Templates.1.0.0-preview.3.nupkg"
-    dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.3 --tool-path "$box/bin" --source $env:MCP_BUSINESS_FEED
+    dotnet new install "$env:MCP_BUSINESS_FEED/GenericMcp.Business.Templates.1.0.0-preview.4.nupkg"
+    dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.4 --tool-path "$box/bin" --source $env:MCP_BUSINESS_FEED
     & "$root/tests/phase2/New-ReserveFixture.ps1" -Destination "$box/pilot"
     Set-Location pilot
     $file='Reserve.Domain/StockPolicy.cs'

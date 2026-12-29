@@ -7,10 +7,10 @@
     <PackageVersion Include="ModelContextProtocol" Version="[2.5.0]" />
     <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="[2.5.0]" />
     <PackageVersion Include="ModelContextProtocol.Core" Version="[2.5.0]" />
-    <PackageVersion Include="GenericMcp.Core" Version="0.5.0" />
-    <PackageVersion Include="GenericMcp.Business.Sdk" Version="[1.0.0-preview.3]" />
-    <PackageVersion Include="GenericMcp.Business.Analyzers" Version="[1.0.0-preview.3]" />
-    <PackageVersion Include="GenericMcp.Business.Testing" Version="[1.0.0-preview.3]" />
+    <PackageVersion Include="GenericMcp.Core" Version="0.6.0" />
+    <PackageVersion Include="GenericMcp.Business.Sdk" Version="[1.0.0-preview.4]" />
+    <PackageVersion Include="GenericMcp.Business.Analyzers" Version="[1.0.0-preview.4]" />
+    <PackageVersion Include="GenericMcp.Business.Testing" Version="[1.0.0-preview.4]" />
     <PackageVersion Include="coverlet.collector" Version="10.1.1" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />

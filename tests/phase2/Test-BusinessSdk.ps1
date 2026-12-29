@@ -16,9 +16,9 @@ try {
     $env:MCP_BUSINESS_FEED = $feed
     $env:NUGET_PACKAGES = "$box/cache"
     $env:MCP_CATALOG_OUTPUT = "$box/observed"
-    dotnet new install "$feed/GenericMcp.Business.Templates.1.0.0-preview.3.nupkg"
+    dotnet new install "$feed/GenericMcp.Business.Templates.1.0.0-preview.4.nupkg"
     dotnet new mcpbiz -n Warehouse --service warehouse --tool check_stock --target get_stock_items --key itemId --local-dev false -o consumer --no-update-check
-    dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.3 --tool-path "$box/bin" --source $feed
+    dotnet tool install GenericMcp.Business.Cli --version 1.0.0-preview.4 --tool-path "$box/bin" --source $feed
     Set-Location consumer
     $profile = Get-Content capabilities.lock.json -Raw | ConvertFrom-Json
     if ($profile.service -ne 'warehouse' -or $profile.tools[0].maxCalls -ne 1 -or

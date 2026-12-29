@@ -1,6 +1,16 @@
 <Project>
   <Target Name="CheckTemplateInputs" BeforeTargets="CoreCompile">
+    <Error Condition="$([System.String]::Copy('firstFieldSeed:positiveSeed:negativeSeed').Contains('InvalidTemplateInput')) Or 'positiveSeed' == 'negativeSeed' Or 'positiveSeed' == 'not_visible' Or 'negativeSeed' == 'not_visible'"
+           Text="Invalid projection or ambiguous outcome." />
     <Error Condition="$([System.String]::Copy('BizSeed:serviceSeed:firstToolSeed:firstTargetSeed:firstKeySeed').Contains('InvalidTemplateInput'))"
            Text="Invalid MCP parameter. Check project, service, local tool, get_ target and UUID parameter names." />
+  </Target>
+  <Target Name="ApproveBusinessProjection" BeforeTargets="PrepareForPublish" Condition="'$(MSBuildProjectName)' == 'BizSeed.Host'">
+    <Error Condition="$([System.String]::Copy('firstFieldSeed').Equals('score')) Or $([System.String]::Copy('firstTargetSeed').Equals('get_demo_records'))" Text="BLOCKED: bind the real capability before production publish." />
+    <GetFileHash Files="$(MSBuildThisFileDirectory)capabilities.lock.json" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="ActualCapabilitySha256" />
+    </GetFileHash>
+    <Error Condition="'$(ApprovedCapabilitySha256)' == '' Or '$(ActualCapabilitySha256)' != '$(ApprovedCapabilitySha256)'"
+           Text="BLOCKED: expected the externally approved capability digest." />
   </Target>
 </Project>

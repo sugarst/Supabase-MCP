@@ -62,14 +62,45 @@ function Test-Rule([string]$Project, $Profile, [bool]$Dual) {
         capabilities = @(@{ target=$binding.target; from=$binding.from; to='id'; maxCalls=1 })
     }
     $task | ConvertTo-Json -Depth 6 | Set-Content "$box/task.json" -Encoding utf8NoBOM
-    (Get-Content $file -Raw).Replace('score >= 5','score >= 6') | Set-Content $file
-    git commit -qam 'Change one threshold inside fixed examples'
+    (Get-Content $file -Raw).Replace('score >= 5','score >= 6').Replace(
+        'actual == expected','expected == actual').Replace('available >= required','required <= available') | Set-Content $file
+    git commit -qam 'Change only the approved domain rule'
     $vector = $env:MCP_FIXTURE_SCORE_FIVE | ConvertFrom-Json -AsHashtable
     $vector[$binding.name] = 'ineligible'
     $env:MCP_FIXTURE_SCORE_FIVE = $vector | ConvertTo-Json -Compress
     $result = & "$box/tools/mcpbiz" verify --task "$box/task.json" --format json
     Write-Output $result
     if (($result | ConvertFrom-Json).status -cne 'PASS') { throw "Rule verification failed for $Project" }
+}
+
+function Test-BoundConsumer([string]$Project, [string]$Column) {
+    # The approval fixture is external to the generated repository. Only initial binding
+    # can supply reviewed host adapters, facts, rules and tests. No references to platform projects.
+    $source = (Resolve-Path "$PSScriptRoot/../../samples/$Project").Path
+    $approved = (Get-FileHash "$source/capabilities.lock.json").Hash
+    $contract = Get-Content "$source/capabilities.lock.json" -Raw | ConvertFrom-Json
+    $binding = $contract.tools[0]
+    dotnet new mcpbiz -n $Project --service $contract.service --tool $binding.name --key $binding.from --target $binding.target --field $Column --local-dev false --no-update-check
+    Push-Location "$box/$Project"
+    try {
+        Copy-Item "$source/capabilities.lock.json" .
+        # Only fresh template stubs inside this disposable checkout are replaced.
+        Remove-Item -LiteralPath "$Project.Host/ReadHandler.cs","$Project.Tests/FixtureWire.cs","$Project.Tests/RegisterFixture.cs","$Project.Tests/PolicyTests.cs","$Project.Tests/CapabilityTests.cs"
+        Copy-Item "$source/$Project.Host/*.cs" "$Project.Host"
+        Copy-Item "$source/$Project.Tests/*.cs" "$Project.Tests"
+        Copy-Item (Get-ChildItem "$source/$Project.Domain/*.cs" -File).FullName "$Project.Domain/Policy.cs"
+        $budget = (Get-Content SPEC.md -Raw).Split('## B15')[-1]
+        "# $Project approved single read`n`n$(Get-Content capabilities.lock.json -Raw)`n## B15$budget" | Set-Content SPEC.md
+        dotnet restore "$Project.slnx"
+        dotnet restore "$Project.slnx" --locked-mode
+        dotnet test "$Project.slnx" -c Release --no-restore -warnaserror
+        dotnet publish "$Project.Host" -c Release --no-restore -o publish -p:UseAppHost=false "-p:ApprovedCapabilitySha256=$approved"
+        Assert-McpConsumer $Project
+        $env:MCP_FIXTURE_SCORE_FIVE = '{}'
+        Test-Rule $Project $contract $false
+        if ((Get-FileHash capabilities.lock.json).Hash -cne $approved) { throw 'Consumed projection changed' }
+        Write-Output "PASS $Project typed parameters, immutable facts, isolated rule update"
+    } finally { Pop-Location }
 }
 
 function Test-Consumer([string]$Project, [string]$Service, [int]$Count, [bool]$Dev, [bool]$Docker, [bool]$Workflow) {
@@ -110,7 +141,17 @@ function Test-Consumer([string]$Project, [string]$Service, [int]$Count, [bool]$D
         }
         dotnet build $solution -c Release --no-restore -warnaserror
         dotnet test $solution -c Release --no-build --no-restore
-        dotnet publish "$Project.Host/$Project.Host.csproj" -c Release --no-restore -o publish -p:UseAppHost=false
+        $digest = (Get-FileHash capabilities.lock.json).Hash
+        $PSNativeCommandUseErrorActionPreference = $false
+        $refused = dotnet msbuild "$Project.Host/$Project.Host.csproj" -target:ApproveBusinessProjection -p:ApprovedCapabilitySha256=invalid 2>&1
+        $exit = $LASTEXITCODE
+        $PSNativeCommandUseErrorActionPreference = $true
+        if (!$exit -or !($refused -match 'BLOCKED')) { throw 'Unapproved publish was accepted' }
+        if ($Project -eq 'Minimal') {
+            if (!($refused -match 'bind the real capability')) { throw 'Synthetic fixture must not publish' }
+            return
+        }
+        dotnet publish "$Project.Host/$Project.Host.csproj" -c Release --no-restore -o publish -p:UseAppHost=false "-p:ApprovedCapabilitySha256=$digest"
         Assert-McpConsumer $Project
         foreach ($policy in 'McpPackages.psm1','Release.json') {
             if ((Get-FileHash "eng/$policy").Hash -ne (Get-FileHash "$PSScriptRoot/$policy").Hash) {
@@ -118,7 +159,7 @@ function Test-Consumer([string]$Project, [string]$Service, [int]$Count, [bool]$D
             }
         }
         if (!(Test-Path "publish/$Project.Host.dll") -or
-            (Get-ChildItem publish -Recurse | Where-Object Name -Match 'LocalHost|\.Tests\.|fixtures|records\.json')) {
+            (Get-ChildItem publish -Recurse | Where-Object Name -Match 'LocalHost|\.Tests\.|fixtures|records\.json|Npgsql|Business.Testing')) {
             throw 'Unexpected production payload'
         }
         if ($Project -ne 'Minimal') { Test-Rule $Project $profile ($Count -eq 2) }
@@ -151,10 +192,10 @@ try {
     if (!$oldCode) { throw 'Retired template still installed' }
     dotnet tool install GenericMcp.Business.Cli --version $release.business --tool-path "$box/tools" --source $Feed
     dotnet new mcpbiz -n Minimal --service minimal --local-dev false --docker false --no-update-check
-    dotnet new mcpbiz -n Approval --service orderaudit --tool check_order --key orderId --target get_orders --ci github --no-update-check
-    dotnet new mcpbiz-dual -n Pair --service pair --tool1 check_order --key1 orderId --target1 get_orders --tool2 rate_item --target2 get_stock_items --key2 itemId --no-update-check
-    dotnet new mcpbiz-isolated -n Route --logical-service depot --slot 1 --tool order_route --target get_orders --key orderId --no-update-check
-    dotnet new mcpbiz-isolated -n Signal --logical-service depot --slot 2 --tool stock_signal --target get_stock_items --key itemId --local-dev false --no-update-check
+    dotnet new mcpbiz -n Approval --service orderaudit --tool check_order --key orderId --target get_orders --field units --ci github --no-update-check
+    dotnet new mcpbiz-dual -n Pair --service pair --tool1 check_order --key1 orderId --target1 get_orders --field1 units --tool2 rate_item --target2 get_stock_items --field2 available --key2 itemId --no-update-check
+    dotnet new mcpbiz-isolated -n Route --logical-service depot --slot 1 --tool order_route --target get_orders --field units --key orderId --no-update-check
+    dotnet new mcpbiz-isolated -n Signal --logical-service depot --slot 2 --tool stock_signal --target get_stock_items --field available --key itemId --local-dev false --no-update-check
     dotnet new mcpbiz -n Reject --service bad_service --tool bad__tool --key bad_field --target unapproved --no-update-check
     $bad = Get-Content Reject/capabilities.lock.json -Raw | ConvertFrom-Json
     foreach ($value in $bad.service, $bad.tools[0].name, $bad.tools[0].from, $bad.tools[0].target) {
@@ -182,6 +223,8 @@ try {
     Test-Consumer Pair pair 2 $true $true $false
     Test-Consumer Route depotunit1 1 $true $true $false
     Test-Consumer Signal depotunit2 1 $false $true $false
+    Test-BoundConsumer OrderMcp amount
+    Test-BoundConsumer InventoryMcp available
 } finally {
     Pop-Location
     foreach ($key in $prior.Keys) { [Environment]::SetEnvironmentVariable($key,$prior[$key]) }

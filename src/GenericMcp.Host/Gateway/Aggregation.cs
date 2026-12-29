@@ -145,6 +145,7 @@ internal sealed class Aggregation
         var gateway = new Aggregation("/catalog", File.ReadAllBytes("/config/route.yaml"));
         using var cert = X509Certificate2.CreateFromPemFile("/tls/tls.crt", "/tls/tls.key");
         var builder = WebApplication.CreateBuilder(args);
+        builder.Services.AddMcpTelemetry(builder.Configuration, "gateway", Dispatch.Source);
         builder.WebHost.ConfigureKestrel(server =>
         {
             server.Limits.MaxRequestHeadersTotalSize = 64 * 1024;
@@ -163,7 +164,26 @@ internal sealed class Aggregation
 
 internal sealed class Dispatch(HttpContext http, IReadOnlyDictionary<string, BackendTool> allowed)
 {
+    internal const string Source = "GenericMcp.Gateway";
+    private static readonly System.Diagnostics.ActivitySource Traces = new(Source);
+    private static readonly System.Diagnostics.Metrics.Meter Metrics = new(Source);
+    private static readonly System.Diagnostics.Metrics.Counter<long> Failures =
+        Metrics.CreateCounter<long>("mcp.gateway.backend.failures");
+
     private async Task<T> Send<T>(string service, Func<McpClient,CancellationToken,Task<T>> execute, CancellationToken ct)
+    {
+        using var span = Traces.StartActivity("mcp.gateway.backend", System.Diagnostics.ActivityKind.Client);
+        span?.SetTag("mcp.backend", service);
+        try { return await Forward(service, execute, ct); }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            span?.SetStatus(System.Diagnostics.ActivityStatusCode.Error);
+            Failures.Add(1, new KeyValuePair<string,object?>("mcp.backend", service));
+            throw;
+        }
+    }
+
+    private async Task<T> Forward<T>(string service, Func<McpClient,CancellationToken,Task<T>> execute, CancellationToken ct)
     {
         var generic = service == "generic";
         var name = generic ? "X-Generic-Grant" : $"X-{service}-Token";
