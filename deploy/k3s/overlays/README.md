@@ -141,13 +141,13 @@ dotnet $catalog plan artifacts/approval/request.json
 
 **账本及观测输入**。使用受保护的单一 SQLite 文件，在升级前先用原版本收清未决记录并备份。新版首次打开 v1 时核验完整性、顺序与摘要，在同目录保留一次性 `.v1.bak` 并切到 v2。未决、损坏或备份路径已存在都应停下排查。禁止清空数据库重试。备份不替代底座和集群实际状态核对。副本证据需要 Deployment、ReplicaSet 和 Pod 的 UID、命名空间、控制器归属、Pod 状态、每个容器的 `imageID`、`ready`、`restartCount` 和 `state.running.startedAt`。运行摘要必须能与批准镜像直接匹配。仅有镜像标签或无法核实的多架构索引不足以放行。
 
-**R 类**。在同一平台基线下，两个不同服务可分别获批、登记和完成。同服务互斥，平台变更与所有单服务发布互斥。所有服务的最大滚动增量已计入平台预算。同一单元不能重复占用。审批前后复核 UID、resourceVersion 和 generation。运行补丁只测试命名空间、名称、UID、resourceVersion、容器名和旧镜像，再替换一次镜像。受信作业完成原入口正反业务回归后保存收据摘要。使用 `status.confirmed` 取得已确认的合成状态，`status.open` 列出全部未完成记录，指定 `id` 可查 `record`。并发批准可能共享计划顺序锚点，回退使用 `begin.sequence` 返回的实际审计序号。
+**R 类**。在同一平台基线下，两个不同服务可分别获批、登记和完成。同服务互斥，平台变更与所有单服务发布互斥。所有服务的最大滚动增量已计入平台预算。同一单元不能重复占用。提案通过 `openPeers` 记录当时尚未结束的其他业务发布。若它们在审批期间完成，开始发布时按台账核对已批准的镜像变化，保留这些服务的最新状态。目标服务或平台发生漂移仍须重新提案。审批前后复核 UID、resourceVersion 和 generation。运行补丁只测试命名空间、名称、UID、resourceVersion、容器名和旧镜像，再替换一次镜像。受信作业完成原入口正反业务回归后保存收据摘要。使用 `status.confirmed` 取得已确认的合成状态，`status.open` 列出全部未完成记录，指定 `id` 可查 `record`。并发批准可能共享计划顺序锚点，回退使用 `begin.sequence` 返回的实际审计序号。
 
 | 中断情况 | 受信作业调用现有 `reconcile` 的处理方式 |
 | --- | --- |
 | 未观察到补丁 | 返回 `not-applied`，保持占用。取消前撤销旧作业写权限，确保资源版本已变、部署代次未变、旧镜像就绪，再传 `stage=cancelled` |
 | 已替换但故障 | 原计划 ID 加 `stage=recover` 和故障证据摘要 `evidence` 生成恢复提案，确认前一摘要仍获准后，带其 `approvedId` 和 `approval` 重新提交。对当前 UID 和版本执行返回的受保护补丁。恢复后核对原镜像、就绪和业务结果，再提交 `stage=restored` |
-| 取消或恢复封存 | `evidence` 包含原计划 `id`、审批引用 `approval`、旧作业隔离证据摘要 `fence` 和与顶层一致的 `receipt`。禁止仅因超时解除占用 |
+| 取消或恢复封存 | `evidence` 包含原计划 `id`、审批引用 `approval`、旧作业隔离证据摘要 `fence` 和与顶层一致的 `receipt`。封存后重试须保持阶段、收据与证据一致。禁止仅因超时解除占用 |
 | 作业丢失回执 | 核实活动状态和原计划，重送相同收据。不同收据阻断。发生撤权、对象重建或共享基线漂移时停止，保留未决记录并重新评审 |
 
 **G 类及业务接入**。向 `platform` 提供 `candidateObjects` 和 `candidate`。后者含目标状态 `candidate`、完整的已批准 `delivery` 计划及其 `planSha256` 作为 `evidence`。确认旧版本、镜像、容量并集、运行计划和实际对象一致。纯数据变更只使用 `begin.catalogPatch` 更新 `catalog-live`，先测试资源身份、版本及原始数据。该步骤不构建镜像，不重放部署清单。新增服务先按现有流程准备目标业务和内部网络资源。
@@ -155,7 +155,7 @@ dotnet $catalog plan artifacts/approval/request.json
 1. `stage=prepared` 提交原活动头的 `observed` 和已装载候选的对象快照，证据含 `plan`（目录计划摘要）、当前 `manifest`、`epoch`、`receipt`。只有当前共享副本和已批准候选一致才继续。仍须按原有预检、双审批和 `recipients` 流程执行数据库激活。
 2. 复读数据库头。已切换时直接用新的 `observed` 和证据登记 `stage=activated`，不得为了补收据再次执行激活 SQL。
 3. `stage=confirmed` 证据另含共享组件的 `builds`、`pushes`、`rollouts` 增量和按 Pod UID 索引的 `pods`。每项含 `policy`、`projection`、`revision`。三个增量均须为零，当前 Pod 集合、镜像、启动时间及重启次数与原观测一致。确认后完成业务回归，提交最终 `receipt`。
-4. 激活前失败，先撤销候选、复核原状态并隔离旧作业，再审批取消。激活后禁止重放旧授权。先封禁受影响访问，保留失败证据并处理未决记录。无法证明一致时保持阻断，后续修正使用更高 revision 和新审批。
+4. 激活前失败，先撤销候选、复核原状态并隔离旧作业，确认 `catalog-live` 的 `resourceVersion` 已变化、原补丁失效后再审批取消。激活后禁止重放旧授权。先封禁受影响访问，保留失败证据并处理未决记录。无法证明一致时保持阻断，后续修正使用更高 revision 和新审批。
 
 **C 和 S 类**。保留服务的权限、契约或 SDK 指纹不允许通过 R 或配置更新直接覆写。采用两次批准的退出和重新接入，先撤权并排空，目标服务在间隔内不可用。再次登记变更过的服务时，`candidate.upgrades.<服务名>` 提供 `from` 和 `to`（前后服务对象的规范摘要）、`drain`（排空证据摘要）和 `approval`，并指定新制品。其他服务沿用原版本。
 

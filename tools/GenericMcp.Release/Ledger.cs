@@ -183,17 +183,42 @@ internal sealed class Ledger : IDisposable
         int anchor = approval?.Number("seq")-1 ?? rows.Count;
         Require(anchor>0 && anchor<=rows.Count && rows.Skip(anchor).All(r=>!platform && r.Service!=null &&
             r.Service!=input.Text("service")),"stale approval");
-        if (approval!=null && anchor!=rows.Count)
+        // A peer already open at review can finish without appending another row.
+        // Bind its ID at proposal time, and allow only its reviewed image transition.
+        var peers = new JsonObject();
+        if (!platform && approval==null)
+            foreach (var peer in rows.Where(r=>r.Pending))
+                peers.Add(peer.Service!, peer.Id);
+        if (!platform && approval!=null)
         {
             var baseline=approval.Obj("before");
             var normalized=observed.DeepClone().AsObject();
-            foreach (var peer in rows.Skip(anchor))
-                normalized.Obj("services")[peer.Service!] = baseline.Obj("services")[peer.Service!]!.DeepClone();
+            var transitions=rows.Skip(anchor).ToList();
+            if (approval["openPeers"] is JsonObject prior)
+            {
+                foreach (var (name,id) in prior)
+                {
+                    var peer=rows.Take(anchor).LastOrDefault(r=>r.Service==name || r.Service==null);
+                    Require(name!=input.Text("service") && peer?.Service==name && peer.Id==id!.GetValue<string>(),
+                        "unrecognized concurrent release");
+                    peers.Add(name,peer!.Id);
+                    transitions.Add(peer);
+                }
+            }
+            foreach (var peer in transitions)
+            {
+                var name=peer.Service!;
+                var original=baseline.Obj("services").Obj(name).Text("image");
+                if (peer.Plan.Obj("before").Obj("services").Obj(name).Text("image")==original ||
+                    peer.Plan.Obj("after").Obj("services").Obj(name).Text("image")==original)
+                    normalized.Obj("services").Obj(name)["image"]=original;
+            }
             Require(JsonNode.DeepEquals(normalized,baseline),"stale platform or service");
             observed=baseline;
         }
         var plan = new JsonObject { ["seq"]=anchor+1, ["previous"]=rows[anchor-1].Id,
             ["before"]=observed.DeepClone(), ["evidence"]=input.Text("evidence") };
+        if (peers.Count>0) plan["openPeers"]=peers;
         Observation.Hash(input.Text("evidence"));
         if (platform)
         {
@@ -474,7 +499,8 @@ internal sealed class Ledger : IDisposable
         JsonObject Status(string label) => new() { ["status"]=label };
         if (!row.Pending)
         {
-            Require(row.Receipt==request.Text("receipt") && (row.Applied ? stage=="active" : row.Steps.ContainsKey(stage)),
+            Require(row.Receipt==request.Text("receipt") && (row.Applied ? stage=="active" :
+                stage is "cancelled" or "restored" && JsonNode.DeepEquals(row.Steps[stage],request.Obj("evidence"))),
                 "conflicting receipt");
             return Status(stage);
         }
@@ -490,6 +516,9 @@ internal sealed class Ledger : IDisposable
             var deployment=Target(snapshot,name);
             var meta=deployment.Obj("metadata");
             if (bound) Require(meta.Text("uid")==plan.Text("uid"),"deployment was replaced");
+            if (bound && !unchanged)
+                Require(meta.Number("generation")==checked(plan.Number("generation")+1) &&
+                    meta.Text("resourceVersion")!=plan.Text("resourceVersion"),"unexpected deployment generation");
             if (stage=="recover" && bound && !unchanged)
             {
                 var reverse=new JsonObject { ["service"]=name,["before"]=after.DeepClone(),["after"]=before.DeepClone() };
@@ -509,7 +538,7 @@ internal sealed class Ledger : IDisposable
                 Require(bound && unchanged && row.Steps.ContainsKey("recover")==(stage=="restored") &&
                     meta.Text("resourceVersion")!=plan.Text("resourceVersion") &&
                     (stage=="cancelled" ? meta.Number("generation")==plan.Number("generation") :
-                        meta.Number("generation")>=plan.Number("generation")+2),"unfenced or incomplete recovery");
+                        meta.Number("generation")==checked(plan.Number("generation")+2)),"unfenced or incomplete recovery");
                 Observation.VerifyRollout(observed,snapshot,name);
                 CloseWithProof(tx,row,stage,request);
             }
@@ -517,8 +546,6 @@ internal sealed class Ledger : IDisposable
             {
                 Require(stage=="active" && !row.Steps.ContainsKey("recover"),"pending recovery");
                 if (unchanged) return Status("not-applied");
-                if (bound) Require(meta.Number("generation")==checked(plan.Number("generation")+1) &&
-                    meta.Text("resourceVersion")!=plan.Text("resourceVersion"),"unexpected deployment generation");
                 Observation.VerifyRollout(observed,snapshot,name);
             }
         }
@@ -533,7 +560,9 @@ internal sealed class Ledger : IDisposable
                 Require(JsonNode.DeepEquals(plan["continuity"],Observation.Continuity(snapshot)),"shared rollout during catalog change");
                 if (stage=="cancelled")
                 {
-                    Require(unchanged && !row.Steps.ContainsKey("activated"),"catalog already active");
+                    Require(unchanged && !row.Steps.ContainsKey("activated") &&
+                        CatalogMap(snapshot).Obj("metadata").Text("resourceVersion")!=plan["catalogPatch"]![3]!.Text("value"),
+                        "catalog already active or old patch still valid");
                     CloseWithProof(tx,row,stage,request);
                 }
                 else if (stage is "prepared" or "activated" or "confirmed")

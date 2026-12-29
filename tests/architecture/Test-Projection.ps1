@@ -258,7 +258,24 @@ function Test-IndependentRelease($Plan, $Runtime, $Directory, $Pins, $Mode) {
     Assert-Rejected { Invoke-Journal $cancel }
     $target.metadata.resourceVersion='110'
     $null=Invoke-Journal $cancel
+    $null=Invoke-Journal $cancel
+    $cancel.evidence.approval='conflict'
+    Assert-Rejected { Invoke-Journal $cancel }
     if ((Invoke-Journal @{action='status'}).open.Count) { throw 'Unreleased reservation' }
+
+    # Peer finishes between proposal and approval, without advancing the journal sequence.
+    $peer.image='registry.example.org/team/iris@sha256:'+('5'*64)
+    $first=Invoke-Journal @{action='propose';candidate=$peer}
+    $null=Start-Reviewed $first $other
+    $next=Invoke-Journal @{action='propose';candidate=$failed}
+    Set-ObservedImage $other $peer.image
+    $null=Invoke-Journal @{action='reconcile';id=$first.id;receipt='a'*64}
+    $reviewed=Start-Reviewed $next $target
+    if ($reviewed.after.services.iris.image -cne $peer.image) { throw 'Approval lost the completed peer' }
+    Set-ObservedImage $target $failed.image
+    $target.metadata.resourceVersion='111'
+    $null=Invoke-Journal @{action='reconcile';id=$next.id;receipt='b'*64}
+    Write-Output "PASS $Mode peer completion between proposal and approval"
     Write-Output "PASS $Mode independent concurrent releases, stale approval, fenced cancellation and recovery"
     $request.runtimeSha256='0'*64
     $request | ConvertTo-Json -Depth 20 | Set-Content $archive
