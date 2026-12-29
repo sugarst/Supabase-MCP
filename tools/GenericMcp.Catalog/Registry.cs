@@ -19,7 +19,7 @@ internal static class Registry
     {
         const string file="catalog/registry.schema.json";
         var bytes=File.ReadAllBytes(file);
-        Require(Catalog.Hash(bytes)=="0174b6ed622c7131584390653054b2727e8ea81d013c4109b1baea934afd30ea","unexpected registry schema");
+        Require(Catalog.Hash(bytes)=="18e5adbd893292c9ba2bbbc6df211260d55c6bc8298fd4ba8e07fcd9977cce94","unexpected registry schema");
         var root=Parse(System.Text.Encoding.UTF8.GetString(bytes));
         Require(Accepts(root,root,registry),"invalid approved registration");
     }

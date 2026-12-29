@@ -197,7 +197,7 @@ public static class Catalog
         {
             var runtime = request.Obj("runtime");
             Require(runtime.ContainsKey("foundations"), "independent releases require pre-existing foundations");
-            binding = ColdStart.Render(runtime,request.Text("environment"),objects,images,archive.Obj("sha256").Text("delegation.json"));
+            binding = ColdStart.Render(runtime,request.Text("environment"),objects,images);
             Require(Digest(binding) == request.Text("runtimeSha256"), "unapproved runtime configuration");
             objects = new JsonArray(binding.Items("batches").SelectMany(b => b.Obj("resources").Items("items"))
                 .Select(o => o.DeepClone()).ToArray());

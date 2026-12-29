@@ -2,6 +2,12 @@
   "releaseId": "stock-example-v1",
   "tables": {
     "stock_items": {
+      "shape": {
+        "types": { "id": "uuid", "sku": "text", "available": "integer" },
+        "filters": ["id", "sku", "available"],
+        "export": ["id", "sku", "available"],
+        "nested": { "inventory__check_stock": ["id", "available"] }
+      },
       "columns": ["id", "sku", "available"],
       "metadataScopes": ["generic.read", "inventory.read"],
       "operations": {

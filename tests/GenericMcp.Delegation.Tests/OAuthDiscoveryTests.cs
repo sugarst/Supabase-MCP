@@ -31,6 +31,44 @@ public sealed class OAuthDiscoveryTests
         return new Settings(new ConfigurationBuilder().AddInMemoryCollection(values).Build());
     }
 
+    [Fact]
+    public void LivePolicyValidatesTheProjectedPairWithoutStartupDigestVariables()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var file = Path.Combine(dir.FullName, "delegation.json");
+            var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["CATALOG_FILE"] = file, ["CATALOG_MODE"] = "enforce", ["CATALOG_ENVIRONMENT"] = "fixture",
+                ["GENERIC"] = "https://generic:8445/mcp", ["CAPABILITIES"] = "https://generic:8445/internal/capabilities",
+                ["AUTH_MODE"] = "Supabase", ["AUTH_URL"] = "https://auth.invalid", ["RESOURCE"] = Resource,
+                ["PUBLISHABLE_KEY"] = "sb_publishable_fixture", ["SEAL_KEY"] = "fixture",
+                ["IDENTITY_GUARD"] = "true", ["RENEW_SESSIONS"] = "true", ["GATEWAY"] = Audience,
+                ["GATEWAY_TOKEN_ISSUER"] = Signer, ["GATEWAY_TOKEN_AUDIENCE"] = Audience,
+                ["GATEWAY_SIGNING_KID"] = "fixture", ["GATEWAY_SIGNING_PEM"] = "fixture"
+            }).Build();
+            var files = LivePolicy.Create(cfg);
+            var direct = new[] { "list_tables", "list_views", "describe_table" }.Select(name =>
+                new DirectRead("generic__" + name, "metadata", "public", ["generic.read"])).ToArray();
+            var policy = new ReleasePolicy("fixture", "generic.read", direct, [], 1, new());
+            File.WriteAllText(file, JsonSerializer.Serialize(policy, ReleasePolicy.Json));
+            var projection = Path.Combine(dir.FullName, "generic.json");
+            File.WriteAllText(projection, """{"releaseId":"fixture","tables":{},"views":{}}""");
+            var first = files.Prepare();
+            var settings = new Settings(cfg, first);
+            Assert.Equal(Vault.Hash(File.ReadAllText(file)), settings.ActiveDigest);
+            Assert.Equal(Vault.Hash(File.ReadAllText(projection)), settings.Projection);
+            File.WriteAllText(file, JsonSerializer.Serialize(policy with { Revision = 2 }, ReleasePolicy.Json));
+            var next = files.Prepare();
+            Assert.NotEqual(first.Policy, next.Policy);
+            Assert.Equal(first.Projection, next.Projection);
+            File.WriteAllText(projection, """{"releaseId":"fixture","tables":{"orders":{}},"views":{}}""");
+            Assert.Throws<InvalidDataException>(() => files.Prepare());
+        }
+        finally { dir.Delete(true); }
+    }
+
     [Theory]
     [InlineData("RESOURCE","https://mcp.example.org/mcp/")]
     [InlineData("RESOURCE","https://mcp.example.org/mcp?tenant=a")]
@@ -155,6 +193,23 @@ public sealed class OAuthDiscoveryTests
         Assert.Equal("enabled",jwt.GetPayloadValue<string>("pilot"));
         Assert.Equal(now + 45,jwt.GetPayloadValue<long>("exp"));
         Assert.DoesNotContain(jwt.Claims, c => c.Type is "sid" or "writer" or "email" or "pat");
+        var direct = new Decision(["generic__count_orders", "generic__unknown"], ["public.orders"]);
+        var signed = handler.ReadJsonWebToken(signer.Issue(actor, direct, now));
+        Assert.Equal(["count_orders"], signed.GetPayloadValue<string[]>("generic_tools"));
+        Assert.Empty(jwt.GetPayloadValue<string[]>("generic_tools"));
+        var initial = cfg.Candidate!;
+        var active = initial with { Direct = initial.Direct.Where(d => d.Tool != "generic__count_orders").ToArray() };
+        await Task.Run(async () =>
+        {
+            cfg.Pin(new("policy-2", "projection-2", 2, active));
+            await Task.Yield();
+            Assert.Same(active, cfg.Candidate);
+            Assert.Equal("policy-2", cfg.ActiveDigest);
+            Assert.Equal("projection-2", cfg.Projection);
+            var after = handler.ReadJsonWebToken(signer.Issue(actor, direct, now));
+            Assert.Empty(after.GetPayloadValue<string[]>("generic_tools"));
+        }, TestContext.Current.CancellationToken);
+        Assert.Same(initial, cfg.Candidate);
         parameters.ValidAudience = Resource;
         Assert.False((await handler.ValidateTokenAsync(token,parameters)).IsValid);
         parameters.ValidAudience = Audience;

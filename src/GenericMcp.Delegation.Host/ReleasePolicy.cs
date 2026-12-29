@@ -36,6 +36,11 @@ internal sealed record ReleasePolicy(string ReleaseId, string EntryScope, Direct
         var bytes = File.ReadAllBytes(file);
         if (Convert.ToHexStringLower(SHA256.HashData(bytes)) != digest)
             throw new InvalidOperationException("Catalog digest mismatch.");
+        return Parse(bytes);
+    }
+
+    internal static ReleasePolicy Parse(ReadOnlySpan<byte> bytes)
+    {
         var profile = JsonSerializer.Deserialize<ReleasePolicy>(bytes, Json)
             ?? throw new InvalidOperationException("Missing release policy.");
         profile.Validate();

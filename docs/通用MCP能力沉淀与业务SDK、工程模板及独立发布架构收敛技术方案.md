@@ -1,6 +1,6 @@
 # 通用 MCP 能力沉淀、业务 SDK、工程模板及独立发布架构收敛技术方案
 
-> 状态为 S0、S1、S4 核心可行性离线验证，正式环境未切换。代码基线为 [main 合并 PR #21 后的 ede01ed7](https://github.com/sugarst/Supabase-MCP/commit/ede01ed7c5d54e07ae2898f3a8309a352335f5c4)。下文“现状”描述该提交，第 5.2 节记录本轮验证证据，其余阶段和验收条目仍为目标。
+> S0 已完成离线验证，S1 与 S4 的只读目录路径已接入正式宿主，尚未部署。代码基线为 [main 合并 PR #21 后的 ede01ed7](https://github.com/sugarst/Supabase-MCP/commit/ede01ed7c5d54e07ae2898f3a8309a352335f5c4)。下文“现状”描述该提交，第 5.2、5.3 节记录本轮验证证据及已实现边界，其余阶段和验收条目仍为目标。
 
 **本轮核心决策**。将 Generic MCP 的表结构、列投影和操作绑定从程序集移到受审批的运行时只读目录。首次改造需要一次平台软件升级。升级完成后，在已支持的数据类型、操作和容量范围内，首次接入一张表、批准一个新字段、收回字段或停用表，均只发布配置，**不生成表专用 C#，不编译、构建、推送或重新发布 Generic 镜像，不靠重启加载**。不改业务契约时，业务镜像和 SDK 锁也保持原值。上述为完整改造目标，本轮验证范围见第 5.1 节。
 
@@ -58,7 +58,7 @@
 | --- | --- | --- |
 | [数据库白名单](migrations/platform/001_registry.sql) 与 [SchemaIntrospector](../src/GenericMcp.Core/SchemaIntrospector.cs) | 只读内省按 `public.mcp_exposed_tables.exposed`、`public` 基表及 RLS 标志过滤，排除白名单表自身 | 内省只提供可选对象，数据库和目录任一拒绝都有效。已有 `allow_write` 不得开启写入 |
 | [ReadCatalog](../src/GenericMcp.Core/ReadCatalog.cs) 与 [业务目录生成](../tools/GenericMcp.Catalog/Business.cs) | 现有表描述包含列名、元数据范围和操作。候选依赖每表 SDK 快照，校验工具名、主键及操作。用户范围写入委托策略，Generic 侧表操作采用 `role:authenticated` | 不能只换 `generic.json`。保留委托权限、契约与工具清单的一致性校验，补齐运行所需的结构证据 |
-| [生成器](../tools/GenericMcp.Generator/Program.cs) 与 [投影发布](../tools/GenericMcp.Generator/Publish-Projection.ps1) | 按表生成 Row 和 Tools 源码，复制到临时 Host 项目，将目录摘要写入 `AssemblyMetadata("Projection")` 再发布 | 保留独立审批、摘要校验和交付前自检。业务表、字段和目录摘要不进入编译输入 |
+| [生成器](../tools/GenericMcp.Generator/Program.cs) 与 原投影发布脚本（现已退役） | 按表生成 Row 和 Tools 源码，复制到临时 Host 项目，将目录摘要写入 `AssemblyMetadata("Projection")` 再发布 | 保留独立审批、摘要校验和交付前自检。业务表、字段和目录摘要不进入编译输入 |
 | [ApprovedProjection](../src/GenericMcp.Host/ApprovedProjection.cs) 与 [ToolCatalog](../src/GenericMcp.Host/ToolCatalog.cs) | 非空目录须匹配程序集摘要，表数量、生成特性、releaseId、列顺序和操作依赖反射 | 用不可变运行时描述和能力版本校验替代逐表反射，拒绝缺失、多余、重复和不一致的绑定 |
 | [Host 启动](../src/GenericMcp.Host/Program.cs) 与 [MCP 注册](../src/GenericMcp.Host/McpEndpoints.cs) | 单例目录和 `WithTools(catalog.Tools)` 在启动时建立，发现过滤器只能从已注册集合中过滤，健康信息也读取启动集合 | 发现、调用、内部能力协商及健康状态读取同一活动版本。仅重新读取文件无法增加可调用的资源 |
 | [SupabaseTableGateway](../src/GenericMcp.Host/SupabaseTableGateway.cs) | 运行时依赖 `From<T>`、`BaseModel` 与编译模型，使用用户身份访问 PostgREST | 保留用户身份、RLS 和现有通道，用目录限定的请求和严格结果验证代替表专用类型 |
@@ -135,7 +135,7 @@ flowchart TB
 
 本轮先回答三个能从离线证据判断的问题。S0 验证当前制品限制以及目录、清单和授权之间的差异。S1 验证同一进程能否使用锁定的 MCP 2.5.0 实现动态发现和实际调用，不加载表专用类型。S4 验证候选预备、参与方确认、按版本切换和失败拒绝，并区分现有网关清单与目标在线能力。S1、S4 的完整退出条件仍按下文执行。
 
-- 复用现有测试工程、回环 HTTP、现有目录样例与模拟数据源。不添加生产开关、管理端点、可执行文件或旁路路由，不让测试授权材料进入正式运行。继续要求当前正式 Host 拒绝不匹配的编译投影。
+- 复用现有测试工程、回环 HTTP、现有目录样例与模拟数据源。不添加生产开关、管理端点、可执行文件或旁路路由，不让测试授权材料进入正式运行。正式 Host 必须拒绝不匹配的目录和映射。
 - 对照组使用主线现行验证，试验组不使用生成的 Row 和 Tools。用同一进程、同一宿主、相同监听地址验证，记录编译制品不变。不能将本地进程验证写成镜像、Kubernetes 或网关热更新已验收。
 - 明确区分授权策略与工具描述。表的已批准字段、直接返回字段、可过滤字段、导出字段及每个业务来源的返回字段分开校验。用受信候选绑定这些集合，禁止从客户端请求头或参数选择来源。缺少来源授权、策略、结构或版本任一项时不得自动使用更大的集合。
 - 版本身份至少包括环境、前序、revision、投影与策略及路由摘要。当前数据 releaseId 与平台 revision 分别产生，不能仅以 releaseId 相等判为同一批次。epoch 还会因紧急封禁独立增长。候选确认后若发生撤销、参与副本变动或结构漂移，原确认失效，重新预备。
@@ -145,11 +145,11 @@ flowchart TB
 
 | 验证项 | 本轮执行与证据 | 结论 |
 | --- | --- | --- |
-| S0 现行制品校验 | [投影回归](../tests/architecture/Test-Projection.ps1)使用现有目录编译器、发布脚本和宿主校验。空目录可由基础 Host 接受，非空库存目录即使自身摘要正确也被无对应投影的正式 Host 拒绝。旧生成发布、投影不一致和篡改拒绝的回归保留 | 复现了耦合点。生产校验没有被绕过 |
+| S0 制品校验 | [投影回归](../tests/architecture/Test-Projection.ps1)使用同一份 Host 校验空目录、库存、字段收窄和业务登记候选，拒绝错误摘要与越界过滤列 | 原先的非空目录编译依赖已解除 |
 | S1 单进程动态目录 | [动态投影测试](../tests/GenericMcp.Tests/DynamicProjectionTests.cs)复用现有 HTTP 集成测试。在同一个本地 Kestrel、同一个 MCP 客户端地址和同一个 SDK 服务器上，只静态注册三项发现方法。通过列表及调用过滤器读取请求固定的快照。库存登记前后及撤销时，具备全部对应权限的用户依次可见 3、4、4、7、4、3 项工具 | MCP 2.5.0 的过滤器能够承载动态列表及分发。试验只用了现有工具名称与操作，不需要在切换时加载生成类型 |
-| S1 数据边界 | [只读快照](../tests/GenericMcp.Tests/ReadSnapshot.cs)解析现有库存登记样例，额外绑定结构证据、过滤、导出和业务来源子集。[读取试验](../tests/GenericMcp.Tests/SnapshotReadTrial.cs)构造受限 PostgREST 请求，以内存 HTTP 处理器校验字段、用户身份、单查、分页、计数、CSV 和错行。直接读取可见 `sku` 时，既有业务仍只取 `id,available` | 证实字段隔离和四类请求构造可行。本轮仅覆盖 UUID、整数和文本，未连接真实 PostgREST、RLS 或数据库。合成业务绑定未走真实票据兑换 |
+| S1 数据边界 | [只读快照](../src/GenericMcp.Host/ReadSnapshot.cs)解析现有库存登记样例，额外绑定结构证据、过滤、导出和业务来源子集。[读取试验](../src/GenericMcp.Host/SnapshotReader.cs)构造受限 PostgREST 请求，以内存 HTTP 处理器校验字段、用户身份、单查、分页、计数、CSV 和错行。直接读取可见 `sku` 时，既有业务仍只取 `id,available` | 证实字段隔离和四类请求构造可行。本轮仅覆盖 UUID、整数和文本，未连接真实 PostgREST、RLS 或数据库。合成业务绑定未走真实票据兑换 |
 | S4 有效版本切换 | 通过离线状态模型模拟两个 Generic 副本、Delegation 与网关的版本确认，检验缺少确认、错误环境、混合摘要、撤权后旧计划、重复提交和读取中途切换。候选只在确认一致并匹配前序时生效 | 证明了进程内版本检查的行为。确认记录由测试构造，不代表远端副本已加载 |
-| S4 渲染清单 | 使用现有 Catalog 编译两套独立库存候选。保持工具名、服务和权限不变，扩大可见列并同步列表输入结构后，`generic.json` 与 `contracts.json` 摘要变化，`route.yaml` 摘要相同。空目录到库存登记时路由发生变化。两种认证模式下，从零业务到已有两个测试服务，已有镜像未变，但 `delegation`、`gateway`、`generic` 三个 Pod 模板均改变 | 首次登记资源与只改字段走不同差异路径。主线部署仍有共享组件滚动因素，不能判定 S4 无滚动验收已通过 |
+| S4 渲染清单 | 使用现有 Catalog 编译两套独立库存候选。保持工具名、服务和权限不变，扩大可见列并同步列表输入结构后，`generic.json` 与 `contracts.json` 摘要变化，`route.yaml` 摘要相同。空目录到库存数据表登记时路由也保持不变。两种认证模式下，从零业务到已有两个测试服务，已有镜像未变，但 `delegation`、`gateway`、`generic` 三个 Pod 模板均改变 | 在两种认证模式下对比批准前后的字段投影，只有 `catalog-live` 的内容发生变化。新业务拓扑仍需平台维护，真实集群验证待执行 |
 
 **离线复核入口**。项目依赖按现有锁还原后运行以下命令。第一条可独立执行。第二条使用现有 CI 生成的 `MCP_CATALOG_OUTPUT` 目录，要求已构建 Release 主解决方案，并具备发现、通用、订单、库存和库存工具快照。合成试验不需提供集群配置或底座密钥。
 
@@ -158,7 +158,14 @@ dotnet test tests/GenericMcp.Tests -c Release --no-restore --filter "FullyQualif
 ./tests/architecture/Test-Projection.ps1
 ```
 
-**下一步的工程约束**。将本轮试验接入正式宿主前，需要把候选校验与运行快照统一到现有授权路径。试验读取登记样例中的 scopes，实际运行时 Generic 侧只持有角色约束，必须同时复核 Delegation 的权限与来源。还须接入真实有效头、凭据与阻断记录，解决 `WithTools` 静态集合以外的契约一致性和客户端刷新，验证完整字段类型、数据与配置大小上限、投影更新后的审计和多个副本切换。在这些门槛通过前，禁止直接把试验注册方式放入生产启动代码。
+### 5.3 正式运行路径及验收边界
+
+- **登记与编译**。参考[库存样例](../catalog/stock-items.example.json)。`columns` 是直接可见列，`shape.types` 逐列给出 PostgreSQL 类型，可空列以 `?` 结尾。仅支持单一不可空 UUID 主键 `id`。[共享结构规则](../src/GenericMcp.Core/ReadShape.cs)定义允许的标量类型、列表等值过滤列 `filters`、CSV 列 `export`、业务工具全名到最小字段集合的 `nested`。新资源可以省去逐表 `snapshot`，业务 SDK 和发现契约证据仍需核验。每表最多 128 列，含发现的直接工具至多 128 个，两份文件合计至多 1,000,000 字节。
+- **查询与授权**。[宿主](../src/GenericMcp.Host/RuntimeCatalog.cs)按请求固定目录，发现与调用共用相同操作描述。Delegation 收窄用户权限，Generic 复核绑定正文、调用来源、环境、策略、活动 epoch 与阻断记录。查询仅携带用户访问令牌和 Publishable Key，限定投影并复核实时只读结构。列表默认 20 行，列表和导出上限 1,000 行，响应正文上限 1 MiB。结构漂移、返回多余字段和结果交付前撤权均拒绝。视图行读取、写操作和自由 SQL 不进入该路径。
+- **共享配置**。[文件加载](../src/GenericMcp.Host/CatalogFiles.cs)在请求到达时按 500 毫秒间隔检查目录。仅内容变化时重建候选。每次服务请求仍查询活动头。候选未获批时仅能继续使用数据库再次确认的内存版本。副本重建时若磁盘仅有未激活的候选，该副本暂不可用。数据库不可达、两份摘要无法同时匹配或发生版本回退时拒绝服务。
+- **网关**。独立运行的网关继续使用固定 Generic 后端和默认拒绝策略。委托按当次授权签入 `generic_tools`，网关核对通用读取范围和本地工具名。业务后端仍使用明确的工具选择和身份要求。目录更新不改变公网 `/mcp` 或增加路由管理接口。
+- **切换**。[部署步骤](../deploy/k3s/overlays/README.md)说明 `inPlace` 计划、逐副本预备与活动摘要、已绑定的路由摘要和审批格式。[激活校验](../tools/GenericMcp.Catalog/ReleasePlan.cs)检查受信作业提交的确认，沿用数据库原子切换。缺少、重复、未就绪、环境错误或混用版本均阻断。确认的真实性和现场时效由发布作业负责。
+- **未验收**。真实 Supabase、网关令牌与发现缓存、K3s 投影传播、在途请求和各副本可用性仍需现场验证。新增业务后端、凭据或审计路由仍按平台维护处理，不能把 G 的离线通过用作 B、C 的无滚动证明。
 
 ## 6. S0 · 固定边界并建立可复现基线
 

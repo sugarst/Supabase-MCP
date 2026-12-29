@@ -12,14 +12,107 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol.Protocol;
-using static GenericMcp.Tests.ReadSnapshot;
+using static GenericMcp.Host.ReadSnapshot;
 
 namespace GenericMcp.Tests;
 
 public sealed partial class ReadOnlyHttpIntegrationTests
 {
+    [Fact]
+    public async Task MountedPairRequiresOneApprovedRevisionAndNeverReactivatesOldBytes()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var files = new CatalogFiles<ToolCatalog>(directory.FullName,
+                (policy, projection) => RuntimeCatalogRegistration.Compile(policy, projection, new()));
+            string FileAt(string name) => Path.Combine(directory.FullName, name);
+            void Write(int revision, string release)
+            {
+                var direct = new[] { "list_views", "list_tables", "describe_table" }.Select(name =>
+                    new { tool = "generic__" + name, resource = "public", operation = "metadata" });
+                File.WriteAllText(FileAt("delegation.json"), JsonSerializer.Serialize(new
+                    { releaseId = release, revision, direct, rules = Array.Empty<object>() }));
+                File.WriteAllText(FileAt("generic.json"), JsonSerializer.Serialize(new
+                    { releaseId = release, tables = new { }, views = new { } }));
+            }
+            Write(1, "first");
+            var first = files.Prepare();
+            CatalogVersion<ToolCatalog>? approved = null;
+            Task<CatalogVersion<ToolCatalog>> Resolve() => files.ResolveAsync((item, _) =>
+                Task.FromResult(item.Policy == approved?.Policy && item.Projection == approved?.Projection), default);
+            await Assert.ThrowsAsync<InvalidOperationException>(Resolve);
+            approved = first;
+            Assert.Same(first, await Resolve());
+            Write(2, "second");
+            var second = files.Prepare();
+            Assert.Same(first, await Resolve());
+            var headers = new Microsoft.AspNetCore.Http.HeaderDictionary();
+            files.Report(headers, first);
+            Assert.Equal(first.Policy, headers["X-Catalog-Policy"]);
+            Assert.Equal(second.Projection, headers["X-Catalog-Staged-Projection"]);
+            approved = second with { Projection = first.Projection };
+            await Assert.ThrowsAsync<InvalidOperationException>(Resolve);
+            approved = second;
+            Assert.Same(second, await Resolve());
+            Assert.Equal("first", first.Value.Profile!.ReleaseId);
+            File.WriteAllText(FileAt("generic.json"), """{"releaseId":"first","tables":{},"views":{}}""");
+            Assert.Throws<InvalidDataException>(() => files.Prepare());
+            Write(2, "other");
+            approved = files.Prepare();
+            await Assert.ThrowsAsync<InvalidOperationException>(Resolve);
+            Write(1, "first");
+            approved = files.Prepare();
+            await Assert.ThrowsAsync<InvalidOperationException>(Resolve);
+            approved = null;
+            await Assert.ThrowsAsync<InvalidOperationException>(Resolve);
+        }
+        finally { directory.Delete(true); }
+    }
+
+    [Fact]
+    public async Task DynamicProjectionBindsMetadataAndRowReadsToDistinctBusinessGrants()
+    {
+        var account = await new TrialAuth().ValidateAsync("user", TestContext.Current.CancellationToken);
+        var user = account with { UserId = account.Claims.FindFirst("sub")!.Value };
+        var data = StockVersion(true, true);
+        var direct = data.Catalog.Entries.Select(t => new
+        {
+            tool = "generic__" + t.Name,
+            operation = t.Table == null ? "metadata" : t.Operation,
+            resource = t.Table == null ? "public" : "public." + t.Table
+        });
+        const string tool = "inventory__check_stock";
+        var rules = new[] { new { tool, target = "describe_table", table = "stock_items" } };
+        var catalog = RuntimeCatalogRegistration.Compile(JsonSerializer.Serialize(new { direct, rules }),
+            JsonSerializer.Serialize(data.Profile, JsonSerializerOptions.Web), new());
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var access = new CatalogAuthorization(catalog, new StockSchema(), services);
+        var grant = new CapabilityRequest(data.Profile.ReleaseId, user.UserId, "nested", true,
+            ["generic__describe_table"], ["public.stock_items"], Source: tool);
+        Assert.Throws<UnauthorizedAccessException>(() => access.Restrict(grant with { Source = "other__check_stock" }, user));
+        Assert.Throws<UnauthorizedAccessException>(() => access.Restrict(grant with { Tools = ["generic__get_stock_items"] }, user));
+        access.Restrict(grant, user);
+        Assert.Equal(["id","available"], access.VisibleTable(TrialTable, user)!.Columns.Select(c => c.Name));
+    }
+
     // Independent of releaseId: a business registration can change only the delegated policy.
-    private sealed record Head(string Environment, long Revision, long Epoch, ReadSnapshot Data);
+    private sealed record TrialData(ReadCatalog Profile)
+    {
+        internal string Digest => Hash(JsonSerializer.Serialize(Profile));
+        internal ToolCatalog Catalog { get; } = new(new FeatureOptions(), Profile);
+    }
+    private static string Hash(string text) => Convert.ToHexStringLower(
+        System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
+    private sealed record Head(string Environment, long Revision, long Epoch, TrialData Data);
+    private sealed class TrialGate(TrialWindow window, Head head) : ICatalogGate
+    {
+        public Task CheckAsync(CapabilityRequest? request, CancellationToken ct)
+        {
+            window.Verify(head);
+            return Task.CompletedTask;
+        }
+    }
     private sealed record Receipt(string Environment, long Revision, long Epoch, string Data, string Policy, string Routes);
     private sealed record Approval(Head Previous, Head Next, string Policy, string Routes)
     {
@@ -51,9 +144,9 @@ public sealed partial class ReadOnlyHttpIntegrationTests
     }
 
     private static readonly string[] Recipients = ["generic-1", "generic-2", "delegation", "gateway"];
-    private static Approval Prepare(Head current, ReadSnapshot next) =>
+    private static Approval Prepare(Head current, TrialData next) =>
         new(current, new(current.Environment, current.Revision + 1, current.Epoch + 1, next),
-            Hash($"policy/{current.Revision}/{next.Digest}"), Hash(string.Join(',', next.Reads.Keys.Order(StringComparer.Ordinal))));
+            Hash($"policy/{current.Revision}/{next.Digest}"), Hash(string.Join(',', next.Catalog.Runtime!.Reads.Keys.Order(StringComparer.Ordinal))));
 
     private static void Activate(TrialWindow window, Approval plan) =>
         window.Switch(plan, Recipients, Recipients.ToDictionary(id => id, _ => plan.Required));
@@ -61,9 +154,9 @@ public sealed partial class ReadOnlyHttpIntegrationTests
     private static TableInfo TrialTable => Stock with { AllowWrite = false };
 
     private static string EmptyJson => """{"releaseId":"empty","tables":{},"views":{}}""";
-    private static ReadSnapshot Empty() => new(EmptyJson, [], [], Evidence(EmptyJson, [], []));
+    private static TrialData Empty() => new(ReadCatalog.Parse(EmptyJson));
 
-    private static ReadSnapshot StockVersion(bool sku, bool all)
+    private static TrialData StockVersion(bool sku, bool all)
     {
         var json = JsonNode.Parse(Example)!;
         var stock = json["tables"]!["stock_items"]!.AsObject();
@@ -71,10 +164,12 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         if (!all)
             foreach (var op in new[] { "row.list", "row.count", "row.export" })
                 stock["operations"]!.AsObject().Remove(op);
-        var content = json.ToJsonString();
-        Binding[] rules = [new("stock_items", all ? ["available"] : [], all ? ["id", "available"] : [],
-            "inventory__check_stock", ["id", "available"])];
-        return new(content, [TrialTable], rules, Evidence(content, [TrialTable], rules));
+        var types = TrialTable.Columns.Where(c => c.Name is "id" or "available" || sku && c.Name == "sku")
+            .ToDictionary(c => c.Name, c => c.DataType);
+        stock["shape"] = JsonSerializer.SerializeToNode(new ReadShape(types, all ? ["available"] : [],
+            all ? ["id", "available"] : [], new() { ["inventory__check_stock"] = ["id","available"] }),
+            JsonSerializerOptions.Web);
+        return new(ReadCatalog.Parse(json.ToJsonString()));
     }
 
     private sealed class TrialAuth : IAuthProvider
@@ -108,7 +203,7 @@ public sealed partial class ReadOnlyHttpIntegrationTests
             {
                 Check(request.Headers.GetValues("Prefer").Single() == "count=exact");
                 var empty = new StringContent("");
-                empty.Headers.ContentRange = new ContentRangeHeaderValue(4);
+                Check(empty.Headers.TryAddWithoutValidation("Content-Range", "*/4"));
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = empty });
             }
             Check(request.Method == HttpMethod.Get);
@@ -119,7 +214,7 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         }
     }
 
-    private static WebApplication BuildTrial(TrialWindow window, StockSchema db, SnapshotReadTrial executor)
+    private static WebApplication BuildTrial(TrialWindow window, StockSchema db, SnapshotReader executor)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
@@ -132,60 +227,10 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         services.AddSingleton<IRateLimiter, ToolRateLimiter>();
         services.AddSingleton<ToolGuard>();
         services.AddScoped(_ => window.Active);
-        services.AddScoped<ITablePermissions>(sp => sp.GetRequiredService<Head>().Data);
-
-        // Register only the three existing discovery methods. No per-table SDK types.
-        var discovery = new ToolCatalog(new(), null, []);
-        services.AddMcpServer().WithHttpTransport(o => o.Stateless = true)
-            .WithTools(discovery.Tools)
-            .WithRequestFilters(filters => filters
-                .AddListToolsFilter(next => async (context, ct) =>
-                {
-                    var sp = context.Services!;
-                    var head = sp.GetRequiredService<Head>();
-                    var user = await sp.GetRequiredService<ICurrentPrincipalAccessor>().GetRequiredAsync(ct);
-                    var result = await next(context, ct);
-                    var live = await db.ListTablesAsync(ct);
-                    foreach (var read in head.Data.Reads.Values)
-                        if (read.Allows(user) && live.Any(t => t.Name == read.Table && head.Data.Matches(t)))
-                            result.Tools.Add(read.Description);
-                    window.Verify(head);
-                    return result;
-                })
-                .AddCallToolFilter(next => async (context, ct) =>
-                {
-                    var sp = context.Services!;
-                    var head = sp.GetRequiredService<Head>();
-                    var user = await sp.GetRequiredService<ICurrentPrincipalAccessor>().GetRequiredAsync(ct);
-                    var name = context.Params.Name;
-                    if (discovery.Find(name) != null)
-                    {
-                        var result = await next(context, ct);
-                        window.Verify(head);
-                        return result;
-                    }
-                    try
-                    {
-                        var guard = sp.GetRequiredService<ToolGuard>();
-                        var text = await guard.RunAsync(head.Data.Reads.ContainsKey(name) ? name : "tools/denied",
-                            user, true, async token =>
-                            {
-                                window.Verify(head);
-                                if (!head.Data.Reads.TryGetValue(name, out var read)) throw new UnauthorizedAccessException();
-                                var body = await executor.ExecuteAsync(head.Data, read, context.Params.Arguments ??
-                                    new Dictionary<string, JsonElement>(), user, null, token);
-                                window.Verify(head);
-                                return body;
-                            }, ct);
-                        window.Verify(head);
-                        return new CallToolResult { Content = [new TextContentBlock { Text = text }] };
-                    }
-                    catch (Exception e) when (e is InvalidDataException or UnauthorizedAccessException
-                        or JsonException or FormatException or InvalidOperationException or HttpRequestException)
-                    {
-                        return new CallToolResult { IsError = true, Content = [new TextContentBlock { Text = "Rejected" }] };
-                    }
-                }));
+        services.AddScoped(sp => sp.GetRequiredService<Head>().Data.Catalog);
+        services.AddScoped<ICatalogGate>(sp => new TrialGate(window, sp.GetRequiredService<Head>()));
+        services.AddSingleton(executor);
+        services.AddRuntimeCatalog(new FeatureOptions());
         var app = builder.Build();
         app.MapAuthenticatedMcp();
         return app;
@@ -198,7 +243,7 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         var db = new StockSchema { Current = null };
         using var transport = new ProjectionTransport();
         using var upstream = new HttpClient(transport) { BaseAddress = new Uri("https://test.invalid/") };
-        var reader = new SnapshotReadTrial(upstream, db);
+        var reader = new SnapshotReader(upstream, db);
         var window = new TrialWindow(new("offline", 1, 1, Empty()));
         await using var app = BuildTrial(window, db, reader);
         await app.StartAsync(ct);
@@ -218,17 +263,14 @@ public sealed partial class ReadOnlyHttpIntegrationTests
             var root = doc.RootElement;
             Assert.Equal(denied, IsError(root));
             Assert.DoesNotContain("private_note", root.GetRawText());
-            if (denied)
-            {
-                Assert.Equal("Rejected", root.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString());
-            }
+            if (denied) Assert.False(root.TryGetProperty("error", out _), root.GetRawText());
             return denied ? "" : root.GetProperty("result").GetProperty("content")[0].GetProperty("text").GetString()!;
         }
 
         var baseline = await ListAsync(http, ct);
         Assert.Equal(3, baseline.Length);
         var pending = Prepare(window.Active, StockVersion(false, false));
-        Assert.False(pending.Next.Data.Matches(TrialTable with { AllowWrite = true }));
+        Assert.False(pending.Next.Data.Catalog.Runtime!.Matches(TrialTable with { AllowWrite = true }));
         db.Current = TrialTable with { Columns = TrialTable.Columns.Where(c => c.Name != "sku").ToArray() };
         await Call(get, key, true);
         Assert.Equal(baseline, await ListAsync(http, ct));
@@ -288,16 +330,13 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "user");
 
         // The nested grant comes from the trusted side, never from the MCP caller.
-        var snap = window.Active.Data;
+        var snap = window.Active.Data.Catalog.Runtime!;
         var user = await new TrialAuth().ValidateAsync("user", ct);
         var args = new Dictionary<string, JsonElement> { ["id"] = JsonSerializer.SerializeToElement(key.id) };
-        var grant = new SnapshotReadTrial.Grant("inventory__check_stock", Guid.Parse(key.id));
-        Assert.DoesNotContain("sku", await reader.ExecuteAsync(snap, snap.Reads[get], args, user, grant, ct));
+        Assert.DoesNotContain("sku", await reader.ExecuteAsync(snap, snap.Reads[get], args, user, "inventory__check_stock", ct));
         Assert.DoesNotContain("sku", transport.Target!);
-        await Assert.ThrowsAsync<InvalidDataException>(() => reader.ExecuteAsync(snap, snap.Reads[get], args,
-            user, grant with { Source = "order__check_order" }, ct));
-        await Assert.ThrowsAsync<InvalidDataException>(() => reader.ExecuteAsync(snap, snap.Reads[get], args,
-            user, grant with { Id = Guid.NewGuid() }, ct));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => reader.ExecuteAsync(snap, snap.Reads[get], args,
+            user, "order__check_order", ct));
 
         transport.DuringRead = () => db.Current = null;
         await Call(get, key, true);
@@ -382,24 +421,20 @@ public sealed partial class ReadOnlyHttpIntegrationTests
     }
 
     [Fact]
-    public void DynamicProjectionRejectsUnapprovedBindingsAndKeepsCompiledGuard()
+    public void DynamicProjectionRejectsUnapprovedBindingsAndStructureDrift()
     {
         var file = Path.Combine(AppContext.BaseDirectory, "stock-items.example.json");
-        var json = File.ReadAllText(file);
-        Assert.Throws<InvalidOperationException>(() => ApprovedProjection.Load(file,
-            Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)))));
-        Binding[] valid = [new("stock_items", ["available"], ["id"])];
-        var digest = Evidence(json, [TrialTable], valid);
+        Assert.Throws<InvalidOperationException>(() => ApprovedProjection.Load(file, new string('0', 64)));
+        var profile = StockVersion(true, true).Profile;
+        var original = profile.Tables["stock_items"];
+        var snapshot = new ReadSnapshot(profile);
         var extra = TrialTable with { Columns = [.. TrialTable.Columns, new("extra", "text", true, false, null)] };
-        Assert.Equal(digest, Evidence(json, [extra], valid));
-        var drift = TrialTable with { Columns = TrialTable.Columns.Select(c =>
-            c.Name == "available" ? c with { DataType = "text" } : c).ToArray() };
-        Assert.Throws<InvalidDataException>(() => new ReadSnapshot(json, [drift], valid, digest));
-        Assert.Throws<InvalidDataException>(() => new ReadSnapshot(json + " ", [TrialTable], valid, digest));
-        Binding[] different = [valid[0] with { Export = ["sku"] }];
-        Assert.Throws<InvalidDataException>(() => new ReadSnapshot(json, [TrialTable], different, digest));
-        Binding[] leaked = [valid[0] with { Filters = ["private_note"] }];
-        Assert.Throws<InvalidDataException>(() => new ReadSnapshot(json, [TrialTable], leaked,
-            Evidence(json, [TrialTable], leaked)));
+        Assert.True(snapshot.Matches(extra));
+        Assert.False(snapshot.Matches(TrialTable with { Columns = TrialTable.Columns.Select(c =>
+            c.Name == "available" ? c with { DataType = "text" } : c).ToArray() }));
+        profile.Tables["stock_items"] = original with { Shape = original.Shape! with { Filters = ["private_note"] } };
+        Assert.Throws<InvalidDataException>(() => new ReadSnapshot(profile));
+        profile.Tables["stock_items"] = original with { Shape = null };
+        Assert.Throws<InvalidDataException>(() => new ReadSnapshot(profile));
     }
 }

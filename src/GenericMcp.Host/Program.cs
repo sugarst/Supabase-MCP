@@ -16,7 +16,7 @@ if (args.FirstOrDefault() == "--verify-projection")
         if (args.Length != 3) throw new InvalidOperationException("Expected a catalog file and SHA256.");
         ApprovedProjection.Verify(args[1], args[2]);
     }
-    catch (Exception error) when (error is InvalidOperationException or IOException or System.Text.Json.JsonException)
+    catch (Exception error) when (error is not OutOfMemoryException)
     {
         Console.Error.WriteLine($"Projection rejected: {error.Message}");
         Environment.ExitCode = 1;
@@ -112,37 +112,43 @@ builder.Services.AddSingleton<IRateLimiter, ToolRateLimiter>();
 builder.Services.AddSingleton<ToolGuard>();
 builder.Services.AddSingleton<ISchemaIntrospector, SchemaIntrospector>();
 builder.Services.AddScoped<ICurrentPrincipalAccessor, HttpCurrentPrincipalAccessor>();
-if (!builder.Configuration.GetValue<bool>("Catalog:DelegatedOnly") ||
-    builder.Configuration["Catalog:ComparisonOnly"] != null || builder.Configuration["Catalog:Sha256"] == null ||
-    !string.IsNullOrEmpty(builder.Configuration["Mcp:PathBase"]))
-    throw new InvalidOperationException("A pinned delegated catalog on /mcp is required.");
-var catalog = ApprovedProjection.Load(
-    builder.Configuration["Catalog:File"] ?? throw new InvalidOperationException("Missing catalog."),
-    builder.Configuration["Catalog:Sha256"]!);
-builder.Services.AddToolCatalog(features, catalog);
-
-CatalogGate.Register(builder.Services, builder.Configuration, database.ReadOnlyConnectionString);
+builder.Services.AddScoped(sp => (RuntimeCatalog)sp.GetRequiredService<IHttpContextAccessor>()
+    .HttpContext!.Items[typeof(RuntimeCatalog)]!);
+builder.Services.AddScoped(sp => sp.GetRequiredService<RuntimeCatalog>().Tools);
+builder.Services.AddScoped<ICatalogGate>(sp => sp.GetRequiredService<RuntimeCatalog>().Gate);
+builder.Services.AddHttpClient<SnapshotReader>("published-read", client =>
+{
+    client.BaseAddress = new Uri(supabase.UsePostgrestSidecar ? "http://127.0.0.1:3000/" : supabase.Url.TrimEnd('/') + "/");
+    client.DefaultRequestHeaders.Add("apikey", supabase.PublishableKey);
+    client.Timeout = TimeSpan.FromMilliseconds(database.StatementTimeoutMs);
+}).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+    .RemoveAllLoggers();
+builder.Services.AddRuntimeCatalog(features);
 var app = builder.Build();
+app.UseRuntimeCatalog(features, database.ReadOnlyConnectionString);
 app.UseCapabilities();
 var audit = app.Services.GetRequiredService<IAuditSink>();
 app.UseWorkloadAudit(audit);
-var registered = app.Services.GetRequiredService<ToolCatalog>().Entries.Select(t => t.Operation).ToHashSet();
-app.MapGet("/healthz", () => Results.Ok(new
+app.MapGet("/healthz", ([Microsoft.AspNetCore.Mvc.FromServices] ToolCatalog tools) =>
 {
-    status = "ok",
-    authMode = auth.Mode.ToString(),
-    supabaseTokenValidation = auth.Mode == AuthMode.Supabase ? auth.Supabase.TokenValidation.ToString() : null,
-    features = new
+    var registered = tools.Entries.Select(t => t.Operation).ToHashSet();
+    return Results.Ok(new
     {
-        crudRead = registered.Overlaps(["row.get", "row.list", "row.count", "row.export"]),
-        crudWrite = registered.Overlaps(["row.insert", "row.update", "row.delete"]),
-        runSql = registered.Contains("sql.read"),
-        exportCsv = registered.Contains("row.export"),
-        exportTableCsv = registered.Contains("sql.export"),
-        storage = registered.Contains("storage.buckets"),
-        functions = registered.Contains("function.read"),
-        adminTools = registered.Contains("directory.read")
-    }
-}));
+        status = "ok",
+        authMode = auth.Mode.ToString(),
+        supabaseTokenValidation = auth.Mode == AuthMode.Supabase ? auth.Supabase.TokenValidation.ToString() : null,
+        features = new
+        {
+            crudRead = registered.Overlaps(["row.get", "row.list", "row.count", "row.export"]),
+            crudWrite = registered.Overlaps(["row.insert", "row.update", "row.delete"]),
+            runSql = registered.Contains("sql.read"),
+            exportCsv = registered.Contains("row.export"),
+            exportTableCsv = registered.Contains("sql.export"),
+            storage = registered.Contains("storage.buckets"),
+            functions = registered.Contains("function.read"),
+            adminTools = registered.Contains("directory.read")
+        }
+    });
+});
 app.MapAuthenticatedMcp("/mcp");
 app.Run();

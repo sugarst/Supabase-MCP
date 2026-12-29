@@ -5,7 +5,6 @@ $PSNativeCommandUseErrorActionPreference=$true
 $box=[IO.Directory]::CreateTempSubdirectory('mcp-compile-')
 $work=$box.FullName
 $inputs=$box.CreateSubdirectory('inputs').FullName
-$projection=$box.CreateSubdirectory('projection').FullName
 $oldImages=$env:MCP_CATALOG_IMAGES
 $oldEvidence=$env:MCP_CATALOG_OUTPUT
 $env:MCP_CATALOG_IMAGES=$null
@@ -141,6 +140,10 @@ try {
     $reg.registration.contracts+=$second
     $reg.registration.releases[1].services+='iris'
     $reg.registration.data.profile=Get-Content catalog/stock-items.example.json -Raw | ConvertFrom-Json -AsHashtable
+    $reg.registration.data.profile.tables.stock_items.shape.nested = @{
+        orchid__check_stock=@('id','available')
+        iris__check_stock=@('id','available')
+    }
     $reg | ConvertTo-Json -Depth 25 | Set-Content $registry
     $images=@{}
     foreach ($key in 'generic','gateway','delegation','postgrest','psql','edge','orchid','iris') {
@@ -153,22 +156,25 @@ try {
     # Only the offline registration and its SDK evidence change, never a generated assembly.
     $narrow = Get-Content $registry -Raw | ConvertFrom-Json -AsHashtable -Depth 40
     $narrow.registration.data.profile.tables.stock_items.columns = @('id','available')
-    $stock = Get-Content "$inputs/stock.json" -Raw | ConvertFrom-Json -AsHashtable -Depth 40
-    $listing = $stock | Where-Object operation -eq 'row.list'
-    $listing.sdk.inputSchema.properties.Remove('sku')
-    $stock | ConvertTo-Json -Depth 40 | Set-Content "$inputs/stock.json"
-    $narrow.snapshots['stock.json'] = Get-Sha "$inputs/stock.json"
+    $shape = $narrow.registration.data.profile.tables.stock_items.shape
+    $shape.types.Remove('sku')
+    $shape.filters = @('id','available')
+    $shape.export = @('id','available')
+    $narrow.registration.data.resources[0].Remove('snapshot')
+    $narrow.snapshots.Remove('stock.json')
+    $narrow.registration.releases=@(@{revision=4;services=@()})
     $narrow | ConvertTo-Json -Depth 40 | Set-Content $registry
+    Copy-Item $registry "$work/narrow.json"
     Invoke-Candidate limitedFields
-    Copy-Item -LiteralPath "$Evidence/stock.json" -Destination "$inputs/stock.json" -Force
     $reg | ConvertTo-Json -Depth 25 | Set-Content $registry
     Invoke-Candidate newService
-    $limited = "$work/limitedFields/r1"
+    $limited = "$work/limitedFields/r4"
     $expanded = "$work/newService/r1"
     if ((Get-Sha "$limited/generic.json") -ceq (Get-Sha "$expanded/generic.json") -or
         (Get-Sha "$limited/contracts.json") -ceq (Get-Sha "$expanded/contracts.json") -or
         (Get-Sha "$limited/route.yaml") -cne (Get-Sha "$expanded/route.yaml") -or
-        (Get-Sha "$work/empty/r1/route.yaml") -ceq (Get-Sha "$expanded/route.yaml")) {
+        (Get-Sha "$work/empty/r1/route.yaml") -cne (Get-Sha "$expanded/route.yaml") -or
+        !(Select-String -LiteralPath "$expanded/route.yaml" -SimpleMatch "generic_tools")) {
         throw 'Unexpected projection, SDK contract or gateway route delta'
     }
     $directNames = @((Get-Content "$expanded/delegation.json" -Raw | ConvertFrom-Json).direct.tool)
@@ -176,7 +182,7 @@ try {
     if ($directNames.Count -ne 7 -or (Compare-Object $directNames $visibleNames -CaseSensitive)) {
         throw 'Delegated capabilities and contract names disagree'
     }
-    Write-Output 'PASS S0/S4 offline data-only candidates: field change preserves routes, table admission changes routes'
+    Write-Output 'PASS S0/S4 offline data-only candidates: signed generic allowlist preserves routes across table and field changes'
     $previous=$null
     $registryDigest=Get-Sha $registry
     foreach ($revision in 1..3) {
@@ -302,6 +308,30 @@ try {
                     $emptyPlan.runtime.batches.resources.items.metadata.name -contains 'workload-identity') {
                     throw 'Shared platform requires a business workload'
                 }
+                $hot=$baseOnly.Clone()
+                $hot.directory=$limited
+                $hot.revision=4
+                $hot.registry="$work/narrow.json"
+                $hot.registrySha256=Get-Sha $hot.registry
+                $hot.previous=@{directory=$baseOnly.directory;manifestSha256=(Get-Sha "$($baseOnly.directory)/manifest.json")}
+                $hot | ConvertTo-Json -Depth 12 | Set-Content $file
+                $changed=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
+                if ($changed.inPlace.map -cne 'catalog-live') { throw 'Missing live catalog plan' }
+                $before=$emptyPlan.runtime.batches.resources.items
+                $after=$changed.runtime.batches.resources.items
+                $live=@($after | Where-Object { $_.kind -eq 'ConfigMap' -and $_.metadata.name -eq 'catalog-live' })
+                if ($live.Count -ne 1 -or $live[0].data.'generic.json' -cne (Get-Content "$limited/generic.json" -Raw) -or
+                    $live[0].data.'delegation.json' -cne (Get-Content "$limited/delegation.json" -Raw)) {
+                    throw 'Projected bytes differ from approved bytes'
+                }
+                foreach ($resources in @('Deployment','ConfigMap')) {
+                    $old=@($before | Where-Object { $_.kind -eq $resources -and $_.metadata.name -ne 'catalog-live' })
+                    $new=@($after | Where-Object { $_.kind -eq $resources -and $_.metadata.name -ne 'catalog-live' })
+                    if (($old | ConvertTo-Json -Depth 80 -Compress) -cne ($new | ConvertTo-Json -Depth 80 -Compress)) {
+                        throw "Data-only edit changes shared $resources"
+                    }
+                }
+                Write-Output 'PASS S4 data-only reload changes only catalog-live, identical deployment templates'
                 $external | ConvertTo-Json -Depth 12 | Set-Content $file
                 $split=dotnet $compiler plan $file | ConvertFrom-Json -Depth 80
                 $objects=$split.runtime.batches.resources.items
@@ -461,35 +491,18 @@ try {
     Invoke-Candidate duplicate -Reject
 
     $catalog="$work/newService/r2/generic.json"
-    Assert-Rejected { dotnet $hostDll --verify-projection $catalog (Get-Sha $catalog) }
-    $files=@{}
-    foreach ($item in Get-ChildItem samples/InventoryMcp/Generated/*.cs) {
-        Copy-Item -LiteralPath $item.FullName -Destination $projection
-        $files[$item.Name]=Get-Sha $item.FullName
+    $binary = Get-Sha $hostDll
+    foreach ($file in "$limited/generic.json","$expanded/generic.json",$catalog,$empty) {
+        dotnet $hostDll --verify-projection $file (Get-Sha $file)
     }
-    @{releaseId=$reg.registration.data.profile.releaseId;catalogSha256=(Get-Sha $catalog);files=$files} |
-        ConvertTo-Json | Set-Content "$projection/projection.json"
-    $argsMap=@{Source=$projection;Catalog=$catalog;ApprovedSha256=(Get-Sha "$projection/projection.json")}
-    $publish='./tools/GenericMcp.Generator/Publish-Projection.ps1'
-    & $publish @argsMap -Destination "$work/out"
-    if (!(Test-Path "$work/out/GenericMcp.Host.dll")) { throw 'Missing host' }
-    # A valid digest is insufficient when the generated source describes a different projection.
-    $bad="$work/narrow.json"
+    if ((Get-Sha $hostDll) -cne $binary) { throw 'Dynamic verification changed the host' }
+    Assert-Rejected { dotnet $hostDll --verify-projection $catalog ('0'*64) }
+    $bad="$work/bad-shape.json"
     $profile=Get-Content $catalog -Raw | ConvertFrom-Json -AsHashtable
-    $profile.tables.stock_items.columns=@('id','sku')
+    $profile.tables.stock_items.shape.filters+='private_note'
     $profile | ConvertTo-Json -Depth 20 | Set-Content $bad
-    $original=Get-Content "$projection/projection.json" -Raw
-    $wrong=$original | ConvertFrom-Json -AsHashtable
-    $wrong.catalogSha256=Get-Sha $bad
-    $wrong | ConvertTo-Json | Set-Content "$projection/projection.json"
-    $badSha=Get-Sha "$projection/projection.json"
-    Assert-Rejected { & $publish -Source $projection -Catalog $bad -ApprovedSha256 $badSha -Destination "$work/narrow" }
-    if (Test-Path "$work/narrow") { throw 'Rejected projection was published' }
-    [IO.File]::WriteAllText("$projection/projection.json",$original)
-    Add-Content "$projection/StockItemsRow.cs" ' '
-    Assert-Rejected { & $publish @argsMap -Destination "$work/tamper" }
-    Set-Content "$projection/Unexpected.cs" ' '
-    Assert-Rejected { & $publish @argsMap -Destination "$work/extra" }
+    Assert-Rejected { dotnet $hostDll --verify-projection $bad (Get-Sha $bad) }
+    Write-Output 'PASS same host accepts empty and approved runtime catalogs, rejects drift and extra filters'
     # Exercise the actual rendered archive, including the gateway and per-tool credentials.
     $lab=$box.CreateSubdirectory('lab').FullName
     $reg.registration=Get-Content catalog/business/services.json -Raw | ConvertFrom-Json -AsHashtable
@@ -544,18 +557,20 @@ try {
         dns='10.43.0.10';clusterDomain='cluster.local'
         publicJwks=@{keys=@(@{kid='lab-1';kty='RSA';n=(ConvertTo-Base64Url $pub.Modulus);e=(ConvertTo-Base64Url $pub.Exponent)})}}
     $path="$work/lab.json"
-    $spec | ConvertTo-Json -Depth 15 | Set-Content $path
     $options=@('verify-lab','m4',$lab,$archive,'--approved',$approved,'--lab',$path,'--lab-sha256')
-    $result=dotnet $runner @options (Get-Sha $path) | ConvertFrom-Json
-    if (!$result.offlineOnly -or $result.planSha256 -cne $trace.planSha256) { throw 'Lab preflight mismatch' }
     $spec.planSha256='0'*64
     $spec | ConvertTo-Json -Depth 15 | Set-Content $path
     $PSNativeCommandUseErrorActionPreference=$false
     $errorText=dotnet $runner @options (Get-Sha $path) 2>&1
     if ($LASTEXITCODE -ne 1 -or "$errorText" -notmatch 'unapproved lab plan') { throw 'Plan drift check failed' }
     $PSNativeCommandUseErrorActionPreference=$true
+    # Finish on a positive replay so callers see the approved plan's exit code.
+    $spec.planSha256=$trace.planSha256
+    $spec | ConvertTo-Json -Depth 15 | Set-Content $path
+    $result=dotnet $runner @options (Get-Sha $path) | ConvertFrom-Json
+    if (!$result.offlineOnly -or $result.planSha256 -cne $trace.planSha256) { throw 'Lab preflight mismatch' }
     Write-Output 'PASS offline M4 lab preflight and plan drift rejection'
-    Write-Output 'PASS empty, custom registration, pins, duplicate rejection, approved publish and tamper checks'
+    Write-Output 'PASS empty, custom registration, pins, duplicate rejection, runtime projection and tamper checks'
 } finally {
     $env:MCP_CATALOG_IMAGES=$oldImages
     $env:MCP_CATALOG_OUTPUT=$oldEvidence

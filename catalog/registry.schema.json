@@ -71,6 +71,7 @@
                     "type": "object",
                     "required": [
                       "columns",
+                      "shape",
                       "metadataScopes",
                       "operations"
                     ],
@@ -84,6 +85,19 @@
                         },
                         "minItems": 1,
                         "maxItems": 128
+                      },
+                      "shape": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["types", "filters", "export", "nested"],
+                        "properties": {
+                          "types": { "type": "object", "additionalProperties": { "type": "string" } },
+                          "filters": { "type": "array", "items": { "type": "string" }, "maxItems": 128 },
+                          "export": { "type": "array", "items": { "type": "string" }, "maxItems": 128 },
+                          "nested": { "type": "object", "additionalProperties": {
+                            "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 128
+                          } }
+                        }
                       },
                       "metadataScopes": {
                         "type": "array",
@@ -131,7 +145,6 @@
                 "type": "object",
                 "required": [
                   "table",
-                  "snapshot",
                   "read",
                   "export"
                 ],

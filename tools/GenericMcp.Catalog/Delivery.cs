@@ -49,7 +49,7 @@ public static class Delivery
         return result;
     }
 
-    private sealed record Resource(string Type, string[] Columns, string[] Metadata);
+    private sealed record Resource(string Type, string[] Columns, string[] Metadata, JsonNode? Shape);
     private static Dictionary<string,Resource> Resources(JsonObject? bundle)
     {
         var map = new Dictionary<string,Resource>();
@@ -62,7 +62,7 @@ public static class Delivery
             var table = key=="tables";
             var required = Strings(table ? value!["metadataScopes"] : value).Concat(Strings(metadata?[name]));
             map.Add("public."+name,new Resource(table?"table":"view",table?Strings(value!["columns"]):[],
-                required.Distinct().Order(StringComparer.Ordinal).ToArray()));
+                required.Distinct().Order(StringComparer.Ordinal).ToArray(), table ? value!["shape"] : null));
         }
         return map;
     }
@@ -77,12 +77,14 @@ public static class Delivery
             var old = before.GetValueOrDefault(name);
             var next = after.GetValueOrDefault(name);
             if (old != null && next != null && old.Type==next.Type && old.Columns.SequenceEqual(next.Columns)
-                && old.Metadata.SequenceEqual(next.Metadata)) continue;
+                && old.Metadata.SequenceEqual(next.Metadata) && JsonNode.DeepEquals(old.Shape,next.Shape)) continue;
             changes.Add(new JsonObject
             {
                 ["name"]=name, ["from"]=old?.Type, ["to"]=next?.Type,
                 ["columnsAdded"]=Except(next?.Columns??[],old?.Columns??[]),
                 ["columnsRemoved"]=Except(old?.Columns??[],next?.Columns??[]),
+                ["shapeBefore"]=old?.Shape?.DeepClone(),
+                ["shapeAfter"]=next?.Shape?.DeepClone(),
                 ["requirementsDropped"]=Except(old?.Metadata??[],next?.Metadata??[]),
                 ["requirementsAdded"]=Except(next?.Metadata??[],old?.Metadata??[])
             });
@@ -228,9 +230,39 @@ public static class Delivery
         }
         if (runtime != null)
         {
-            var binding = ColdStart.Render(runtime, environment, rendered, images, record.Text("policySha256"));
+            var binding = ColdStart.Render(runtime, environment, rendered, images);
             plan["runtime"] = binding;
-            if (binding.ContainsKey("foundations")) plan["runtimeSha256"] = Digest(binding);
+            if (binding.ContainsKey("foundations"))
+            {
+                plan["runtimeSha256"] = Digest(binding);
+                // A new endpoint, workload identity or audit route requires platform provisioning.
+                // Only an unchanged topology may apply the projected directory alone.
+                if (previous != null && JsonNode.DeepEquals(images, priorImages) &&
+                    JsonNode.DeepEquals(previous.Obj("delegation.json")["rules"], current.Obj("delegation.json")["rules"]) &&
+                    new[] { "route.yaml", "gateway.conf", "generic.conf", "kustomization.yaml" }.All(f =>
+                        previous.Obj("manifest").Obj("sha256").Text(f) == manifest.Obj("sha256").Text(f)))
+                {
+                    var targets = new JsonObject();
+                    foreach (var app in binding.Items("batches").Single(b => b.Text("name") == "platform")
+                        .Obj("resources").Items("items"))
+                    {
+                        var name = app.Obj("metadata").Text("name");
+                        var spec = app.Obj("spec");
+                        var replicas = spec.Number("replicas");
+                        Require(replicas > 0, "missing shared replicas");
+                        targets[name] = Candidate.ObjOf(new { replicas, templateSha256 = Digest(spec["template"]) });
+                    }
+                    Require(targets.Select(t => t.Key).ToHashSet().SetEquals(["generic","delegation","gateway"]),
+                        "missing catalog recipients");
+                    var route = binding.Items("batches").SelectMany(b => b.Obj("resources").Items("items"))
+                        .Single(r => r.Text("kind") == "ConfigMap" && r.Obj("data").ContainsKey("route.yaml"));
+                    plan["inPlace"] = Candidate.ObjOf(new {
+                        map = "catalog-live", targets, routeSha256 = Candidate.Sha(route.Obj("data").Text("route.yaml")),
+                        priorPolicy = previous.Obj("manifest").Obj("sha256").Text("delegation.json"),
+                        priorProjection = previous.Obj("manifest").Obj("sha256").Text("generic.json")
+                    });
+                }
+            }
         }
         plan["planSha256"]=Digest(plan);
         return Candidate.ObjOf(new {plan, tools=current["workbuddy.json"]!["tools"], renderedSha256,files=manifest.Obj("sha256").Count});

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using GenericMcp.Core;
 using GenericMcp.Core.Auth;
 using GenericMcp.Core.Auditing;
@@ -16,6 +17,16 @@ internal static class McpEndpoints
         var catalog = new ToolCatalog(features, profile, generatedTypes ?? typeof(ToolCatalog).Assembly.GetTypes(), adapter);
         services.AddSingleton(catalog);
         if (catalog.Adapter != null) services.AddSingleton(catalog.Adapter);
+        RegisterMcp(services, features, catalog.Tools);
+    }
+
+    internal static void AddRuntimeCatalog(this IServiceCollection services, FeatureOptions features)
+    {
+        RegisterMcp(services, features, new ToolCatalog(features, null, []).Tools);
+    }
+
+    private static void RegisterMcp(IServiceCollection services, FeatureOptions features, IReadOnlyList<McpServerTool> tools)
+    {
         // Capability lookups must not consume an end user's MCP permits.
         services.AddKeyedSingleton<ToolRateLimiter>("capabilities");
         services.AddKeyedSingleton<ToolGuard>("capabilities", (sp, _) => new ToolGuard(
@@ -25,7 +36,7 @@ internal static class McpEndpoints
         services.AddScoped<ITablePermissions>(sp => sp.GetRequiredService<CatalogAuthorization>());
         services.AddMcpServer()
             .WithHttpTransport(options => options.Stateless = true)
-            .WithTools(catalog.Tools)
+            .WithTools(tools)
             .WithRequestFilters(filters => filters
             .AddCallToolFilter(next => async (context, ct) =>
             {
@@ -33,6 +44,7 @@ internal static class McpEndpoints
                 var principal = await services.GetRequiredService<ICurrentPrincipalAccessor>().GetRequiredAsync(ct);
                 var guard = services.GetRequiredService<ToolGuard>();
                 var access = services.GetRequiredService<CatalogAuthorization>();
+                var catalog = services.GetRequiredService<ToolCatalog>();
                 var tool = catalog.Find(context.Params.Name);
                 bool allowed;
                 try
@@ -45,7 +57,34 @@ internal static class McpEndpoints
                     await guard.ReportAccessFailureAsync(true, principal);
                     throw;
                 }
-                if (allowed) return await next(context, ct);
+                if (allowed)
+                {
+                    if (catalog.Runtime is not { } snapshot) return await next(context, ct);
+                    try
+                    {
+                        if (tool!.Table == null)
+                        {
+                            var result = await next(context, ct);
+                            await access.CheckCurrentAsync(ct);
+                            return result;
+                        }
+                        var reader = services.GetRequiredService<SnapshotReader>();
+                        var read = snapshot.Reads[tool.Name];
+                        var body = await guard.RunAsync(tool.Name, principal, true, async token =>
+                        {
+                            var text = await reader.ExecuteAsync(snapshot, read, context.Params.Arguments ??
+                                new Dictionary<string, JsonElement>(), principal, access.Source, token);
+                            await access.CheckCurrentAsync(token);
+                            return text;
+                        }, ct);
+                        return new CallToolResult { Content = [new TextContentBlock { Text = body }] };
+                    }
+                    catch (Exception) when (!ct.IsCancellationRequested)
+                    {
+                        return new CallToolResult { IsError = true,
+                            Content = [new TextContentBlock { Text = "读取失败或授权已失效。" }] };
+                    }
+                }
 
                 const string message = "当前身份无权调用该工具。";
                 try
@@ -69,7 +108,12 @@ internal static class McpEndpoints
                     var result = await next(context, innerCt);
                     var access = services.GetRequiredService<CatalogAuthorization>();
                     var visible = await access.VisibleAsync(principal, innerCt);
+                    var catalog = services.GetRequiredService<ToolCatalog>();
+                    if (catalog.Runtime is { } snapshot)
+                        foreach (var read in snapshot.Reads.Values.OrderBy(r => r.Description.Name, StringComparer.Ordinal))
+                            if (visible.Contains(read.Description.Name)) result.Tools.Add(read.Description);
                     result.Tools = result.Tools.Where(t => visible.Contains(t.Name)).ToList();
+                    if (catalog.Runtime != null) await access.CheckCurrentAsync(innerCt);
                     return result;
                 }, ct);
             }));

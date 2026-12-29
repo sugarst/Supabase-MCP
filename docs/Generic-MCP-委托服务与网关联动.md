@@ -62,7 +62,7 @@ node tools/GenericMcp.Catalog/check-overlays.mjs
 2. 在候选命名空间提供 `catalog-verification` ConfigMap，键 `delegationCertificateSha256` 是委托客户端叶证书的 SHA-256 十六进制指纹。候选必须使用受信 CA。Generic 的 8445 端口只允许委托服务访问。
 3. 先运行影子比对。查看 `mcp.delegation.policy.comparisons` 的 `stage` 和 `outcome`，区分 `issue`、`redeem` 与 `same`、`narrower`、`broader`、`unavailable`。追查每一条不一致和不可用记录，日志仅包含版本、阶段、结果和已登记工具标识。未开启指标导出时仍需收集差异警告日志。
 4. 逐项验证基础用户、获批订单用户、撤销 pilot、收回表授权、缓存旧工具、换租户、签发后撤权、能力服务不可用和证书轮换。分别检查目录和调用，使用真实 Supabase 用户确认 RLS。记录覆盖的身份和请求数。没有样本不能据此认定差异为零。
-5. 只有差异归零或逐项批准后，才能由独立审批流程提供 `catalog-approval` ConfigMap 中的 `delegationSha256`，其值必须与审查后的 `delegation.json` 摘要一致。编译器不创建审批记录。强制模式的 `GENERIC` 指向 `https://generic:8445/mcp`，原 8443 路径不能访问受控 MCP。
+5. 完成差异复核与独立审批后，按[部署说明](../deploy/k3s/overlays/README.md)预置成对目录并核对生效版本。`GENERIC` 指向 `https://generic:8445/mcp`。委托签发内部短期令牌时写入当前可见的 `generic_tools`，网关按本地工具名校验。
 6. 单独验证强制模式的候选副本，排空旧请求后再切入口。出现目录异常、持续 503、错误放行或证书问题时停止切换。保留撤权、审计、业务数据和会话状态，确认上一版本仍符合当前限制后回退整组配置及镜像。跨策略的旧票据应拒绝并重新握手。
 
 ## 五、验收边界

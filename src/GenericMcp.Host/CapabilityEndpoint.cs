@@ -36,7 +36,8 @@ internal static class CapabilityEndpoint
         if (delegated && !string.IsNullOrEmpty(app.Configuration["Mcp:PathBase"]))
             throw new InvalidOperationException("Delegated MCP requires the fixed /mcp path.");
         if (port is null or < 1 or > 65535 or 8082 || pin is not { Length: 64 } || !pin.All(char.IsAsciiHexDigit)
-            || app.Services.GetRequiredService<ToolCatalog>().Profile == null)
+            || (!app.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(RuntimeCatalog)) &&
+             app.Services.GetRequiredService<ToolCatalog>().Profile == null))
             throw new InvalidOperationException("Capabilities require a dedicated port, delegation certificate and read catalog.");
 
         app.UseWhen(ctx => ctx.Connection.LocalPort == port, branch =>

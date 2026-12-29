@@ -97,6 +97,16 @@ dotnet $catalog plan artifacts/approval/request.json
 
 正式上线前，受信发布作业必须在应用第一批资源前验证 `runtime.preflight.checks` 的全部检查，并将证据与获批计划一起归档。Supabase 必须已就绪，选用 Keycloak 时还要验证它的独立 realm。任一失败都应停止，禁止自动切换认证模式。
 
+### 原地更新已部署的只读目录
+
+适用于已升级的独立底座部署。首次升级需发布新版 Generic、Delegation 和网关规则。初次安装走下文批次。普通白名单更新不得重跑冷启动批次。
+
+1. 从活动台账取得前序版本和清单摘要，指定递增 revision。保留镜像锁、证书、业务映射、网关路由和平台 `configRevision`。使用 `registered` 重新编译并运行 `plan`。核验列、类型、过滤、导出、嵌套来源、RLS、可见性、客户端授权和当前平台差异。如果计划没有 `inPlace`，或现场与已批准的基础配置有差异，停止本路径，重新评审平台变更。
+2. 从计划取唯一的 `catalog-live` ConfigMap，核对两份 UTF-8 文件的原始 SHA-256。仅更新这个对象，保留资源版本冲突保护。两端都将整个目录只读挂载到 `/catalog`，禁用 `subPath`。不要手工替换一个文件、调整 Pod 注解或修改 Secret。
+3. 等待投影传播。受信发布方核实各 Deployment 的期望副本、现场就绪 Pod UID、模板、镜像与运行配置，排除滚动中或残留副本。逐 Pod 读取内部就绪响应（Generic 的 8099 `/ready` 转发至本机 `/healthz`，Delegation 使用 8081 HTTPS `/healthz`），避免通过负载均衡重复读到同一实例。Generic 和 Delegation 返回当前 `X-Catalog-Policy`、`X-Catalog-Projection`、`X-Catalog-Revision` 和对应的 `X-Catalog-Staged-*`。预备摘要仅表示文件已解析。核对网关进程使用的已绑定路由原始字节摘要以及挂载配置、Pod 未替换的现场证据。缺少证据时停止。
+4. 在既有审批 JSON 中补充 `recipients`，包含 `environment`、`previousManifestSha256` 及 `pods` 数组。每项提供 `component`、`uid`、`ready`、`templateSha256`。模板按计划规范化，现场默认值只能按批准的差异规则处理。网关项另含 `routeSha256`，另外两个组件的每一项另含 `activePolicy`、`activeProjection`、`stagedPolicy`、`stagedProjection`、整数 `stagedRevision`。真实证据由受信发布方提供并保留，不能从计划复制出假确认。提交前重读现场，副本变化时重新收集。
+5. 执行现有 `activation`，审查输出 SQL 后由授权角色执行一次。数据库同一事务校验前序、修订号并更新活动头和可见性。逐副本复核当前摘要，再通过唯一 `/mcp` 刷新列表并验证允许和拒绝的调用。激活前失败时将 ConfigMap 恢复到仍获批的内容。激活后优先阻断有风险的权限，按新 revision 向前修复。缺少匹配文件的实例拒绝请求，禁止回放旧票或旧审批。
+
 常规计划调用 `activation REQUEST APPROVAL` 时，审批对象除 `planSha256`、`businessApproval`、`dataApproval` 外必须提供 `preflight`。键集与计划中的检查名完全一致，值为各自证据文件的 SHA-256 小写十六进制摘要。目录编译器只核验审批、检查项和摘要格式，不执行真实探测，证据留在审批系统。没有 runtime 的离线候选和 IsolatedLab 均不得用作常规部署审批。`governed` 仅在固定的 `m4-isolated` 演练中生成带实验审批标识的合成事务，要求一次性 M4 命名空间和 UID。该路径拒绝绑定 runtime 的计划，不能给常规环境生成激活审批。
 
 ### 已登记业务的单镜像发布与回退

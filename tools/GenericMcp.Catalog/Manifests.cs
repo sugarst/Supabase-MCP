@@ -10,7 +10,7 @@ internal static class Manifests
     private static string Phase(string file)=>Source("deploy/k3s/phase2/"+file);
     private static string Template(string file)=>Source("deploy/k3s/business/"+file);
 
-    internal static void Route(Dictionary<string,string> files,Dictionary<string,string> services,JsonObject tools,string[] scopes)
+    internal static void Route(Dictionary<string,string> files,Dictionary<string,string> services,JsonObject tools)
     {
         var source=Catalog.Documents(Phase("route.yaml"));
         var infra=source.Where(d=>d!.Text("kind") is "ConfigMap" or "GatewayClass" or "Gateway" or "EnvoyProxy")
@@ -21,7 +21,7 @@ internal static class Manifests
         Require(oauth.Text("issuer")=="https://delegation.internal" &&
             Strings(oauth["audiences"]!).SequenceEqual(["https://gateway.internal/mcp"]) && metadata.Text("resource")==resource &&
             infra.Single(d=>d.Text("kind")=="ConfigMap").Obj("data").Text("jwks")=="__PUBLIC_JWKS__","unexpected OAuth template");
-        metadata["scopesSupported"]=new JsonArray(scopes.Select(v=>(JsonNode)v).ToArray());
+        metadata["scopesSupported"]=new JsonArray(services.Values.Distinct().Order(StringComparer.Ordinal).Select(v=>(JsonNode)v).ToArray());
         var backendRefs=new JsonArray();
         var rules=new JsonArray();
         var backends=new List<JsonObject>();
@@ -37,12 +37,24 @@ internal static class Manifests
             var port=1980+backends.Count;
             var header=generic?ObjOf(new {name="X-Generic-Grant"}):
                 ObjOf(new {name="X-"+char.ToUpperInvariant(name[0])+name[1..]+"-Token",backendHeader="Authorization"});
-            backendRefs.Add(ObjOf(new {name,group="gateway.envoyproxy.io",kind="Backend",path,
-                forwardHeaders=new[]{header},toolSelector=new {include=local}}));
-            var rule=ObjOf(new {action="Allow",source=new {jwt=new {scopes=new[]{scope}}},
-                target=new {tools=local.Select(tool=>new {backend=name,tool})}});
-            if (!generic) rule["cel"]="request.auth.jwt.claims[\"pilot\"] == \"enabled\"";
-            rules.Add(rule);
+            // Standalone routing remains stable across table and column changes. The verified
+            // JWT is issued per request. No client-supplied selector or wildcard authorization.
+            if (generic)
+            {
+                backendRefs.Add(ObjOf(new {name,group="gateway.envoyproxy.io",kind="Backend",path,
+                    forwardHeaders=new[]{header}}));
+                rules.Add(ObjOf(new {action="Allow",source=new {jwt=new {scopes=new[]{scope}}},
+                    cel="request.mcp.backend == 'generic' && (request.mcp.tool == '' || request.mcp.tool in request.auth.jwt.claims['generic_tools'])"}));
+            }
+            else
+            {
+                backendRefs.Add(ObjOf(new {name,group="gateway.envoyproxy.io",kind="Backend",path,
+                    forwardHeaders=new[]{header},toolSelector=new {include=local}}));
+                var rule=ObjOf(new {action="Allow",source=new {jwt=new {scopes=new[]{scope}}},
+                    target=new {tools=local.Select(tool=>new {backend=name,tool})}});
+                rule["cel"]="request.auth.jwt.claims[\"pilot\"] == \"enabled\"";
+                rules.Add(rule);
+            }
             backends.Add(ObjOf(new {apiVersion="gateway.envoyproxy.io/v1alpha1",kind="Backend",metadata=new {name,@namespace="default"},
                 spec=new {endpoints=new[]{new {ip=new {address="127.0.0.1",port}}}}}));
             pools.Append($"upstream {peer}_pool {{\n zone {peer}_pool 64k;\n")
@@ -121,25 +133,21 @@ internal static class Manifests
         {apiVersion="apps/v1",kind="Deployment",metadata=new {name},spec=new {template=new {spec}}}))});
     private static JsonObject Mounted(string name,JsonArray env)
     {
-        var volume="catalog-"+name;
+        const string volume="catalog-live";
         return Patch(name,new {containers=new[]{new {name,env,volumeMounts=new[]{new {name=volume,mountPath="/catalog",readOnly=true}}}},
             volumes=new[]{new {name=volume,configMap=new {name=volume}}}});
     }
 
     private static JsonArray Patches(Dictionary<string,string> files,string[] names,List<Pair> pairs,JsonObject budget)
     {
-        var delegation=Sha(files["delegation.json"]);
-        var generic=Sha(files["generic.json"]);
         var gateway=new JsonArray(Value("GATEWAY_TOKEN_ISSUER","https://delegation.internal"),Value("GATEWAY_TOKEN_AUDIENCE","https://gateway.internal/mcp"),
             Value("CATALOG_MODE","enforce"),Value("CATALOG_FILE","/catalog/delegation.json"),
-            Value("CATALOG_SHA256",delegation),Value("CAPABILITIES","https://generic:8445/internal/capabilities"));
+            Value("CAPABILITIES","https://generic:8445/internal/capabilities"));
         {
             gateway.Add(Config("CATALOG_ENVIRONMENT","environment"));
-            gateway.Add(Value("CATALOG_GENERIC_SHA256",generic));
-            gateway.Add(Config("CATALOG_APPROVED_SHA256","delegationSha256"));
         }
         foreach (var name in names) gateway.Add(Secret(name.ToUpperInvariant()+"_WORKLOAD_KEY",name,"workload"));
-        var data=new JsonArray(Value("Catalog__File","/catalog/generic.json"),Value("Catalog__Sha256",generic),
+        var data=new JsonArray(Value("Catalog__File","/catalog/generic.json"),
             Value("Catalog__CapabilitiesPort","8445"),Value("Catalog__DelegatedOnly","true"),
             Value("Kestrel__Endpoints__Mcp__Url","http://127.0.0.1:8180"),Value("Kestrel__Endpoints__Audit__Url","https://127.0.0.1:8082"),
             Value("Kestrel__Endpoints__Capabilities__Url","https://0.0.0.0:8445"),Value("Kestrel__Endpoints__Capabilities__ClientCertificateMode","RequireCertificate"),
@@ -147,7 +155,6 @@ internal static class Manifests
         var ports=new[]{new {name="https-catalog",port=8445,targetPort=8445}};
         var service=ObjOf(new {patch=Yaml(ObjOf(new {apiVersion="v1",kind="Service",metadata=new {name="generic"},spec=new {ports}}))});
         data.Add(Config("Catalog__Environment","environment"));
-        data.Add(Value("Catalog__DelegationSha256",delegation));
         foreach (var p in pairs) data.Add(Secret($"Audit__Workloads__{p.service}__Tools__{p.tool}__Key",p.service,"audit-"+p.tool));
         string[] keys=["Supabase__PublishableKey","Auth__Supabase__Issuer","Auth__Supabase__JwksUrl","Supabase__Url","Database__ReadOnlyConnectionString","Audit__ConnectionString","Audit__CorrelationKey"];
 
@@ -174,8 +181,8 @@ internal static class Manifests
         foreach (var file in common.Append("nginx.conf")) files.Add(file,Phase(file));
         spec["resources"]=new JsonArray(common.Append("policies.yaml").Concat(names.Select(n=>n+".yaml")).Select(f=>(JsonNode)f).ToArray());
         var maps=spec["configMapGenerator"]!.AsArray();
-        foreach (var key in new[]{"generic","delegation"})
-            maps.Add(ObjOf(new {name="catalog-"+key,files=new[]{key+".json"}}));
+        maps.Add(ObjOf(new {name="catalog-live",files=new[]{"generic.json","delegation.json"},
+            options=new {disableNameSuffixHash=true}}));
         var patches=Patches(files,names,pairs,isolation.Obj("policy"));
         spec["patches"]=patches;
         files.Add("generic.conf",Template("generic.conf").Replace("__AUDIT_LOCATIONS__",Locations(pairs,true)));

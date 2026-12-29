@@ -56,7 +56,7 @@ dotnet test GenericMcp.slnx -c Release --no-restore
 
 ## 配置与启动
 
-Host 需要 `Catalog__DelegatedOnly=true`、`Catalog__File`、`Catalog__Sha256`、委托摘要、环境、能力端口与证书指纹。使用受审的部署清单配置数据库 TLS、限流、审计及各工具凭据。Supabase 使用 `Supabase__Url`、`Supabase__PublishableKey`、`Auth__Supabase__Issuer` 及 `Auth__Supabase__JwksUrl`，内省使用只读连接 `Database__ReadOnlyConnectionString`。不要将密钥写入目录或仓库。
+Host 需要 `Catalog__DelegatedOnly=true`、`Catalog__File=/catalog/generic.json`、`Catalog__Environment`、能力端口与证书指纹。使用受审的部署清单配置数据库 TLS、限流、审计及各工具凭据。Supabase 使用 `Supabase__Url`、`Supabase__PublishableKey`、`Auth__Supabase__Issuer` 及 `Auth__Supabase__JwksUrl`，内省使用只读连接 `Database__ReadOnlyConnectionString`。不要将密钥写入目录或仓库。
 
 ### 可选的 OpenTelemetry
 
@@ -65,8 +65,8 @@ Generic 和 Order 默认均为 `Telemetry__Enabled=false`，不注册 OTLP 追�
 ## 生成与验证
 
 1. 取得当前 SDK 快照，按[技术方案](docs/Generic-MCP-全新架构与历史兼容清理技术方案.md)准备登记文件和独立审批摘要。执行 `dotnet run --project tools/GenericMcp.Catalog -c Release -- compile REGISTRY SHA256 EVIDENCE NEW_DIR`。
-2. 有表的候选要设置只读内省连接 `MCP_SCHEMA_CONNECTION_STRING`。执行 `dotnet run --project tools/GenericMcp.Generator -- --catalog <候选目录>/generic.json --output <新目录>`。复核列、操作和清单后，用 `./tools/GenericMcp.Generator/Publish-Projection.ps1 -Source <新目录> -Catalog <候选目录>/generic.json -ApprovedSha256 <批准的投影清单摘要> -Destination <新发布目录>` 编译。无表时直接发布平台。
-3. 使用同一份登记文件、快照及镜像锁运行 `plan`。逐版本核对前序清单摘要、工作负载、工具和桌面权限。撤出业务时，保留仍获批的通用读取，排空后再清理对应审计登记。参见[登记与撤出回归](tests/architecture/Test-Projection.ps1)。
+2. 按[动态目录方案](docs/通用MCP能力沉淀与业务SDK、工程模板及独立发布架构收敛技术方案.md)登记列类型、过滤列、导出列和各业务来源的返回列。新表可省略资源的 `snapshot`，业务契约仍需 SDK 证据。使用同一个 Host 运行 `dotnet GenericMcp.Host.dll --verify-projection <候选目录>/generic.json <批准的文件SHA256>`，同时校验同目录下的委托映射。独立核验完整清单和数据库结构。
+3. 使用同一份登记文件、快照及镜像锁运行 `plan`。出现 `inPlace` 计划时按[原地更新步骤](deploy/k3s/overlays/README.md)只预置 `catalog-live`，核验各副本确认后推进数据库活动版本。逐版本核对前序清单摘要、工作负载、工具和桌面权限。撤出业务时，保留仍获批的通用读取，排空后再清理对应审计登记。参见[登记与撤出回归](tests/architecture/Test-Projection.ps1)。
 4. 运行 [CI](.github/workflows/ci.yml) 的离线回归。数据库、集群和桌面端的真实验收须另行记录。
 
 ## 本地文档站

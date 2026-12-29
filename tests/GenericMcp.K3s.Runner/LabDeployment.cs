@@ -13,7 +13,6 @@ internal static class LabDeployment
         Require(data.Number("revision")>0 && data.Items("rules").Select(r=>r.Text("service")).Distinct().SequenceEqual(["order"]),
             "expected current order test fixture");
         var policy=Source(Path.Combine(root,"delegation.json"));
-        var digest=Sha(policy);
         var docs=Catalog.Render(root);
         Catalog.Verify(root,archive);
         Catalog.CheckWorkloadBindings(docs,data);
@@ -69,7 +68,9 @@ internal static class LabDeployment
                         if (!managed) continue;
                         if (key=="delegation")
                         {
-                            Require(container.Items("env").Single(e=>e.Text("name")=="CATALOG_SHA256").Text("value")==digest,"wrong policy digest");
+                            Require(container.Items("env").Single(e=>e.Text("name")=="CATALOG_FILE").Text("value")=="/catalog/delegation.json" &&
+                                pod.Items("volumes").Any(v=>v.Text("name")=="catalog-live" &&
+                                    v.Obj("configMap").Text("name")=="catalog-live"),"wrong governed catalog volume");
                             Configure(profile,container);
                         }
                         container["env"]!.AsArray().Add(ObjOf(new {name="DOTNET_PROCESSOR_COUNT",value="2"}));
@@ -92,7 +93,7 @@ internal static class LabDeployment
             resources.Add(item.DeepClone());
         }
         Require(routes==1 && policies==1 && pods.SetEquals(["delegation","gateway","generic","order"]),"incomplete deployment");
-        resources.Add(ObjOf(new {apiVersion="v1",kind="ConfigMap",metadata=new {name="catalog-approval"},data=new {delegationSha256=digest,environment=profile+"-isolated"}}));
+        resources.Add(ObjOf(new {apiVersion="v1",kind="ConfigMap",metadata=new {name="catalog-approval"},data=new {environment=profile+"-isolated"}}));
         return resources;
     }
 

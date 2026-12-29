@@ -15,8 +15,8 @@ var approved = bound.Where(key => config[key] != null).ToDictionary(key => key, 
 if (config["SecretsDirectory"] is { } path) config.AddKeyPerFile(path, optional: false, reloadOnChange: false);
 if (approved.Any(pair => config[pair.Key] != pair.Value))
     throw new InvalidOperationException("A secret conflicts with the approved identity or database configuration.");
-var cfg = new Settings(config);
-cfg.Validate();
+var catalogs = LivePolicy.Create(config);
+var cfg = new Settings(config, catalogs.Prepare());
 var certDir = cfg.Required("CERTIFICATE_DIRECTORY");
 var cert = X509Certificate2.CreateFromPemFile(Path.Combine(certDir, "tls.crt"), Path.Combine(certDir, "tls.key"));
 var db = PostgresConnection.Configure(cfg.Required("IDENTITY_DB"));
@@ -87,5 +87,6 @@ if (config.GetValue<bool>("Telemetry:Enabled"))
 
 var app = builder.Build();
 if (cfg.Native && cfg.Rules.Length > 0) _ = app.Services.GetRequiredService<WorkloadTokens>();
+app.UseLivePolicy(cfg, catalogs);
 app.Run(DelegationEndpoint.Create(app));
 app.Run();

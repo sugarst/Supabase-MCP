@@ -53,7 +53,7 @@ internal sealed record Rule(string Service, string Audience, string Tool, string
     }
 }
 
-internal sealed class Settings(IConfiguration config)
+internal sealed class Settings(IConfiguration config, CatalogVersion<ReleasePolicy>? initial = null)
 {
     internal string Required(string name) => config[name] is { Length: > 0 } v ? v :
         throw new InvalidOperationException("Missing " + name);
@@ -86,12 +86,15 @@ internal sealed class Settings(IConfiguration config)
     internal string? Agent => Native ? "mcp-personal" : config["DELEGATED_CLIENT"];
     internal bool Renew => config.GetValue<bool>("RENEW_SESSIONS");
     internal int Limit => config.GetValue("PERMITS_PER_MINUTE", 60);
-    internal ReleasePolicy? Candidate { get; } = ReleasePolicy.Load(config);
+    private readonly AsyncLocal<CatalogVersion<ReleasePolicy>?> request = new();
+    private readonly ReleasePolicy? startup = initial?.Value ?? ReleasePolicy.Load(config);
+    internal ReleasePolicy? Candidate => request.Value?.Value ?? startup;
+    internal void Pin(CatalogVersion<ReleasePolicy>? version) => request.Value = version;
     internal bool Enforce { get; } = config["CATALOG_MODE"] == "enforce";
     internal bool Governed => Enforce && Candidate?.Revision > 0;
     internal string EnvironmentName => Required("CATALOG_ENVIRONMENT");
-    internal string Projection => Required("CATALOG_GENERIC_SHA256");
-    internal string? ActiveDigest { get; } = config["CATALOG_MODE"] == "enforce" ? config["CATALOG_SHA256"] : null;
+    internal string Projection => request.Value?.Projection ?? initial?.Projection ?? Required("CATALOG_GENERIC_SHA256");
+    internal string? ActiveDigest => request.Value?.Policy ?? initial?.Policy ?? (Enforce ? config["CATALOG_SHA256"] : null);
     internal string? Capabilities { get; } = config["CAPABILITIES"];
     internal Rule[] Rules => Candidate?.Rules ?? [];
     internal string Workload(Rule rule) => Required(rule.WorkloadKeyRef ?? throw new InvalidOperationException("Missing credential binding."));

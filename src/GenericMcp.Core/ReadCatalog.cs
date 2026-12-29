@@ -54,7 +54,9 @@ public sealed record ReadCatalog(string ReleaseId, Dictionary<string, ReadResour
         name is not null && Regex.IsMatch(name, @"\A[a-zA-Z_][a-zA-Z0-9_]{0,62}\z");
 }
 
-public sealed record ReadResource(string[] Columns, string[] MetadataScopes, Dictionary<string, string[]> Operations)
+
+public sealed record ReadResource(string[] Columns, string[] MetadataScopes, Dictionary<string, string[]> Operations,
+    ReadShape? Shape = null)
 {
     public TableInfo Project(TableInfo source)
     {
