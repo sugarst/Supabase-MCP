@@ -12,7 +12,7 @@ kind: Deployment
 metadata:
   name: gateway
 spec:
-  replicas: 1
+  replicas: 2
   revisionHistoryLimit: 3
   minReadySeconds: 5
   strategy:
@@ -25,6 +25,13 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
+      terminationGracePeriodSeconds: 50
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {app: gateway}
       securityContext:
         seccompProfile: {type: RuntimeDefault}
         fsGroup: 1654
@@ -32,6 +39,19 @@ spec:
       containers:
         - name: gateway
           image: registry.example.invalid/mcp/gateway:candidate
+          lifecycle:
+            preStop:
+              sleep: {seconds: 8}
+          startupProbe:
+            httpGet: {path: /live, port: 8097}
+            periodSeconds: 3
+            timeoutSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /live, port: 8097}
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 4
           securityContext: &locked
             allowPrivilegeEscalation: false
             capabilities: {drop: ["ALL"]}
@@ -49,6 +69,10 @@ spec:
         - name: edge
           image: registry.example.invalid/mcp/edge:candidate
           command: [nginx, -c, /config/nginx.conf, -g, "daemon off;"]
+          # Keep the mTLS proxy available through the host's bounded drain.
+          lifecycle:
+            preStop:
+              sleep: {seconds: 40}
           securityContext: *locked
           volumeMounts:
             - {name: edge, mountPath: /config, readOnly: true}

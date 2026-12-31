@@ -98,6 +98,7 @@ internal sealed class PostgresState(NpgsqlDataSource db, Settings? cfg = null) :
             ? "select mcp_identity.portal($1,$2)::text"
             : op == "keys"
                 ? "select mcp_identity.apply_guarded($1,$2)::text where to_regclass('mcp_identity.read_reservations') is not null"
+                    + " and exists(select from pg_attribute where attrelid=to_regclass('mcp_identity.transport_links') and attname='initialized' and not attisdropped)"
                 : "select mcp_identity.apply_guarded($1,$2)::text");
         cmd.Parameters.AddWithValue(op);
         cmd.Parameters.AddWithValue(NpgsqlDbType.Jsonb, JsonSerializer.Serialize(payload, JsonSerializerOptions.Web));

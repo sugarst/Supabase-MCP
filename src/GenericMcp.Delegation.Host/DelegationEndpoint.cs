@@ -9,6 +9,41 @@ namespace GenericMcp.Delegation;
 
 internal static class DelegationEndpoint
 {
+    private sealed class Transport(State store, Settings cfg, Login user, Guid id, string? verifier)
+    {
+        internal const string Prefix = "mcp_s1_";
+        private readonly string binding = Vault.Key("transport/v2", cfg.EnvironmentName, cfg.Resource, user.Principal, user.LoginKey);
+
+        internal async Task CompleteHandshake(HttpResponse response, string version, byte[] body, CancellationToken ct)
+        {
+            var value = Prefix + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+            var saved = await Apply("transport_open", value, version, ct);
+            Require(saved == version, saved == "limit" ? 429 : 403);
+            try
+            {
+                response.Headers["mcp-session-id"] = value;
+                await response.Body.WriteAsync(body, ct);
+            }
+            catch
+            {
+                // If the connection is lost after registration, reclaim the slot promptly.
+                // A store outage is bounded by the idle deadline.
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                try { await Apply("transport_drop", value, version, cleanup.Token); }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { }
+                throw;
+            }
+        }
+
+        internal Task<string?> Apply(string op, string value, string? version, CancellationToken ct) =>
+            store.Execute<string>(op, new
+            {
+                id, user.Principal, login = user.LoginKey, user.Pat, verifier,
+                patEnvironment = user.Pat == null ? null : cfg.PatEnvironment, cfg.Resource,
+                policy = cfg.ActiveDigest, binding, handle = Vault.Hash(value), version
+            }, ct);
+    }
+
     private static readonly System.Diagnostics.Metrics.Histogram<double> Duration =
         Instrumentation.Metrics.CreateHistogram<double>("mcp.delegation.duration", "ms");
 
@@ -110,7 +145,7 @@ internal static class DelegationEndpoint
                     if (req.Headers.TryGetValue(key, out var values)) message.Headers.TryAddWithoutValidation(key, values.ToArray());
 
                 PersonalRuntime.Connection? personal = null;
-                PersonalRuntime? runtime = null;
+                Transport? handshake = null;
                 var handle = req.Headers["mcp-session-id"].ToString();
                 bool initializing = false;
                 Decision? decision = null;
@@ -141,29 +176,14 @@ internal static class DelegationEndpoint
                     if (token.StartsWith("mcp_pat_", StringComparison.OrdinalIgnoreCase))
                     {
                         Require(cfg.AcceptPat && req.Path == "/mcp", 401);
-                        Require(!req.Headers.ContainsKey("last-event-id") && req.Headers["mcp-session-id"].Count <= 1, 400);
-                        initializing = req.Method == "POST" && body.Text("method") == "initialize";
-                        Require(initializing ? !req.Headers.ContainsKey("mcp-session-id") : handle.Length != 0, 404);
-                        runtime = app.Services.GetRequiredService<PersonalRuntime>();
+                        var runtime = app.Services.GetRequiredService<PersonalRuntime>();
                         personal = await runtime.Connect(token, reservation, ct);
                         reservedSession = personal.Session.Id;
                         token = personal.Access;
                         user = personal.Login;
-                        if (!initializing)
-                        {
-                            var upstream = await runtime.Resolve(personal, handle, ct);
-                            if (req.Method == "DELETE")
-                            {
-                                Require(await runtime.Drop(personal, handle, ct), 404);
-                                res.StatusCode = 204;
-                                return;
-                            }
-                            message.Headers.Add("mcp-session-id", upstream);
-                        }
                     }
                     else
                     {
-                        Require(!handle.StartsWith(PersonalRuntime.Prefix, StringComparison.Ordinal), 404);
                         user = await auth.Inspect(token, ct, management: control);
                     }
                     if (cfg.Native)
@@ -201,6 +221,52 @@ internal static class DelegationEndpoint
                     directorySubject = accountId;
                     {
                         var store = app.Services.GetRequiredService<State>();
+                        Require(!req.Headers.ContainsKey("last-event-id") && req.Headers["mcp-session-id"].Count <= 1, 400);
+                        if (req.Method == "GET")
+                        {
+                            res.Headers.Allow = "POST, DELETE";
+                            res.StatusCode = 405;
+                            return;
+                        }
+                        const string prefix = Transport.Prefix;
+                        var protocol = req.Headers["mcp-protocol-version"];
+                        var method = req.Method == "POST" ? body.Need("method") : null;
+                        initializing = method == "initialize";
+                        Require(protocol.Count <= 1, 400);
+                        var transport = new Transport(store, cfg, user, session.Id, personal?.Verifier);
+                        if (initializing)
+                        {
+                            Require(!req.Headers.ContainsKey("mcp-session-id") && body.Text("jsonrpc") == "2.0" &&
+                                body.Field("id").ValueKind is JsonValueKind.Number or JsonValueKind.String &&
+                                body.Field("params").Text("protocolVersion") is "2025-06-18" or "2025-11-25", 400);
+                            Require(protocol.Count == 0 || protocol == body.Field("params").Text("protocolVersion"), 400);
+                            handshake = transport;
+                        }
+                        else
+                        {
+                            Require(handle.Length == prefix.Length + 64 && handle.StartsWith(prefix, StringComparison.Ordinal) &&
+                                handle.AsSpan(prefix.Length).IndexOfAnyExcept("0123456789abcdef") < 0, personal == null ? 400 : 404);
+                            var notify = method == "notifications/initialized";
+                            if (notify)
+                            {
+                                Require(body.Text("jsonrpc") == "2.0" && !body.TryGetProperty("id", out _) &&
+                                    body.EnumerateObject().All(p => p.Name is "jsonrpc" or "method" or "params") &&
+                                    body.Field("params").ValueKind is JsonValueKind.Object or JsonValueKind.Undefined &&
+                                    (!req.Headers.TryGetValue("mcp-method", out var mirror) || mirror == method) &&
+                                    !req.Headers.ContainsKey("mcp-name"), 400);
+                            }
+                            var operationName = notify ? "transport_initialize" :
+                                req.Method == "DELETE" ? "transport_drop" : "transport_get";
+                            var version = await transport.Apply(operationName, handle, protocol.FirstOrDefault(), ct)
+                                ?? throw new Rejected(404);
+                            Require(version is "2025-06-18" or "2025-11-25", 400);
+                            if (notify || req.Method == "DELETE")
+                            {
+                                res.StatusCode = notify ? 202 : 204;
+                                return;
+                            }
+                            if (protocol.Count == 0) message.Headers.Add("mcp-protocol-version", version);
+                        }
                         recheck = async (upstream, cancel) =>
                         {
                             // Native sessions have no background event feed. Check again before
@@ -214,47 +280,46 @@ internal static class DelegationEndpoint
                                     var live = await auth.InspectDelegated(token, user.Principal, cancel);
                                     Require(live.Has("offline_access") && (live.NativeData?.Actor ??
                                         (await auth.Account(data.Access, cancel)).Actor) == session.Actor);
-                                    if (!initializing) await runtime!.Resolve(personal, handle, cancel);
                                 }
                             }
                             Require(user.Exp > auth.Now && (await store.Get(user, cancel)).Id == session.Id);
+                            if (!initializing)
+                                // Never signal a retryable session miss after dispatch.
+                                Require(await transport.Apply("transport_check", handle, null, cancel) is "2025-06-18" or "2025-11-25");
                         };
                     }
-                    if (personal == null)
-                        foreach (var key in new[] { "mcp-session-id", "last-event-id" })
-                            if (req.Headers.TryGetValue(key, out var values)) message.Headers.TryAddWithoutValidation(key, values.ToArray());
-                    if (req.Method == "POST")
-                        decision = await service.Issue(req, message, body, user, token, session, data, accountId, reservation!.Value, ct);
+                    decision = await service.Issue(req, message, body, user, token, session, data, accountId, reservation!.Value, ct);
                     message.Headers.Authorization = new("Bearer", signer.Issue(user, decision, auth.Now));
                 }
                 using var timing = new Instrumentation.Timing(redeem ? "generic" : "gateway");
                 using var client = http.CreateClient("upstream");
                 using var response = await client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, ct);
-                if (!redeem && response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                if (!redeem && (response.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.NotFound ||
+                    response.Headers.Contains("mcp-session-id")))
                     throw new Rejected(502);
                 res.StatusCode = (int)response.StatusCode;
                 res.ContentType = response.Content.Headers.ContentType?.ToString();
-                foreach (var key in new[] { "mcp-session-id", "mcp-protocol-version", "www-authenticate", "retry-after", "cache-control" })
-                    if ((personal == null || key != "mcp-session-id") && key != "www-authenticate"
-                        && response.Headers.TryGetValues(key, out var v))
+                foreach (var key in new[] { "mcp-protocol-version", "retry-after", "cache-control" })
+                    if (response.Headers.TryGetValues(key, out var v))
                         res.Headers[key] = v.ToArray();
-                if (personal != null)
-                {
-                    res.Headers.CacheControl = "no-store";
-                    if (initializing && response.IsSuccessStatusCode)
-                    {
-                        Require(response.Headers.TryGetValues("mcp-session-id", out var ids), 502);
-                        res.Headers["mcp-session-id"] = await runtime!.Save(personal, ids!.Single(), ct);
-                    }
-                    else if (response.StatusCode == System.Net.HttpStatusCode.NotFound && !initializing)
-                        await runtime!.Drop(personal, handle, ct);
-                }
+                if (!redeem) res.Headers.CacheControl = "no-store";
                 async Task CheckVersion()
                 {
                     if (decision?.Epoch is not { } epoch) return;
                     var authz = app.Services.GetRequiredService<ReleaseAuthorization>();
                     var latest = await authz.CurrentStatus(directorySubject!, ct);
                     Require(latest.Epoch == epoch);
+                }
+                if (initializing && response.IsSuccessStatusCode)
+                {
+                    Require(response.StatusCode == System.Net.HttpStatusCode.OK, 502);
+                    var init = await CatalogResponse.Initialize(response.Content, body, ct);
+                    Require(!response.Headers.TryGetValues("mcp-protocol-version", out var versions) ||
+                        versions.SequenceEqual([init.Version]), 502);
+                    await recheck!(false, ct);
+                    await CheckVersion();
+                    await handshake!.CompleteHandshake(res, init.Version, init.Body, ct);
+                    return;
                 }
                 if (!redeem && body.Text("method") == "tools/list")
                 {

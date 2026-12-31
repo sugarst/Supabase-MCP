@@ -307,6 +307,9 @@ internal sealed partial class ColdStart
             resources.Add(resource);
         }
         Require(routes==1,"expected one gateway route");
+        Add("policy/v1","PodDisruptionBudget","gateway",new {
+            maxUnavailable=1,selector=new {matchLabels=new {app="gateway"}}
+        });
         var business=resources.Where(r=>r.Text("kind")=="Deployment").Select(r=>r.Obj("metadata").Text("name"))
             .Except(["delegation","gateway","generic"]).Order(StringComparer.Ordinal).ToArray();
         Require(!business.Intersect(Foundation.Concat(["auth","deny-unmatched","delegation-cleanup"])).Any(),

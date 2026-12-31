@@ -54,7 +54,7 @@ public sealed class LabTests
             items.Add(JsonSerializer.SerializeToNode(new
             {
                 kind = "Deployment", metadata = new { name },
-                spec = new { replicas = name == "delegation" ? 2 : 1, template = new { spec = new { containers } } }
+                spec = new { replicas = name is "delegation" or "gateway" ? 2 : 1, template = new { spec = new { containers } } }
             }));
         }
         return LabPlan.Build(profile, ns, images, items, Repository());

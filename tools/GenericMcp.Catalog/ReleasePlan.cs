@@ -143,7 +143,7 @@ internal static class ReleasePlan
             {
                 var business = spec!.AsObject().ContainsKey("contractSha256");
                 Fields(pod,"component uid ready templateSha256 " + (business ? "contractSha256 readinessSha256" :
-                    (name == "gateway" ? "routeSha256 " : "activePolicy activeProjection stagedVerifiers ") +
+                    (name == "gateway" ? "routeSha256 " : "stagedVerifiers ") + "activePolicy activeProjection " +
                     "stagedPolicy stagedProjection stagedRevision"));
                 Require(Guid.TryParseExact(pod.Text("uid"), "D", out var uid) && uid != Guid.Empty && ids.Add(uid) &&
                     pod["ready"]!.GetValue<bool>() && pod.Text("templateSha256") == spec.AsObject().Text("templateSha256"),
@@ -162,9 +162,9 @@ internal static class ReleasePlan
                     verifierSet ??= digest;
                     Require(digest == verifierSet, "inconsistent workload proof replicas");
                 }
-                Require((name == "gateway" ? pod.Text("routeSha256") == change.Text("routeSha256") :
+                Require((name != "gateway" || pod.Text("routeSha256") == change.Text("routeSha256")) &&
                     pod.Text("activePolicy") == change.Text("priorPolicy") &&
-                    pod.Text("activeProjection") == change.Text("priorProjection")) &&
+                    pod.Text("activeProjection") == change.Text("priorProjection") &&
                     pod.Text("stagedPolicy") == record.Text("policySha256") &&
                     pod.Text("stagedProjection") == record.Text("genericSha256") &&
                     pod.Number("stagedRevision") == record.Number("revision"), "inconsistent catalog acknowledgement");

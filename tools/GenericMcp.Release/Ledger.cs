@@ -340,7 +340,7 @@ internal sealed class Ledger : IDisposable
     private static JsonObject CatalogMap(JsonArray snapshot) => snapshot.OfType<JsonObject>().Single(o=>
         o.Text("kind")=="ConfigMap" && o.Obj("metadata").Text("name")=="catalog-live");
 
-    private static JsonArray CatalogPatch(JsonArray snapshot,JsonObject before,JsonObject after,JsonObject delivery)
+    internal static JsonArray CatalogPatch(JsonArray snapshot,JsonObject before,JsonObject after,JsonObject delivery)
     {
         var record=delivery.Obj("record");
         var previous=CatalogMap(snapshot);
@@ -364,12 +364,41 @@ internal sealed class Ledger : IDisposable
             Require(Observation.Platform(after,projected)==after.Text("platform") &&
                 JsonNode.DeepEquals(before["services"],after["services"]),"data release modifies unrelated resources");
         }
+        var staged=data.DeepClone().AsObject();
+        staged.Add("previous-delegation.json",previous.Obj("data").Text("delegation.json"));
+        staged.Add("previous-generic.json",previous.Obj("data").Text("generic.json"));
+        staged.Add("transition.json",new JsonObject {
+            ["previousPolicy"]=before.Text("active"), ["previousProjection"]=delivery.Obj("inPlace").Text("priorProjection"),
+            ["policy"]=after.Text("active"), ["projection"]=record.Text("genericSha256")
+        }.ToJsonString());
+        Require(staged.Sum(p=>System.Text.Encoding.UTF8.GetByteCount(p.Value!.GetValue<string>()))<=1048576,
+            "catalog transition exceeds ConfigMap capacity");
+        return ReplaceCatalog(previous,staged);
+    }
+
+    internal static JsonArray ReplaceCatalog(JsonObject previous,JsonObject data)
+    {
+        var meta=previous.Obj("metadata");
+        Require(!string.IsNullOrWhiteSpace(meta.Text("resourceVersion")),"missing catalog version");
         var patch=new JsonArray();
         foreach (var key in new[]{"namespace","name","uid","resourceVersion"})
             patch.Add(new JsonObject {["op"]="test",["path"]="/metadata/"+key,["value"]=meta.Text(key)});
         patch.Add(new JsonObject {["op"]="test",["path"]="/data",["value"]=previous["data"]!.DeepClone()});
         patch.Add(new JsonObject {["op"]="replace",["path"]="/data",["value"]=data.DeepClone()});
         return patch;
+    }
+
+    internal static JsonObject FinalCatalog(JsonObject plan,JsonObject live)
+    {
+        var staged=plan["catalogPatch"]![5]!["value"]!.AsObject();
+        Require(live.Obj("metadata").Text("uid")==plan["catalogPatch"]![2]!.Text("value") &&
+            JsonNode.DeepEquals(staged,live["data"]) &&
+            live.Obj("metadata").Text("resourceVersion")!=plan["catalogPatch"]![3]!.Text("value"),
+            "unverified catalog transition");
+        var final=staged.DeepClone().AsObject();
+        foreach (var key in new[]{"previous-delegation.json","previous-generic.json","transition.json"})
+            Require(final.Remove(key),"incomplete catalog transition");
+        return final;
     }
 
     private static JsonObject Target(JsonArray snapshot,string service) =>
@@ -439,10 +468,12 @@ internal sealed class Ledger : IDisposable
         var observed = request.Obj("observed");
         var snapshot = request["objects"]!.AsArray();
         // At preparation the volume already contains the candidate, but the DB head is still old.
-        if (action=="reconcile" && request["stage"]?.ToString()=="prepared" && observed.ContainsKey("runtime"))
+        if (action=="reconcile" && request["stage"]?.ToString() is "prepared" or "activated" && observed.ContainsKey("runtime"))
         {
             var pending=rows.Single(r=>r.Id==request.Text("id") && r.Pending && r.Service==null);
-            Observation.Live(pending.Plan.Obj("after"),snapshot);
+            var projected=snapshot.DeepClone().AsArray();
+            CatalogMap(projected)["data"]=FinalCatalog(pending.Plan,CatalogMap(snapshot));
+            Observation.Live(pending.Plan.Obj("after"),projected);
         }
         else Observation.Live(observed,snapshot);
         switch (action)
@@ -577,7 +608,13 @@ internal sealed class Ledger : IDisposable
                     if (stage=="confirmed")
                         Observation.CheckReplicas(plan.Obj("delivery"),snapshot,evidence);
                     Step(tx,row,stage,evidence);
-                    return Status(stage);
+                    var result=Status(stage);
+                    if (stage=="activated")
+                    {
+                        var live=CatalogMap(snapshot);
+                        result["finalizePatch"]=ReplaceCatalog(live,FinalCatalog(plan,live));
+                    }
+                    return result;
                 }
                 else
                 {

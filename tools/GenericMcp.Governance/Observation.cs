@@ -440,6 +440,28 @@ public static class Observation
             Require(c["env"] == null || !c.Items("env").Any(e => e.Text("name").Equals("Delegation__WorkloadKey", StringComparison.OrdinalIgnoreCase)),
                 "B15 unregistered business deployment");
         JsonObject Find(string name) => deployments.Single(o => o.Obj("metadata").Text("name") == name);
+        var gateway = Find("gateway").Obj("spec");
+        var rolling = gateway.Obj("strategy").Obj("rollingUpdate");
+        Require(gateway.Number("replicas") == 2 && rolling.Number("maxSurge") == 1 &&
+            rolling.Number("maxUnavailable") == 0 && Pod(gateway).Number("terminationGracePeriodSeconds") >= 50,
+            "gateway requires an approved fixed pair and bounded drain");
+        var service = objects.Single(o => o.Text("kind") == "Service" && o.Obj("metadata").Text("name") == "gateway").Obj("spec");
+        var port = service.Items("ports").Single();
+        Require((service["type"]?.ToString() ?? "ClusterIP") == "ClusterIP" &&
+            (service["sessionAffinity"]?.ToString() ?? "None") == "None" &&
+            !service.ContainsKey("externalIPs") && port.Number("port") == 8443 && port.Number("targetPort") == 8443 &&
+            JsonNode.DeepEquals(service["selector"], JsonNode.Parse("""{"app":"gateway"}""")),
+            "gateway must use only the internal mTLS service without session affinity");
+        var budgets = objects.Where(o => o.Text("kind") == "PodDisruptionBudget").ToArray();
+        if (serviceDomain != "__SERVICE_DOMAIN__" || budgets.Length != 0)
+        {
+            var budget = budgets.Single();
+            var spec = budget.Obj("spec");
+            Require(budget.Text("apiVersion") == "policy/v1" && budget.Obj("metadata").Text("name") == "gateway" &&
+                spec.Number("maxUnavailable") == 1 && !spec.ContainsKey("minAvailable") &&
+                JsonNode.DeepEquals(spec["selector"], JsonNode.Parse("""{"matchLabels":{"app":"gateway"}}""")),
+                "unexpected disruption budget");
+        }
         var shared = Find("generic").Obj("spec");
         var generic = App(shared,"generic");
         if (external)

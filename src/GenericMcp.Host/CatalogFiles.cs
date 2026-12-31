@@ -52,16 +52,16 @@ internal sealed class CatalogFiles<T>(string directory, Func<string, string, T> 
 {
     private readonly object sync = new();
     private CatalogVersion<T>? prepared;
+    private CatalogVersion<T>? previous;
+    private int requiredRevision;
+    private string? requiredPolicy, requiredProjection;
     private CatalogVersion<T>? active;
-    // A quiet router may stage the next revision before its first signed request.
-    // Keep the boot snapshot available for verification, never authorize it on readiness.
-    private CatalogVersion<T>? boot;
     private long refreshAt;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
-    private byte[] Read(string file)
+    private static byte[] Read(string root, string file)
     {
-        using var stream = new FileStream(Path.Combine(directory, file), FileMode.Open, FileAccess.Read,
+        using var stream = new FileStream(Path.Combine(root, file), FileMode.Open, FileAccess.Read,
             FileShare.Read | FileShare.Delete);
         if (stream.Length is < 2 or > 1048576) throw new InvalidDataException("Invalid catalog size.");
         var bytes = new byte[stream.Length];
@@ -70,34 +70,62 @@ internal sealed class CatalogFiles<T>(string directory, Func<string, string, T> 
         return bytes;
     }
 
+    private CatalogVersion<T> Load(string root, string prefix, CatalogVersion<T>? cached)
+    {
+        var policy = Read(root, prefix + "delegation.json");
+        var projection = Read(root, prefix + "generic.json");
+        var p = Convert.ToHexStringLower(SHA256.HashData(policy));
+        var g = Convert.ToHexStringLower(SHA256.HashData(projection));
+        if (cached is { } known && known.Policy == p && known.Projection == g)
+        {
+            if (verifiers != null && CatalogVerifiers.Digest(verifiers(known.Value)) != CatalogVerifiers.Digest(known.Verifiers!))
+                throw new InvalidDataException("Verifier set changed under the same revision.");
+            return known;
+        }
+        var options = new JsonDocumentOptions { AllowDuplicateProperties = false };
+        using var a = JsonDocument.Parse(policy, options);
+        using var b = JsonDocument.Parse(projection, options);
+        var revision = a.RootElement.GetProperty("revision").GetInt32();
+        var id = a.RootElement.GetProperty("releaseId").GetString();
+        if (revision <= 0 || string.IsNullOrEmpty(id) || id != b.RootElement.GetProperty("releaseId").GetString())
+            throw new InvalidDataException("Inconsistent catalog release.");
+        var value = parse(Utf8.GetString(policy), Utf8.GetString(projection));
+        var next = new CatalogVersion<T>(p, g, revision, value) { Verifiers = verifiers?.Invoke(value) };
+        if (active?.Policy == p && verifiers != null &&
+            CatalogVerifiers.Digest(active.Verifiers!) != CatalogVerifiers.Digest(next.Verifiers!))
+            throw new InvalidDataException("Active proofs cannot be replaced in place.");
+        validate?.Invoke(next);
+        return next;
+    }
+
     internal CatalogVersion<T> Prepare()
     {
         lock (sync)
         {
-            var policy = Read("delegation.json");
-            var projection = Read("generic.json");
-            var p = Convert.ToHexStringLower(SHA256.HashData(policy));
-            var g = Convert.ToHexStringLower(SHA256.HashData(projection));
-            if (prepared is { } known && known.Policy == p && known.Projection == g)
+            // Pin Kubernetes' atomic projection. A retired generation may disappear during a
+            // read. In that case fail this refresh rather than combining files across updates.
+            var volume = new DirectoryInfo(Path.Combine(directory, "..data"));
+            var root = volume.LinkTarget == null ? directory : volume.ResolveLinkTarget(true)!.FullName;
+            var next = Load(root, "", prepared);
+            CatalogVersion<T>? prior = null;
+            if (File.Exists(Path.Combine(root, "transition.json")) ||
+                File.Exists(Path.Combine(root, "previous-delegation.json")) ||
+                File.Exists(Path.Combine(root, "previous-generic.json")))
             {
-                if (verifiers != null && CatalogVerifiers.Digest(verifiers(known.Value)) != CatalogVerifiers.Digest(known.Verifiers!))
-                    throw new InvalidDataException("Verifier set changed under the same revision.");
-                return known;
+                prior = Load(root, "previous-", previous ?? active);
+                using var manifest = JsonDocument.Parse(Read(root, "transition.json"),
+                    new JsonDocumentOptions { AllowDuplicateProperties = false });
+                var pair = manifest.RootElement;
+                if (prior.Revision >= next.Revision ||
+                    pair.GetProperty("previousPolicy").GetString() != prior.Policy ||
+                    pair.GetProperty("previousProjection").GetString() != prior.Projection ||
+                    pair.GetProperty("policy").GetString() != next.Policy ||
+                    pair.GetProperty("projection").GetString() != next.Projection)
+                    throw new InvalidDataException("Inconsistent catalog transition.");
             }
-            var options = new JsonDocumentOptions { AllowDuplicateProperties = false };
-            using var a = JsonDocument.Parse(policy, options);
-            using var b = JsonDocument.Parse(projection, options);
-            var revision = a.RootElement.GetProperty("revision").GetInt32();
-            var id = a.RootElement.GetProperty("releaseId").GetString();
-            if (revision <= 0 || string.IsNullOrEmpty(id) || id != b.RootElement.GetProperty("releaseId").GetString())
-                throw new InvalidDataException("Inconsistent catalog release.");
-            var value = parse(Utf8.GetString(policy), Utf8.GetString(projection));
-            var next = new CatalogVersion<T>(p, g, revision, value) { Verifiers = verifiers?.Invoke(value) };
-            if (active?.Policy == p && verifiers != null &&
-                CatalogVerifiers.Digest(active.Verifiers!) != CatalogVerifiers.Digest(next.Verifiers!))
-                throw new InvalidDataException("Active proofs cannot be replaced in place.");
-            validate?.Invoke(next);
-            return prepared = next;
+            previous = prior;
+            prepared = next;
+            return next;
         }
     }
 
@@ -117,18 +145,46 @@ internal sealed class CatalogFiles<T>(string directory, Func<string, string, T> 
         }
     }
 
+    // Only the Gateway uses a signed request as evidence that propagation is behind.
+    internal void RequireRevision(int revision, string policy, string projection)
+    {
+        lock (sync)
+        {
+            if (revision <= requiredRevision) return;
+            // A signed request may reach an idle replica before its next polling tick.
+            // Refresh once on a newer head, never retry an already dispatched request.
+            if (prepared == null || prepared.Revision < revision) refreshAt = 0;
+            requiredRevision = revision;
+            requiredPolicy = policy;
+            requiredProjection = projection;
+        }
+    }
+
+    private bool MatchesHead(CatalogVersion<T> version) =>
+        version.Revision > requiredRevision || version.Revision == requiredRevision &&
+        version.Policy == requiredPolicy && version.Projection == requiredProjection;
+
     internal void ReportStaged(IHeaderDictionary headers)
     {
-        if (Candidate() is not { } next)
-        {
-            if (Volatile.Read(ref active) != null) return;
-            throw new InvalidDataException("No prepared directory.");
-        }
         lock (sync)
-            if (active == null) boot ??= next;
-        headers["X-Catalog-Staged-Policy"] = next.Policy;
-        headers["X-Catalog-Staged-Projection"] = next.Projection;
-        headers["X-Catalog-Staged-Revision"] = next.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        {
+            var next = Candidate();
+            // A verified active version may keep serving after a bad refresh, but cannot
+            // acknowledge a candidate. A signed request for a missing newer head fences it.
+            var serving = next == null ? active : previous ?? next;
+            // A staged future version cannot prove we can serve the signed head.
+            // During a transition only the exact prior or the exact activated pair qualifies.
+            if (next != null && previous != null && requiredRevision != 0)
+            {
+                serving = requiredRevision == next.Revision ? next : previous;
+                if (serving.Revision != requiredRevision)
+                    throw new InvalidDataException("Missing signed catalog during transition.");
+            }
+            if (serving == null || !MatchesHead(serving) ||
+                active != null && (next ?? serving).Revision < active.Revision)
+                throw new InvalidDataException("No prepared directory.");
+            Report(headers, active != null && active.Revision > serving.Revision ? active : serving);
+        }
     }
 
     private CatalogVersion<T>? Candidate()
@@ -150,8 +206,12 @@ internal sealed class CatalogFiles<T>(string directory, Func<string, string, T> 
     internal async Task<CatalogVersion<T>> ResolveAsync(
         Func<CatalogVersion<T>, CancellationToken, Task<bool>> approved, CancellationToken ct)
     {
-        var candidate = Candidate();
-        var initial = Volatile.Read(ref boot);
+        CatalogVersion<T>? candidate, initial;
+        lock (sync)
+        {
+            candidate = Candidate();
+            initial = previous;
+        }
         if (candidate == null || !await approved(candidate, ct))
         {
             if (initial != null && initial != candidate && await approved(initial, ct))
@@ -160,20 +220,21 @@ internal sealed class CatalogFiles<T>(string directory, Func<string, string, T> 
             {
                 var prior = Volatile.Read(ref active);
                 if (prior != null && prior != candidate && await approved(prior, ct) &&
-                    ReferenceEquals(prior, Volatile.Read(ref active))) return prior;
-                throw new InvalidOperationException("No verified active catalog.");
+                    ReferenceEquals(prior, Volatile.Read(ref active))) candidate = prior;
+                else throw new InvalidOperationException("No verified active catalog.");
             }
         }
         lock (sync)
         {
-            if (active != null && (candidate.Revision < active.Revision ||
+            if (!MatchesHead(candidate) ||
+                requiredRevision != 0 && prepared != null && previous == null && candidate.Revision < prepared.Revision ||
+                active != null && (candidate.Revision < active.Revision ||
                 candidate.Revision == active.Revision &&
                 (active.Projection != candidate.Projection || active.Policy != candidate.Policy ||
                  verifiers != null && !ReferenceEquals(active, candidate) &&
                  CatalogVerifiers.Digest(active.Verifiers!) != CatalogVerifiers.Digest(candidate.Verifiers!))))
                 throw new InvalidOperationException("Stale catalog.");
             active = candidate;
-            boot = null;
         }
         return candidate;
     }

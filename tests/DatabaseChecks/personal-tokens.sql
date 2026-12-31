@@ -27,6 +27,7 @@ declare
     q jsonb := p||jsonb_build_object('pat',tk,'id',sid,'login','pat:'||tk::text,
         'verifier',repeat('1',64),'kcGeneration',0,'sbGeneration',0,'digest','pending-pat','generation',0);
     r jsonb := q||jsonb_build_object('lease',gen_random_uuid(),'provider','keycloak');
+    link jsonb := jsonb_build_object('handle',repeat('a',64),'binding',repeat('b',64),'version','2025-11-25');
     hold jsonb := p||jsonb_build_object('reservation',gen_random_uuid(),'generation',0,'lease',gen_random_uuid());
     issue jsonb := p||jsonb_build_object('pat',tk,'name','read','rights',rights,'days',1,
         'request',gen_random_uuid(),'keyId',repeat('2',64),'verifier',repeat('1',64));
@@ -50,6 +51,31 @@ begin
         mcp_identity.apply_guarded('pat_read',q||'{"patEnvironment":"other"}') is null,'snapshot mismatch');
     q := q||jsonb_build_object('reservation',gen_random_uuid());
     perform verify(mcp_identity.apply_guarded('pat_open',q)->>'id'=sid::text,'open');
+    perform verify(mcp_identity.apply_guarded('transport_open',p||link)='"2025-11-25"','ordinary transport');
+    perform verify(mcp_identity.apply_guarded('transport_get',p||link)='"invalid"','not initialized');
+    perform verify(mcp_identity.apply_guarded('transport_initialize',p||link||'{"version":"2025-06-18"}')='"invalid"','protocol mismatch');
+    perform verify(mcp_identity.apply_guarded('transport_initialize',p||link)='"2025-11-25"','initialize');
+    perform verify(mcp_identity.apply_guarded('transport_get',p||link)='"2025-11-25"','ordinary request');
+    perform verify(mcp_identity.apply_guarded('transport_get',q||link) is null,'no cross-login lookup');
+    perform verify(mcp_identity.apply_guarded('transport_drop',p||link)='"2025-11-25"','close only transport');
+    perform verify(mcp_identity.apply_guarded('transport_get',p||link) is null,'closed');
+    for i in 1..16 loop
+        perform verify(mcp_identity.apply_guarded('transport_open',p||link||jsonb_build_object('handle',lpad(i::text,64,'0')))
+            ='"2025-11-25"','bounded parallel sessions');
+    end loop;
+    perform verify(mcp_identity.apply_guarded('transport_open',p||link)='"limit"','no seventeenth handle');
+    reset role;
+    update mcp_identity.transport_links set idle_until=clock_timestamp()-interval '1 second' where session_id=desktop;
+    set local role mcp_delegation_runtime;
+    perform verify(mcp_identity.apply_guarded('transport_initialize',p||link||jsonb_build_object('handle',lpad('1',64,'0')))
+        is null,'idle handle cannot be revived');
+    perform verify(mcp_identity.apply_guarded('transport_open',p||link)='"2025-11-25"','expired slots reclaimed');
+    perform verify(mcp_identity.apply_guarded('transport_drop',p||link)='"2025-11-25"','release desktop slot');
+    perform verify(mcp_identity.apply_guarded('transport_open',q||link)='"2025-11-25"','PAT transport');
+    perform verify(mcp_identity.apply_guarded('transport_initialize',q||link)='"2025-11-25"','PAT initialized');
+    perform verify(mcp_identity.apply_guarded('transport_check',q||link||'{"binding":"other"}') is null,'context mismatch');
+    perform verify(mcp_identity.apply_guarded('transport_get',q||link||'{"verifier":"bad"}') is null,'wrong verifier');
+    perform verify(mcp_identity.apply_guarded('transport_get',q||link)='"2025-11-25"','PAT request');
     perform verify(to_regprocedure('mcp_identity.apply(text,jsonb)') is null and
         mcp_identity.apply_guarded('authorized_session',q-'pat') is null,'no legacy sessions');
     if current_setting('m2.governed')::boolean then
@@ -72,6 +98,11 @@ begin
         mcp_identity.apply_guarded('consume',q) is null,'old generation and ticket denied');
     perform verify(mcp_identity.apply_guarded('pat_read',q) @>
         '{"kcGeneration":1,"sbGeneration":0,"supabase":"current.separate"}','other provider unchanged');
+    perform verify(mcp_identity.apply_guarded('transport_check',q||link) is null,'refresh requires revalidation');
+    perform verify(mcp_identity.apply_guarded('pat_read',q)->>'sessionId'=sid::text,'same parent after refresh');
+    perform verify(mcp_identity.apply_guarded('pat_open',(q-'reservation')||'{"kcGeneration":1}')->>'generation'='1',
+        'rebind refreshed credentials');
+    perform verify(mcp_identity.apply_guarded('transport_get',q||link)='"2025-11-25"','PAT transport survives refresh');
     r := r||'{"provider":"supabase"}';
     perform verify(mcp_identity.apply_guarded('pat_claim',r)='true','second provider');
     perform verify(mcp_identity.apply_guarded('pat_abort',r)='false','lost response');
@@ -114,6 +145,7 @@ begin
 end $$;
 reset role;
 select verify(not exists(select from mcp_identity.personal_tokens) and
+    not exists(select from mcp_identity.transport_links) and
     not exists(select from mcp_identity.personal_refresh) and
     exists(select from mcp_identity.personal_events where action='pat_abort_supabase'),'cleanup retains audit');
 rollback;

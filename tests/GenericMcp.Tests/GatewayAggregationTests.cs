@@ -84,8 +84,10 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         }
     }
 
-    [Fact]
-    public async Task GatewayAdmitsAndRetiresIndependentBackendsInOneSession()
+    [Theory]
+    [InlineData("2025-06-18")]
+    [InlineData("2025-11-25")]
+    public async Task GatewayAdmitsAndRetiresIndependentBackendsAcrossReplicas(string protocolVersion)
     {
         var ct = TestContext.Current.CancellationToken;
         using var rsa = RSA.Create(3072);
@@ -98,20 +100,30 @@ public sealed partial class ReadOnlyHttpIntegrationTests
         var dir = Directory.CreateTempSubdirectory();
         try
         {
-            var gateway = new Aggregation(dir.FullName, trust);
-            var builder = WebApplication.CreateBuilder();
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
-            Aggregation.Register(builder.Services);
             using var backend = new BusinessTransport();
-            builder.Services.AddHttpClient("mcp-backend").ConfigurePrimaryHttpMessageHandler(() => backend);
-            await using var app = builder.Build();
-            gateway.Map(app);
-            await app.StartAsync(ct);
-            using var http = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
-            http.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/event-stream");
-            http.DefaultRequestHeaders.Add("X-iris-Token", "Bearer iris");
-            http.DefaultRequestHeaders.Add("X-orchid-Token", "Bearer orchid");
-            http.DefaultRequestHeaders.Add("X-Generic-Grant", "only-for-generic");
+            async Task<WebApplication> Replica()
+            {
+                var builder = WebApplication.CreateBuilder();
+                builder.WebHost.UseUrls("http://127.0.0.1:0");
+                Aggregation.Register(builder.Services);
+                builder.Services.AddHttpClient("mcp-backend").ConfigurePrimaryHttpMessageHandler(() => backend);
+                var app = builder.Build();
+                new Aggregation(dir.FullName, trust).Map(app);
+                await app.StartAsync(ct);
+                return app;
+            }
+            static HttpClient Client(WebApplication app)
+            {
+                var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+                client.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/event-stream");
+                client.DefaultRequestHeaders.Add("X-iris-Token", "Bearer iris");
+                client.DefaultRequestHeaders.Add("X-orchid-Token", "Bearer orchid");
+                client.DefaultRequestHeaders.Add("X-Generic-Grant", "only-for-generic");
+                return client;
+            }
+            await using var first = await Replica();
+            using var a = Client(first);
+            var http = a;
             async Task<string> Stage(int revision, params string[] services)
             {
                 var rules = services.Select(service => new { service, tool = service + "__check_stock",
@@ -150,21 +162,39 @@ public sealed partial class ReadOnlyHttpIntegrationTests
                     .Select(t => t.GetProperty("name").GetString()!).ToArray();
             }
             http.DefaultRequestHeaders.Authorization = new("Bearer", await Stage(1));
-            // Ready but idle. A new volume arrives before the first client connects.
-            var single = await Stage(2, "iris");
-            using var init = await RequestAsync(http, "initialize", ct, new { protocolVersion = "2025-11-25",
+            using var init = await RequestAsync(http, "initialize", ct, new { protocolVersion,
                 clientInfo = new { name = "fixture", version = "1" }, capabilities = new { } });
-            init.EnsureSuccessStatusCode();
-            http.DefaultRequestHeaders.Add("mcp-session-id", init.Headers.GetValues("mcp-session-id").Single());
-            http.DefaultRequestHeaders.Add("mcp-protocol-version","2025-11-25");
-            using var initialized = await http.PostAsJsonAsync("mcp", new { jsonrpc = "2.0", method = "notifications/initialized" }, ct);
-            initialized.EnsureSuccessStatusCode();
+            using var negotiated = await ParseAsync(init, ct);
+            Assert.Equal(protocolVersion, negotiated.RootElement.GetProperty("result").GetProperty("protocolVersion").GetString());
+            Assert.False(init.Headers.Contains("mcp-session-id"));
+            a.DefaultRequestHeaders.Add("mcp-protocol-version", protocolVersion);
+            await using var second = await Replica();
+            using var b = Client(second);
+            b.DefaultRequestHeaders.Add("mcp-protocol-version", protocolVersion);
+            b.DefaultRequestHeaders.Authorization = a.DefaultRequestHeaders.Authorization;
+            http = b;
             Assert.Empty(await List());
+            b.DefaultRequestHeaders.Add("mcp-session-id", "external");
+            using (var bad = await RequestAsync(b, "tools/list", ct))
+                Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+            b.DefaultRequestHeaders.Remove("mcp-session-id");
+            http = a;
+            var single = await Stage(2, "iris");
             http.DefaultRequestHeaders.Authorization = new("Bearer", single);
             Assert.Equal(["iris__check_stock"], await List());
             using (var early = await RequestAsync(http, "tools/call", ct, new { name = "orchid__check_stock", arguments = new { } }))
             using (var refusal = await ParseAsync(early, ct))
                 Assert.True(IsError(refusal.RootElement));
+            using (var viaFirst = await RequestAsync(a, "tools/call", ct,
+                new { name = "iris__check_stock", arguments = new { } }))
+            using (var response = await ParseAsync(viaFirst, ct))
+                Assert.Contains("iris", response.RootElement.GetRawText());
+            Assert.Equal(1, backend.Calls);
+            backend.Calls = 0;
+            b.DefaultRequestHeaders.Authorization = a.DefaultRequestHeaders.Authorization;
+            http = b;
+            Assert.Equal(["iris__check_stock"], await List());
+            await first.StopAsync(ct);
             var both = await Stage(3, "iris", "orchid");
             http.DefaultRequestHeaders.Authorization = new("Bearer", both);
             Assert.Equal(["iris__check_stock","orchid__check_stock"], await List());

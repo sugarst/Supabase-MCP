@@ -8,12 +8,105 @@ namespace GenericMcp.Delegation.Tests;
 
 public sealed partial class HttpContractTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ExternalTransportSurvivesReplicaSwitchAndClosesLocally(bool native)
+    {
+        await using var a = await Start(native: native);
+        if (!native) await Post(a, "/link", LinkBody, 204);
+        await using var b = await Start(previous: a, native: native);
+        using var init = await a.SendMcp(Init, null);
+        init.EnsureSuccessStatusCode();
+        var handle = init.Headers.GetValues("mcp-session-id").Single();
+        var ping = new { jsonrpc = "2.0", id = 4, method = "ping" };
+        var notify = new { jsonrpc = "2.0", method = "notifications/initialized" };
+        using var missing = await b.SendMcp(ping, null);
+        Assert.Equal(400, (int)missing.StatusCode);
+        using var early = await b.SendMcp(ping, handle);
+        Assert.Equal(400, (int)early.StatusCode);
+        using var bad = await b.SendMcp(notify, handle, "2025-06-18");
+        Assert.Equal(400, (int)bad.StatusCode);
+        using var ready = await b.SendMcp(notify, handle);
+        Assert.Equal(202, (int)ready.StatusCode);
+        Assert.Equal(0, b.Forwarded);
+        using var reply = await b.SendMcp(ping, handle);
+        reply.EnsureSuccessStatusCode();
+        Assert.False(reply.Headers.Contains("mcp-session-id"));
+        using var get = await b.Client.GetAsync("/mcp", Ct);
+        Assert.Equal(405, (int)get.StatusCode);
+        a.Client.DefaultRequestHeaders.Add("mcp-session-id", handle);
+        using var closed = await a.Client.DeleteAsync("/mcp", Ct);
+        Assert.Equal(204, (int)closed.StatusCode);
+        using var stale = await b.SendMcp(ping, handle);
+        Assert.Equal(404, (int)stale.StatusCode);
+        Assert.Equal(1, b.Forwarded);
+    }
+
+    [Fact]
+    public async Task TransportHandlesAreIndependentAndUpstreamMissCannotTriggerReplay()
+    {
+        await using var f = await Start();
+        await Post(f, "/link", LinkBody, 204);
+        f.GatewayContent = () => new StringContent(InitResult, Encoding.UTF8, "application/json");
+        using var first = await f.SendMcp(Init, null);
+        using var second = await f.SendMcp(Init, null);
+        var a = first.Headers.GetValues("mcp-session-id").Single();
+        var b = second.Headers.GetValues("mcp-session-id").Single();
+        Assert.NotEqual(a, b);
+        using var end = new HttpRequestMessage(HttpMethod.Delete, "/mcp");
+        end.Headers.Add("mcp-session-id", a);
+        using var closed = await f.Client.SendAsync(end, Ct);
+        Assert.Equal(204, (int)closed.StatusCode);
+        var notify = new { jsonrpc = "2.0", method = "notifications/initialized" };
+        using var denied = await f.SendMcp(notify, a);
+        Assert.Equal(404, (int)denied.StatusCode);
+        using var ready = await f.SendMcp(notify, b);
+        Assert.Equal(202, (int)ready.StatusCode);
+        f.GatewayStatus = System.Net.HttpStatusCode.NotFound;
+        using var miss = await f.SendMcp(new { jsonrpc = "2.0", id = 4, method = "ping" }, b);
+        Assert.Equal(502, (int)miss.StatusCode);
+        f.Client.DefaultRequestHeaders.Add("last-event-id", "not-supported");
+        using var resume = await f.SendMcp(notify, b);
+        Assert.Equal(400, (int)resume.StatusCode);
+        Assert.Equal(3, f.Forwarded);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"jsonrpc":"2.0","id":1,"error":{"code":-32600}}""")]
+    [InlineData("""{"jsonrpc":"2.0","id":2,"result":{"protocolVersion":"2025-11-25"}}""")]
+    public async Task InvalidHandshakeCannotOpenTransport(string json)
+    {
+        await using var f = await Start();
+        await Post(f, "/link", LinkBody, 204);
+        f.GatewayContent = () => new StringContent(json, Encoding.UTF8, "application/json");
+        using var response = await f.SendMcp(Init, null);
+        Assert.Equal(502, (int)response.StatusCode);
+        Assert.False(response.Headers.Contains("mcp-session-id"));
+    }
+
     private static object Call(string name, object arguments) =>
         new { jsonrpc = "2.0", id = 2, method = "tools/call", @params = new { name, arguments } };
 
+    [Theory]
+    [InlineData(202, "2025-11-25")]
+    [InlineData(200, "2025-06-18")]
+    public async Task InconsistentUpstreamCannotIssueHandle(int status, string protocol)
+    {
+        await using var f = await Start();
+        await Post(f, "/link", LinkBody, 204);
+        f.GatewayProtocol = protocol;
+        f.GatewayStatus = (System.Net.HttpStatusCode)status;
+        using var response = await f.SendMcp(Init, null);
+        Assert.Equal(502, (int)response.StatusCode);
+        Assert.False(response.Headers.Contains("mcp-session-id"));
+    }
+
     private static async Task Post(HttpFixture f, string path, object body, int expected)
     {
-        using var response = await f.Client.PostAsJsonAsync(path, body, Ct);
+        using var response = path == "/mcp" && body != Init ? await f.SendMcp(body, ExistingHandle)
+            : await f.Client.PostAsJsonAsync(path, body, Ct);
         Assert.Equal(expected, (int)response.StatusCode);
     }
 
@@ -114,6 +207,7 @@ public sealed partial class HttpContractTests
                     "oversize" => new { pad = new string('a', 65536) },
                     _ => c.Text("tool") is string tool ? Call(tool, new { }) : Init
                 };
+                if (c.Text("tool") != null) req.Headers.Add("mcp-session-id", ExistingHandle);
                 req.Content = new StringContent(c.Text("raw") ?? JsonSerializer.Serialize(body), Encoding.UTF8,
                     c.Text("type") ?? "application/json");
             }
@@ -121,9 +215,9 @@ public sealed partial class HttpContractTests
             Assert.True((int)response.StatusCode == c.Field("status").GetInt32(), $"{c} got {response.StatusCode}");
             if (c.Text("body") != "stream") continue;
             Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
-            Assert.Equal("session", response.Headers.GetValues("mcp-session-id").Single());
+            Assert.StartsWith("mcp_s1_", response.Headers.GetValues("mcp-session-id").Single());
             Assert.False(response.Headers.Contains("X-Internal"));
-            Assert.Equal("data: {\"result\":{}}\n\n", await response.Content.ReadAsStringAsync(Ct));
+            Assert.Equal("data: " + InitResult + "\n\n", await response.Content.ReadAsStringAsync(Ct));
         }
     }
 
@@ -249,6 +343,9 @@ public sealed partial class HttpContractTests
         Assert.Equal(0, f.Forwarded);
         headers.Remove("mcp-name");
         headers.Add("mcp-name", name);
+        await Post(f, "/mcp", Write(name), 400);
+        headers.Remove("mcp-protocol-version");
+        headers.Add("mcp-protocol-version", "2025-11-25");
         await Post(f, "/mcp", Write(name), 403);
         Assert.Equal(0, f.Forwarded);
     }

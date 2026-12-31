@@ -161,7 +161,7 @@ internal sealed class LabSimulation(string sourceRoot=".") : ILabTarget
                     int count=resources.TryGetValue("Deployment/"+app,out var deployment)?deployment.Obj("spec").Number("replicas"):1;
                     if (deployment!=null)
                     {
-                        Require(count==(app=="delegation"?2:1),"wrong replica count");
+                        Require(count==(app is "delegation" or "gateway"?2:1),"wrong replica count");
                         foreach (var container in deployment.Obj("spec").Obj("template").Obj("spec").Items("containers"))
                         {
                             var key=container.Text("name");

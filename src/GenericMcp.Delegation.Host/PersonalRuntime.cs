@@ -7,7 +7,7 @@ internal sealed class PersonalRuntime(Settings cfg, PersonalKeys keys, State sta
     Vault vault, PersonalAuthorizations storage)
 {
     private sealed record Snapshot(Guid Authorization, string Actor, TokenRight[] Rights, long Until,
-        long Expires, string? Keycloak, string Supabase, long KcGeneration, long SbGeneration, bool Busy);
+        long Expires, string? Keycloak, string Supabase, long KcGeneration, long SbGeneration, bool Busy, Guid? SessionId);
 
     internal sealed record Connection(Login Login, Session Session, Credentials Data, string AccountId,
         string Access, string Verifier)
@@ -105,11 +105,11 @@ internal sealed class PersonalRuntime(Settings cfg, PersonalKeys keys, State sta
                 throw new Rejected();
             }
             user = user with {LoginKey = login, Pat = pat, Rights = row.Rights, Exp = Math.Min(user.Exp, row.Expires)};
-            var id = Guid.NewGuid();
+            var id = row.SessionId ?? Guid.NewGuid();
             var data = sb with {Refresh = null};
             var session = await state.Execute<Session>("pat_open", new {pat, login, proof.Principal, proof.Verifier,
                 cfg.Resource, cfg.PatEnvironment, policy = cfg.ActiveDigest, row.KcGeneration, row.SbGeneration,
-                id, reservation, @sealed = vault.Seal("data/" + id, data)}, ct);
+                id, existingSession = row.SessionId, reservation, @sealed = vault.Seal("data/" + id, data)}, ct);
             if (session != null)
             {
                 Require(session.Actor == row.Actor && user.Exp > identity.Now);
@@ -119,34 +119,4 @@ internal sealed class PersonalRuntime(Settings cfg, PersonalKeys keys, State sta
         }
         throw new Rejected(503);
     }
-
-    internal const string Prefix = "mcp_s1_";
-
-    private string Binding(Connection c, string handle) =>
-        Vault.Key("transport/v1", cfg.PatEnvironment, cfg.Resource, c.Login.Principal, c.Login.LoginKey, handle);
-
-    internal async Task<string> Save(Connection c, string upstream, CancellationToken ct)
-    {
-        Require(upstream.Length is > 0 and <= 8192 && !upstream.Any(char.IsControl), 502);
-        var value = Prefix + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
-        var handle = Vault.Hash(value);
-        await state.Check("pat_link", new { c.Login.Pat, c.Login.Principal, login = c.Login.LoginKey, c.Verifier,
-            cfg.PatEnvironment, cfg.Resource, policy = cfg.ActiveDigest, c.Session.Id, handle,
-            @sealed = vault.Seal(Binding(c,handle), upstream) }, ct);
-        return value;
-    }
-
-    internal async Task<string> Resolve(Connection c, string value, CancellationToken ct)
-    {
-        Require(value.Length == Prefix.Length + 64 && value.StartsWith(Prefix, StringComparison.Ordinal), 404);
-        var handle = Vault.Hash(value);
-        var sealedId = await state.Execute<string>("pat_transport", new { c.Login.Pat, c.Login.Principal,
-            login = c.Login.LoginKey, c.Verifier, cfg.PatEnvironment, cfg.Resource, policy = cfg.ActiveDigest,
-            handle }, ct) ?? throw new Rejected(404);
-        return vault.Open<string>(Binding(c,handle), sealedId);
-    }
-
-    internal Task<bool> Drop(Connection c, string value, CancellationToken ct) =>
-        state.Try("pat_drop", new { c.Login.Pat, c.Login.Principal, login = c.Login.LoginKey, c.Verifier,
-            cfg.PatEnvironment, cfg.Resource, policy = cfg.ActiveDigest, handle = Vault.Hash(value) }, ct);
 }

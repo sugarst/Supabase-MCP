@@ -57,7 +57,7 @@ public sealed partial class HttpContractTests
         {
             jsonrpc = "2.0", id = 9, result = new { tools = registered.Select(name => new { name }) }
         }), Encoding.UTF8, "application/json");
-        using var response = await f.Client.PostAsJsonAsync("/mcp", ListRequest, Ct);
+        using var response = await f.SendMcp(ListRequest, ExistingHandle);
         response.EnsureSuccessStatusCode();
         var directory = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
         var names = directory.Field("result").Field("tools").EnumerateArray().Select(t => t.Need("name")).Order().ToArray();

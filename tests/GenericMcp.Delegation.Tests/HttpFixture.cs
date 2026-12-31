@@ -40,7 +40,17 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     internal static CancellationToken Ct => TestContext.Current.CancellationToken;
     internal sealed record Proof(string email, string password);
     internal static readonly Proof LinkBody = new("alice@example.invalid", Key());
-    internal static readonly object Init = new { jsonrpc = "2.0", id = 1, method = "initialize" };
+    internal static readonly object Init = new { jsonrpc = "2.0", id = 1, method = "initialize",
+        @params = new { protocolVersion = "2025-11-25", capabilities = new { }, clientInfo = new { name = "test", version = "1" } } };
+    internal static readonly string ExistingHandle = "mcp_s1_" + new string('a', 64);
+    internal const string InitResult = """{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-11-25","capabilities":{},"serverInfo":{"name":"gateway","version":"1"}}}""";
+    internal Task<HttpResponseMessage> SendMcp(object body, string? handle, string? version = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, "/mcp") { Content = System.Net.Http.Json.JsonContent.Create(body) };
+        if (handle != null) request.Headers.Add("mcp-session-id", handle);
+        if (version != null) request.Headers.Add("mcp-protocol-version", version);
+        return Client.SendAsync(request, Ct);
+    }
     internal readonly string Subject = Guid.NewGuid().ToString();
     internal string Tenant = "north";
     internal string Sid = "login";
@@ -99,6 +109,8 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
     internal Func<CapabilityQuery, CapabilityResponse> Capability = q => new(q.ReleaseId, q.Tools, q.Resources);
     internal List<CapabilityQuery> Queries { get; } = [];
     internal Func<HttpContent>? GatewayContent;
+    internal string? GatewayProtocol;
+    internal HttpStatusCode GatewayStatus = HttpStatusCode.OK;
     internal CapabilityQuery? LastContext { get; private set; }
     internal bool Exchanged { get; private set; }
 
@@ -165,7 +177,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
         config["CATALOG_APPROVED_SHA256"] = config["CATALOG_SHA256"] = Vault.Hash(File.ReadAllText(policy ?? ReleaseFile));
         if (native)
         {
-            Sid = Guid.NewGuid().ToString();
+            Sid = previous?.Sid ?? Guid.NewGuid().ToString();
             foreach (var name in new[] { "ISSUER","AUTH_MODE","WEB_CLIENT","EXCHANGE_CLIENT",
                 "EXCHANGE_SECRET","EVENTS_CLIENT","EVENTS_SECRET" }) config[name] = null;
             config["PORTAL_ENABLED"] = config["PAT_ISSUANCE_ENABLED"] = config["PAT_ACCEPT_ENABLED"] = "true";
@@ -288,6 +300,8 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                 return Json(Capability(query));
             case Gateway:
                 Assert.Equal(3, req.Headers.Authorization!.Parameter!.Split('.').Length);
+                Assert.False(req.Headers.Contains("mcp-session-id"));
+                Assert.False(req.Headers.Contains("last-event-id"));
                 Exchanged = req.Headers.Contains("X-Order-Token");
                 Assert.False(req.Headers.Contains("X-Mcp-Context"));
                 Interlocked.Increment(ref Forwarded);
@@ -301,11 +315,12 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                     Reference = Vault.Hash(payload.Need("jti"));
                 }
                 if (OnForward != null) await OnForward(ct);
-                var response = new HttpResponseMessage(HttpStatusCode.OK)
+                var init = JsonSerializer.Deserialize<JsonElement>(await req.Content!.ReadAsStringAsync(ct)).Text("method") == "initialize";
+                var response = new HttpResponseMessage(GatewayStatus)
                 {
-                    Content = GatewayContent?.Invoke() ?? new StringContent("data: {\"result\":{}}\n\n", Encoding.UTF8, "text/event-stream")
+                    Content = GatewayContent?.Invoke() ?? new StringContent("data: " + (init ? InitResult : """{"result":{}}""") + "\n\n", Encoding.UTF8, "text/event-stream")
                 };
-                response.Headers.Add("mcp-session-id", "session");
+                if (GatewayProtocol != null) response.Headers.Add("mcp-protocol-version", GatewayProtocol);
                 response.Headers.Add("X-Internal", "private");
                 return response;
             default: throw new InvalidOperationException("Unexpected upstream request");
@@ -344,6 +359,7 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
         internal bool NativeConsent;
         private readonly Dictionary<string,string> pending = [];
         internal long GrantUntil;
+        private readonly Dictionary<string,(Guid Id, string Binding, bool Ready)> transports = [];
         private readonly Dictionary<string, Session> sessions = [];
         private string? owner;
         private readonly Dictionary<Guid, Guid> leases = [];
@@ -382,6 +398,24 @@ internal sealed class HttpFixture : HttpMessageHandler, IHttpClientFactory, IAsy
                     case "native_ready": result = op != FailedCheck; break;
                     case "native_session": result = SessionActive ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() : null; break;
                     case "observe": result = 0L; break;
+                    case "transport_open": case "transport_initialize": case "transport_drop":
+                    case "transport_get": case "transport_check":
+                        result = null;
+                        if (current == null || current.Id != data.Field("id").GetGuid()) break;
+                        var handle = data.Need("handle");
+                        var binding = data.Need("binding");
+                        const string version = "2025-11-25";
+                        if (op == "transport_open") transports.Add(handle, (current.Id, binding, false));
+                        // Unit tests for isolated authorization paths start with one negotiated connection.
+                        if (handle == Vault.Hash(ExistingHandle)) transports.TryAdd(handle, (current.Id, binding, true));
+                        if (!transports.TryGetValue(handle, out var transport) || transport.Id != current.Id ||
+                            transport.Binding != binding) break;
+                        result = version;
+                        if (data.Text("version") is string requested && requested != version ||
+                            op is "transport_get" or "transport_check" && !transport.Ready) result = "invalid";
+                        else if (op == "transport_initialize") transports[handle] = (current.Id, binding, true);
+                        else if (op == "transport_drop") transports.Remove(handle);
+                        break;
                     case "session": case "authorized_session": result = current; break;
                     case "link":
                         if (current != null || owner != null && owner != data.Need("principal")) { result = false; break; }

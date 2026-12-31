@@ -127,6 +127,12 @@ function Test-CatalogLedger($Before,$Next,$OldRequest,$NewRequest,$Mode) {
     $proof=@{plan=$Next.planSha256;manifest=$old.state.manifest;epoch=1;receipt='4'*64}
     $step=@{action='reconcile';stage='prepared';id=$proposal.id;evidence=$proof}
     $staged=@{state=$old.state;objects=$new.objects}
+    Assert-Rejected { Send-Observation $step $staged }
+    $catalog=$new.objects | Where-Object { $_.kind -eq 'ConfigMap' -and $_.metadata.name -eq 'catalog-live' }
+    $catalog.data=$start.catalogPatch[-1].value
+    if (!$catalog.data['previous-delegation.json'] -or !$catalog.data['previous-generic.json'] -or !$catalog.data['transition.json']) {
+        throw 'Missing cold restart catalog'
+    }
     $null=Send-Observation $step $staged
     $complete=@{action='reconcile';id=$proposal.id;receipt='9'*64}
     Assert-Rejected { Send-Observation $complete $new }
@@ -134,8 +140,15 @@ function Test-CatalogLedger($Before,$Next,$OldRequest,$NewRequest,$Mode) {
     $proof.epoch=2
     $step.stage='activated'
     $null=Send-Observation $step $new
-    $null=Send-Observation $step $new
+    $receipt=Send-Observation $step $new
+    if ($receipt.finalizePatch.Count -ne 6 -or $receipt.finalizePatch[3].value -ne '2' -or
+        !$receipt.finalizePatch[4].value['transition.json'] -or $receipt.finalizePatch[5].value['transition.json']) {
+        throw 'Missing catalog cleanup CAS'
+    }
     $step.stage='confirmed'
+    Assert-Rejected { Send-Observation $step $new }
+    $catalog.data=$receipt.finalizePatch[-1].value
+    $catalog.metadata.resourceVersion='3'
     $proof.pods=@{}
     $proof.builds=$proof.pushes=$proof.rollouts=0
     $replicas=@($new.objects | Where-Object kind -eq Pod)
@@ -491,6 +504,20 @@ try {
             $labRoute.rules[0].matches[0].path.type -cne 'PathPrefix' -or
             $labRoute.rules[0].matches[0].path.value -cne '/' -or
             $labRoute.rules[0].backendRefs[0].name -cne 'entry') { throw 'Lab host must reject unknown paths at Entry' }
+        $budget=@($steps[1].resources.items | Where-Object kind -eq PodDisruptionBudget)
+        $gateway=$steps.resources.items | Where-Object { $_.kind -eq 'Deployment' -and $_.metadata.name -eq 'gateway' }
+        $hostProbe=$pods.gateway.containers | Where-Object name -eq gateway
+        $proxyProbe=$pods.gateway.containers | Where-Object name -eq edge
+        if ($budget.Count -ne 1 -or $budget[0].apiVersion -cne 'policy/v1' -or
+            $budget[0].spec.selector.matchLabels.app -cne 'gateway' -or $budget[0].spec.maxUnavailable -ne 1 -or
+            $gateway.spec.replicas -ne 2 -or $gateway.spec.strategy.rollingUpdate.maxUnavailable -ne 0 -or
+            $gateway.spec.strategy.rollingUpdate.maxSurge -ne 1 -or $pods.gateway.terminationGracePeriodSeconds -ne 50 -or
+            $pods.gateway.topologySpreadConstraints[0].topologyKey -cne 'kubernetes.io/hostname' -or
+            $hostProbe.livenessProbe.httpGet.port -ne 8097 -or $hostProbe.startupProbe.httpGet.path -cne '/live' -or
+            $proxyProbe.readinessProbe.httpGet.port -ne 8099 -or $proxyProbe.livenessProbe.httpGet.port -ne 8098 -or
+            $hostProbe.lifecycle.preStop.sleep.seconds -ne 8 -or $proxyProbe.lifecycle.preStop.sleep.seconds -ne 40) {
+            throw 'Gateway replica, disruption budget, probe or drain mismatch'
+        }
         $config=$steps[1].resources.items | Where-Object {$_.metadata.name -like 'gateway-edge-*'}
         if ($config.data.'nginx.conf' -notmatch 'resolver 10\.43\.0\.10 valid=10s' -or
             $config.data.'nginx.conf' -notmatch 'proxy_connect_timeout 3s;' -or

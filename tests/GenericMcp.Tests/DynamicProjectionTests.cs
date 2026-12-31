@@ -19,6 +19,56 @@ namespace GenericMcp.Tests;
 public sealed partial class ReadOnlyHttpIntegrationTests
 {
     [Fact]
+    public async Task ColdReplicaLoadsBothGenerationsButNeverFallsBackAfterActivation()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var ct = TestContext.Current.CancellationToken;
+            string Put(string name, object data)
+            {
+                var bytes = JsonSerializer.SerializeToUtf8Bytes(data);
+                File.WriteAllBytes(Path.Combine(dir.FullName, name + ".json"), bytes);
+                return Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+            }
+            var previousPolicy = Put("previous-delegation", new { revision = 10, releaseId = "ten" });
+            var previousProjection = Put("previous-generic", new { releaseId = "ten" });
+            var policy = Put("delegation", new { revision = 11, releaseId = "eleven" });
+            var projection = Put("generic", new { releaseId = "eleven" });
+            var pair = new { previousPolicy, previousProjection, policy, projection };
+            Put("transition", pair);
+            CatalogFiles<string> Cold() => new(dir.FullName, (p, _) => p);
+            var missing = Cold();
+            missing.RequireRevision(10, "different", previousProjection);
+            Assert.Throws<InvalidDataException>(() => missing.ReportStaged(new Microsoft.AspNetCore.Http.HeaderDictionary()));
+            var activated = Cold();
+            activated.RequireRevision(11, policy, projection);
+            var head = new Microsoft.AspNetCore.Http.HeaderDictionary();
+            activated.ReportStaged(head);
+            Assert.Equal(policy, head["X-Catalog-Policy"]);
+            var router = Cold();
+            var headers = new Microsoft.AspNetCore.Http.HeaderDictionary();
+            router.ReportStaged(headers);
+            Assert.Equal(previousPolicy, headers["X-Catalog-Policy"]);
+            Assert.Equal(projection, headers["X-Catalog-Staged-Projection"]);
+            Task<CatalogVersion<string>> Resolve(int revision) =>
+                router.ResolveAsync((v, _) => Task.FromResult(v.Revision == revision), ct);
+            Assert.Equal(10, (await Resolve(10)).Revision);
+            Assert.Equal(11, (await Resolve(11)).Revision);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Resolve(10));
+            Put("transition", pair with { previousPolicy = policy });
+            Assert.Throws<InvalidDataException>(() => Cold().ReportStaged(headers));
+            Put("transition", pair);
+            File.Delete(Path.Combine(dir.FullName, "previous-generic.json"));
+            Assert.Throws<InvalidDataException>(() => Cold().ReportStaged(headers));
+            router.RequireRevision(12, "new", "new");
+            Assert.Throws<InvalidDataException>(() => router.ReportStaged(headers));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Resolve(11));
+        }
+        finally { dir.Delete(true); }
+    }
+
+    [Fact]
     public async Task ConcurrentApprovalsCannotSwapProofsUnderOneRevision()
     {
         var dir = Directory.CreateTempSubdirectory();

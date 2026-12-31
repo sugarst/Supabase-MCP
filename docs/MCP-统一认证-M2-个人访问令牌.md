@@ -19,7 +19,7 @@ M2 为固定 Bearer 客户端增加个人访问令牌（PAT）。同一个 `/mcp
 | 受信任的管理客户端 | 通过受控内网 HTTPS 传桌面 OAuth Bearer。拒绝浏览器 Origin、Cookie 和 MCP 会话头，写请求使用 JSON |
 | 业务 MCP、网关和 Generic | 只接收原协议中的短期令牌或一次性委托票据。PAT 原文不会被转发 |
 
-PAT 的 `ttlDays` 默认为 7，可选 1～30 的整数，截止时间不超过所属长期授权。每份授权最多 5 枚未过期 PAT。每枚 PAT 最多 16 个传输映射，每个映射到创建后 8 小时或 PAT 到期时失效，取较早者。映射和短会话分别计时。每枚 PAT 最多关联一个短会话，和桌面、门户会话共享每绑定 16 个活动会话的额度。新增工具不会自动加入旧 PAT，CSV 必须明确勾选。
+PAT 的 `ttlDays` 默认为 7，可选 1～30 的整数，截止时间不超过所属长期授权。每份授权最多 5 枚未过期 PAT。每个父会话最多 16 个传输句柄，每个身份绑定总计最多 64 个有效句柄。句柄空闲 30 分钟或创建满 8 小时即失效，且不超过父会话、PAT 和授权期限。每枚 PAT 最多关联一个短会话，和桌面、门户会话共享每绑定 16 个活动会话的额度。新增工具不会自动加入旧 PAT，CSV 必须明确勾选。
 
 ## 2. 申请与管理
 
@@ -55,11 +55,11 @@ PAT 的 `ttlDays` 默认为 7，可选 1～30 的整数，截止时间不超过�
 
 - [校验密钥](../src/GenericMcp.Delegation.Host/PersonalKeys.cs)独立于密封密钥。校验值用 HMAC-SHA-256 绑定版本、环境、资源和完整令牌，固定时间比较。未知编号也执行校验。过期、被替换或撤销返回 401。保留前缀错误、关闭或校验失败都不会降级到 OAuth。
 - [运行时](../src/GenericMcp.Delegation.Host/PersonalRuntime.cs)在访问时校验绑定、策略摘要、授权、PAT、上游用户和租户。Keycloak 剩余 35 秒、Supabase Auth service 剩余 20 秒时触发各自的按需续期。密封上下文绑定授权、主体、租户、资源、提供方及代次。仅在请求到来时刷新，空闲超过提供方期限仍需重新授权。参见 [Keycloak 离线访问](https://www.keycloak.org/docs/latest/server_admin/index.html)和 [Supabase 刷新令牌轮换](https://supabase.com/docs/guides/auth/sessions)。
-- [025 数据库迁移](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/025_personal_tokens.sql)使用 PostgreSQL 主体事务锁、每个提供方独立的代次与刷新租约。同一份授权同时最多有一个刷新持有者，两端都接近过期时先刷新 Keycloak，再重新读取并判断 Supabase Auth service。取得租约后在事务外调用提供方，凭原租约及代次提交。任一端轮换都会清理旧短会话和未用票据，保留同一 PAT 的传输映射。响应丢失时标记中断。持有者退出后，下次读取发现租约超过 30 秒同样中断。不得重放旧刷新令牌。仅使用 M2 内网接口时可撤销整份授权后重新建立并补发。已启用 [M3 门户](MCP-统一认证-M3-开发者门户.md)时，先核对原授权能否重新授权。撤销整份授权会永久删除其下的全部 PAT。
+- [025 数据库迁移](migrations/platform/025_personal_tokens.sql)使用 PostgreSQL 主体事务锁、每个提供方独立的代次与刷新租约。同一份授权同时最多有一个刷新持有者，两端都接近过期时先刷新 Keycloak，再重新读取并判断 Supabase Auth service。取得租约后在事务外调用提供方，凭原租约及代次提交。任一端正常刷新都会清理旧凭据和票据，保留原短会话的标识与期限。同一 PAT 重新验证并写入新代次凭据后，原传输句柄可继续使用。响应丢失时标记中断。持有者退出后，下次读取发现租约超过 30 秒同样中断。不得重放旧刷新令牌。仅使用 M2 内网接口时可撤销整份授权后重新建立并补发。已启用 [M3 门户](MCP-统一认证-M3-开发者门户.md)时，先核对原授权能否重新授权。撤销整份授权会永久删除其下的全部 PAT。
 
 - [027 在途读取协调](https://github.com/sugarst/Supabase-MCP/blob/09ec4fa79c352092597bdab890809e96d0561cb3/docs/migrations/027_delegation_reservations.sql)让同一长期授权下的所有 PAT 共用刷新边界。`POST /mcp` 在 `pat_open` 时登记会话与凭据代次，任一关联会话尚有有效记录时，两端 `pat_claim` 都要等待重试。正常结束通过 `finish` 释放，异常退出最多阻塞刷新 25 秒。它与 30 秒的刷新租约用途不同，不授予读取权限，也不延迟撤权。
 - [权限计算](../src/GenericMcp.Delegation.Host/ReleasePolicy.cs)按受控发布、当前企业身份、Generic 实时能力、长期授权和 PAT 快照取交集，Generic 最终仍使用真实用户受 RLS 约束的身份。策略摘要变化时拒绝原令牌。只允许核对时，`generic__get_orders` 仅能出现在绑定参数、业务工具、工作负载和受众的内部票据中。直接调用仍返回 403。只允许元数据时，`CanRead` 为假，仍可查看获批结构。
-- [传输入口](../src/GenericMcp.Delegation.Host/DelegationEndpoint.cs)为 PAT 生成随机 `mcp_s1_` 句柄。数据库只存句柄摘要和绑定到该 PAT 的密封上游会话。两个副本可互换。无有效映射、换 PAT 或混用 OAuth 返回 404，按 [Streamable HTTP 会话规则](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)重新握手。DELETE 仅结束该客户端映射。PAT 初始化不带 `Mcp-Session-Id`，后续请求携带唯一句柄。传入 `Last-Event-ID` 或重复会话头返回 400。长响应按 M1 周期复核，断开后重新握手，不自动重放调用。
+- [传输入口](../src/GenericMcp.Delegation.Host/DelegationEndpoint.cs)为 PAT 和普通登录生成随机 `mcp_s1_` 句柄。数据库按摘要绑定登录、环境、资源和父会话，PAT 额外绑定令牌。Gateway 无状态，不接收客户端会话头。两个副本可互换。无有效映射、换 PAT 或混用 OAuth 返回 404，按 [Streamable HTTP 会话规则](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)重新握手。DELETE 仅结束该客户端映射。初始化不带 `Mcp-Session-Id`，随后携带该句柄发送 `notifications/initialized`，收到 202 再发工具请求。传入 `Last-Event-ID` 或重复会话头返回 400。长响应按 M1 周期复核，断开后重新握手，不自动重放调用。
 - 管理端撤销在本地数据库事务提交后阻止新的授权、兑换和刷新写回。已交给后端的请求可能完成。Keycloak 外部操作仍依赖 M1 的事件完整性。避免仅依靠禁用再启用上游账号执行永久撤权。
 
 **失败分流**　过期、撤销或已标记中断的授权在下次令牌查找时返回 401。首次发现租户变化、过期租约、策略摘要不符或数据库关闭 PAT 时可能返回 403。配额不足返回 429，持续争用超过等待上限返回 503。策略摘要变化后，轮换或保留原编号的重新授权都不能更新旧策略。核对发布后撤销旧委托，在新策略下重新授权并签发。

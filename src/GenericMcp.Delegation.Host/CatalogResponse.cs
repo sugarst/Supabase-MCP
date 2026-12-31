@@ -5,13 +5,41 @@ using static GenericMcp.Delegation.Rejected;
 
 namespace GenericMcp.Delegation;
 
-// Only finite tools/list responses are inspected. Never buffer or replay tools/call streams.
+// Only finite initialize and tools/list responses are inspected. Never buffer or replay tools/call streams.
 internal static class CatalogResponse
 {
     private const int Limit = 1024 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
-    internal static async Task<byte[]> Filter(HttpContent content, JsonElement request, Decision decision, CancellationToken ct)
+    internal static async Task<(byte[] Body, string Version)> Initialize(HttpContent content,
+        JsonElement request, CancellationToken ct)
+    {
+        var id = request.Field("id");
+        string? version = null;
+        string Message(string json)
+        {
+            var rpc = JsonSerializer.Deserialize<JsonElement>(json, ReleasePolicy.Json);
+            var result = rpc.Field("result");
+            Require(rpc.Text("jsonrpc") == "2.0" && JsonElement.DeepEquals(id, rpc.Field("id")) &&
+                !rpc.TryGetProperty("error", out _) && !rpc.TryGetProperty("method", out _) &&
+                result.Field("capabilities").ValueKind == JsonValueKind.Object &&
+                result.Field("serverInfo").Text("name") is { Length: > 0 } &&
+                result.Field("serverInfo").Text("version") is { Length: > 0 }, 502);
+            version = result.Text("protocolVersion");
+            Require(version is "2025-06-18" or "2025-11-25" &&
+                version == request.Field("params").Text("protocolVersion"), 502);
+            return json;
+        }
+        try
+        {
+            var body = await Read(content, Message, () => version != null, ct);
+            return (body, version!);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or DecoderFallbackException)
+        { throw new Rejected(502); }
+    }
+
+    internal static Task<byte[]> Filter(HttpContent content, JsonElement request, Decision decision, CancellationToken ct)
     {
         var id = request.Field("id");
         Require(id.ValueKind is JsonValueKind.String or JsonValueKind.Number, 400);
@@ -52,13 +80,19 @@ internal static class CatalogResponse
             return root.ToJsonString();
         }
 
+        return Read(content, Message, () => complete, ct);
+    }
+
+    private static async Task<byte[]> Read(HttpContent content, Func<string,string> message,
+        Func<bool> done, CancellationToken ct)
+    {
         var type = content.Headers.ContentType?.MediaType;
         Require(type is "application/json" or "text/event-stream" && content.Headers.ContentLength is not > Limit, 502);
         if (type == "application/json")
         {
             await content.LoadIntoBufferAsync(Limit, ct);
-            var body = Message(Utf8.GetString(await content.ReadAsByteArrayAsync(ct)));
-            Require(complete, 502);
+            var body = message(Utf8.GetString(await content.ReadAsByteArrayAsync(ct)));
+            Require(done(), 502);
             return Utf8.GetBytes(body);
         }
 
@@ -71,11 +105,11 @@ internal static class CatalogResponse
         var block = new char[4096];
         int total = 0;
         bool afterCr = false;
-        while (!complete)
+        while (!done())
         {
             var count = await reader.ReadAsync(block, ct);
             Require(count > 0 && (total += count) <= Limit, 502);
-            for (int i = 0; i < count && !complete; i++)
+            for (int i = 0; i < count && !done(); i++)
             {
                 var ch = block[i];
                 if (afterCr && ch == '\n') { afterCr = false; continue; }
@@ -87,7 +121,7 @@ internal static class CatalogResponse
                 {
                     if (data.Count > 0)
                     {
-                        output.Append("data: ").Append(Message(string.Join('\n', data))).Append('\n');
+                        output.Append("data: ").Append(message(string.Join('\n', data))).Append('\n');
                         data.Clear();
                     }
                     output.Append('\n');

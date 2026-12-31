@@ -68,10 +68,10 @@ public sealed partial class HttpContractTests
             : new StringContent(Page, Encoding.UTF8, "application/json");
         async Task<string> List()
         {
-            using var response = await f.Client.PostAsJsonAsync("/mcp", ListRequest, Ct);
+            using var response = await f.SendMcp(ListRequest, ExistingHandle);
             response.EnsureSuccessStatusCode();
             Assert.True(response.Headers.CacheControl?.NoStore);
-            Assert.Equal("session", response.Headers.GetValues("mcp-session-id").Single());
+            Assert.False(response.Headers.Contains("mcp-session-id"));
             var body = await response.Content.ReadAsStringAsync(Ct);
             Assert.Contains("\"nextCursor\":\"abc\"", body);
             Assert.Contains("\"id\":9", body);
@@ -112,7 +112,7 @@ public sealed partial class HttpContractTests
         f.GatewayContent = () => sse
             ? new StringContent($"event: message\nid: 1\ndata: {aggregate}\n\n", Encoding.UTF8, "text/event-stream")
             : new StringContent(aggregate, Encoding.UTF8, "application/json");
-        using var response = await f.Client.PostAsJsonAsync("/mcp", ListRequest, Ct);
+        using var response = await f.SendMcp(ListRequest, ExistingHandle);
         response.EnsureSuccessStatusCode();
         Assert.True(response.Headers.CacheControl?.NoStore);
         var body = await response.Content.ReadAsStringAsync(Ct);
@@ -130,7 +130,7 @@ public sealed partial class HttpContractTests
         await Post(f, "/link", LinkBody, 204);
         f.GatewayContent = () => new StringContent(
             Page.Replace("\"tools\":", "\"ttlMs\":1,\"unknown\":true,\"tools\":"), Encoding.UTF8, "application/json");
-        using var response = await f.Client.PostAsJsonAsync("/mcp", ListRequest, Ct);
+        using var response = await f.SendMcp(ListRequest, ExistingHandle);
         Assert.Equal(System.Net.HttpStatusCode.BadGateway, response.StatusCode);
         Assert.Empty(await response.Content.ReadAsByteArrayAsync(Ct));
     }
@@ -195,7 +195,7 @@ public sealed partial class HttpContractTests
         await using var f = await Start(mode:"enforce");
         await Post(f, "/link", LinkBody, 204);
         f.GatewayContent = () => new StringContent(body, Encoding.UTF8, type);
-        using var response = await f.Client.PostAsJsonAsync("/mcp", ListRequest, Ct);
+        using var response = await f.SendMcp(ListRequest, ExistingHandle);
         Assert.False(response.IsSuccessStatusCode);
         Assert.Empty(await response.Content.ReadAsStringAsync(Ct));
     }

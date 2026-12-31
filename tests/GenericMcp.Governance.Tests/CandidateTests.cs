@@ -4,6 +4,52 @@ using static Canonical;
 public sealed class CandidateTests
 {
     [Fact]
+    public void CatalogTransitionBindsBothSnapshotsAndCleanupToOneObject()
+    {
+        static string Hash(string v) => Convert.ToHexStringLower(
+            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(v)));
+        var original = Parse("""
+            {"kind":"ConfigMap","metadata":{"namespace":"lab","name":"catalog-live","uid":"stable","resourceVersion":"10"},
+             "data":{"delegation.json":"p1","generic.json":"g1"}}
+            """);
+        var before = Parse("""{"environment":"lab","services":{}}""");
+        before["active"] = Hash("p1");
+        var after = before.DeepClone().AsObject();
+        after["active"] = Hash("p2");
+        var desired = original.DeepClone().AsObject();
+        desired["data"] = Parse("""{"delegation.json":"p2","generic.json":"g2"}""");
+        var objects = new JsonArray(desired);
+        var snapshot = new JsonArray(original);
+        var delivery = Parse("""
+            {"record":{},"inPlace":{"added":[],"removed":[]},"runtime":{"batches":[{"resources":{}}]}}
+            """);
+        delivery["runtime"]!["batches"]![0]!["resources"]!["items"] = objects;
+        delivery["record"]!["genericSha256"] = Hash("g2");
+        delivery["inPlace"]!["priorProjection"] = Hash("g1");
+        after["platform"] = Observation.Platform(after, objects);
+        var patch = Ledger.CatalogPatch(snapshot, before, after, delivery);
+        var plan = new JsonObject { ["catalogPatch"] = patch };
+        var live = original.DeepClone().AsObject();
+        live["data"] = patch[5]!["value"]!.DeepClone();
+        Assert.Equal("p1", live.Obj("data").Text("previous-delegation.json"));
+        Assert.Throws<InvalidDataException>(() => Ledger.FinalCatalog(plan, live));
+        live["metadata"]!["resourceVersion"] = "11";
+        var final = Ledger.FinalCatalog(plan, live);
+        Assert.True(JsonNode.DeepEquals(desired["data"], final));
+        var cleanup = Ledger.ReplaceCatalog(live, final);
+        Assert.Equal("11", cleanup[3]!.Text("value"));
+        Assert.True(JsonNode.DeepEquals(live["data"], cleanup[4]!["value"]));
+        live["data"]!["previous-generic.json"] = "drift";
+        Assert.Throws<InvalidDataException>(() => Ledger.FinalCatalog(plan, live));
+        var large = new string('x', 1048575);
+        desired["data"]!["generic.json"] = large;
+        delivery["record"]!["genericSha256"] = Hash(large);
+        after["platform"] = Observation.Platform(after, objects);
+        Assert.Contains("capacity", Assert.Throws<InvalidDataException>(() =>
+            Ledger.CatalogPatch(snapshot, before, after, delivery)).Message);
+    }
+
+    [Fact]
     public void PlatformChangeRequiresFreshAuthorizationAndMinimalGrants()
     {
         var access = Parse("""{"desktop":true,"pat":true,"unselectedDenied":4,"missingRead":403}""");
@@ -112,6 +158,7 @@ public sealed class CandidateTests
     [InlineData("contract")]
     [InlineData("unready")]
     [InlineData("gateway-stage")]
+    [InlineData("gateway-prior")]
     public void HotActivationRequiresExactReadyReplicaSet(string mode)
     {
         var plan = Parse("""
@@ -124,11 +171,11 @@ public sealed class CandidateTests
         var pods = recipients["pods"]!.AsArray();
         foreach (var name in new[] { "generic", "delegation", "gateway" })
         {
-            var size = name == "gateway" ? 1 : 2;
+            const int size = 2;
             plan["inPlace"]!["targets"]![name] = new JsonObject { ["replicas"] = size, ["templateSha256"] = name };
             for (var i = 0; i < size; i++)
             {
-                var pod = name == "gateway" ? Parse("""{"routeSha256":"route","stagedPolicy":"p2","stagedProjection":"g2","stagedRevision":2}""") :
+                var pod = name == "gateway" ? Parse("""{"routeSha256":"route","activePolicy":"p1","activeProjection":"g1","stagedPolicy":"p2","stagedProjection":"g2","stagedRevision":2}""") :
                     Parse("""{"activePolicy":"p1","activeProjection":"g1","stagedPolicy":"p2","stagedProjection":"g2","stagedRevision":2}""");
                 if (name != "gateway") pod["stagedVerifiers"] = Digest(name);
                 pod["component"] = name;
@@ -143,6 +190,7 @@ public sealed class CandidateTests
             ["ready"]=mode!="unready", ["contractSha256"]=mode=="contract" ? "wrong" : "sdk",
             ["readinessSha256"]=Digest("evidence") });
         if (mode == "proof-drift") pods[0]!["stagedVerifiers"] = Digest("other");
+        if (mode == "gateway-prior") pods[5]!["activeProjection"] = "stale";
         if (mode == "gateway-stage") pods[4]!["stagedPolicy"] = "old";
         if (mode == "missing") pods.RemoveAt(1);
         if (mode == "duplicate") pods[1]!["uid"] = pods[0]!["uid"]!.DeepClone();

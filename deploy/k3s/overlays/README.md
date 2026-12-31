@@ -85,6 +85,8 @@ dotnet $catalog plan artifacts/approval/request.json
 
 ### MCP 侧配置及发布
 
+两种运行布局的内部 Gateway 固定 2 个副本，滚动时最多增加 1 个，允许不可用数为 0。前置批次仅为 Gateway 下发允许 1 个自愿中断的 PDB。按主机软分散，单节点没有节点级冗余。发布前核实调度容量、集群支持 lifecycle.sleep 和端点摘除耗时。Pod 内应用 8097 与 edge 8098 分别检查存活，edge 8099 检查目录就绪。Service 仅保留 8443 mTLS。不得将探针端口或内部 MCP 地址接入公开路由。切换到无状态 Gateway 需同时启用新版身份库和 Delegation，见[切换步骤](../../../docs/自研MCP-Gateway无状态化与多副本水平扩展技术方案.md#8-发布顺序与回退)。
+
 两种布局共用 Delegation 的[探针模板](../phase2/delegation.yaml)。启动只检查 TCP 8081。HTTPS `8081/healthz` 初始延迟 5 秒，周期 5 秒，超时 3 秒。各副本独立检查活动目录、密钥和当前身份源，首次成功前不接业务。默认预热 JWKS 和会话检查，Keycloak 模式先完成事件对账。仅采信 204 的目录确认头。禁止让 Delegation 依赖 Gateway、Generic、业务或可观测服务就绪。排查步骤见[冷启动方案第 4.5 节](../../../docs/Generic-MCP-数据库连接与K3s冷启动治理技术方案.md)。
 
 - `generic-env` 提供 `Supabase__PublishableKey`、只读与审计连接、审计关联密钥。`adapter-env` 提供 `IDENTITY_DB`、`PUBLISHABLE_KEY`、委托与所选身份源的凭据。三个连接字符串的主机、端口和库名必须匹配批准目标，使用 `SSL Mode=VerifyFull;Root Certificate=/tls/ca.crt;GSS Encryption Mode=Disable`。清理任务仅从 `maintenance-env` 读取 `PGUSER`、`PGPASSWORD`，通过 `identity-db-ca/ca.crt` 校验服务端。仅业务容器持有自己的工作负载和逐工具审计密钥。
@@ -110,14 +112,14 @@ dotnet $catalog plan artifacts/approval/request.json
 1. 核验活动环境、前序目录和清单摘要，使用递增 revision。现有 `registered` 编译入口接收新服务的契约、镜像锁、身份与隔离预算。按 `shape.nested` 指定每个业务工具可见的最小字段。若原登记从未包含新服务，可用新登记序列的首项表示目标版本，将 `previous` 指向真实的前序归档。禁止为迁就编译重写历史候选。运行 `plan`，逐项检查 `inPlace.added`、`removed`、`targets` 和权限差异。未出现 `inPlace`、受保留的 Deployment 发生变化或真实基础配置与批准基线不符时，停止增量发布。
 2. **预备新增服务**。仅为新增项准备服务证书（CN 和 DNS SAN 与服务名一致）、身份受众和授权、独立 Secret、Service、业务边车配置及 `business-<服务名>` 批次。先准备需要的网络策略和 `prepare.sql`，保留尚未退出的业务网络。零业务转首次接入时补充 `workload-identity`。验证业务就绪、证书、SDK 契约与凭据绑定，未激活的服务仍不可见。纯数据变更跳过业务部署。
 3. **分发验证值**。每个 `<service>-proof` 中的 `workload` 和每个 `audit-<tool>` 必须分别使用独立的 32 字节随机数，编码为 64 位小写十六进制字符串。受信发布方按原始字符串的 ASCII 字节分别计算 SHA-256，以 64 位小写十六进制无换行存入两个固定名称的 Secret。Delegation 只挂载 `catalog-workload-verifiers`，键为服务名。Generic 只挂载 `catalog-audit-verifiers`，键为完整的 `服务名__本地工具名`。两个 Secret 都以完整目录挂载至各自的 `/proofs`，不要用 `subPath` 固定单个文件。运行时打开 Kubernetes 投影链接后，按同一文件句柄检查内容恰好为 64 字节并读取。零业务允许为空。保留现有键和在途所需键，禁止把原值、签名私钥或摘要文件写入 Git。不同业务不得复用凭据。现有业务换密钥须单独协调业务副本和新 revision。
-4. **预置目录**。更新唯一的 `catalog-live`，同时放入已核验原始摘要的 `generic.json` 和 `delegation.json`。三端以整卷只读挂载至 `/catalog`。使用资源版本保护，禁止 `subPath`、重建 Pod、改变 `configRevision` 或重发整套清单。仅改白名单通常只需更新这个对象。信任根、签名公钥、容量策略及软件升级单独处理。
+4. **预置目录**。使用账本生成的补丁更新唯一的 `catalog-live`，同时放入 `generic.json`、`delegation.json`、对应的两份 `previous-` 前序文件及绑定四个摘要的 `transition.json`。合计超过 1 MiB 时禁止原地激活。三端以整卷只读挂载至 `/catalog`。使用资源版本保护，禁止 `subPath`、重建 Pod、改变 `configRevision` 或重发整套清单。仅改白名单通常只需更新这个对象。信任根、签名公钥、容量策略及软件升级单独处理。
 5. **收集确认**。逐 Pod 读取内部就绪响应，Generic、Gateway 使用 8099 的 `/ready`，Delegation 使用 8081 HTTPS 的 `/healthz`。核对现场 Pod UID、镜像、就绪、期望副本和规范化模板。既有审批 JSON 需增加 `recipients`，包含 `environment`、`previousManifestSha256` 及 `pods`。每项填写 `component`、`uid`、`ready`、`templateSha256` 和下表的专属字段。证据由受信作业采集，不能从计划复制确认。滚动、扩缩容或副本替换后重新采集。
 
 | 接收方 | 每个副本额外提供的字段和来源 |
 | --- | --- |
 | 三个共享组件 | `stagedPolicy`、`stagedProjection`、整数 `stagedRevision`，来自 `X-Catalog-Staged-Policy/Projection/Revision` 三个响应头 |
 | Generic、Delegation | `activePolicy`、`activeProjection` 来自 `X-Catalog-Policy/Projection`。另交 `stagedVerifiers`，来自 `X-Catalog-Staged-Verifiers`。核对本角色候选所需键按名称序排列的 `名称=验证值\n` 拼接文本 SHA-256。同角色副本须一致 |
-| Gateway | `routeSha256` 来自 `X-Gateway-Route`，核对已绑定公钥和资源的 `route.yaml` 文件原始字节。请求使用签名确认的版本 |
+| Gateway | `activePolicy` 与 `activeProjection` 取自 `X-Catalog-Policy`、`X-Catalog-Projection`，须与前序一致。`routeSha256` 来自 `X-Gateway-Route`，核对已绑定公钥和资源的 `route.yaml` 文件原始字节。请求使用签名确认的版本 |
 | 新增业务 | `contractSha256` 取实测并复核过的该服务完整工具契约摘要。另交 `readinessSha256`，指向该副本实际就绪、mTLS、身份和证明绑定的证据。缺少任何一项时不应审批 |
 
 6. **激活与退出**。受信作业提交前重新核对现场，执行现有 `activation`，审批输出 SQL 后由授权角色执行一次。数据库核对前序，切换活动头和可见性。通过唯一 `/mcp` 刷新列表并复验允许和拒绝的调用。退出先阻断目标并排空，激活移除版后再执行 `after-drain.sql`，移除退出项的网络、服务、身份、证明和验证值。保留仍被其他业务引用的投影。激活前失败时撤回候选并恢复仍获批准的目录。激活后按新 revision 向前修复。旧委托可能因全局 epoch 更新而失败，禁止重放。
@@ -155,7 +157,7 @@ dotnet $catalog plan artifacts/approval/request.json
 **G 类及业务接入**。向 `platform` 提供 `candidateObjects` 和 `candidate`。后者含目标状态 `candidate`、完整的已批准 `delivery` 计划及其 `planSha256` 作为 `evidence`。确认旧版本、镜像、容量并集、运行计划和实际对象一致。纯数据变更只使用 `begin.catalogPatch` 更新 `catalog-live`，先测试资源身份、版本及原始数据。该步骤不构建镜像，不重放部署清单。新增服务先按现有流程准备目标业务和内部网络资源。
 
 1. `stage=prepared` 提交原活动头的 `observed` 和已装载候选的对象快照，证据含 `plan`（目录计划摘要）、当前 `manifest`、`epoch`、`receipt`。只有当前共享副本和已批准候选一致才继续。仍须按原有预检、双审批和 `recipients` 流程执行数据库激活。
-2. 复读数据库头。已切换时直接用新的 `observed` 和证据登记 `stage=activated`，不得为了补收据再次执行激活 SQL。
+2. 复读数据库头。已切换时直接用新的 `observed` 和证据登记 `stage=activated`，不得为了补收据再次执行激活 SQL。对仍处于双快照状态的同一对象，在旧请求排空后执行 `activated.finalizePatch`。补丁测试 UID、资源版本和完整预备数据，只移除两份前序文件和过渡记录。收据丢失时检查账本与实际对象，仍未清理才用相同证据重取补丁。只有实际清单恢复到批准的单快照目标后才提交 `confirmed`。
 3. `stage=confirmed` 证据另含共享组件的 `builds`、`pushes`、`rollouts` 增量和按 Pod UID 索引的 `pods`。每项含 `policy`、`projection`、`revision`。三个增量均须为零，当前 Pod 集合、镜像、启动时间及重启次数与原观测一致。确认后完成业务回归，提交最终 `receipt`。
 4. 激活前失败，先撤销候选、复核原状态并隔离旧作业，确认 `catalog-live` 的 `resourceVersion` 已变化、原补丁失效后再审批取消。激活后禁止重放旧授权。先封禁受影响访问，保留失败证据并处理未决记录。无法证明一致时保持阻断，后续修正使用更高 revision 和新审批。
 

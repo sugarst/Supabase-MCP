@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
+using ModelContextProtocol.AspNetCore;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -83,14 +84,17 @@ internal sealed class Aggregation
             throw new UnauthorizedAccessException();
         var scopes = jwt.GetPayloadValue<string>("scope").Split(' ').ToHashSet(StringComparer.Ordinal);
         if (!scopes.Contains("generic.read")) throw new UnauthorizedAccessException();
+        var revision = jwt.GetPayloadValue<int>("catalog_revision");
+        if (revision <= 0 || jwt.GetPayloadValue<long>("catalog_epoch") <= 0)
+            throw new UnauthorizedAccessException();
+        var policy = jwt.GetPayloadValue<string>("catalog_policy");
+        var projection = jwt.GetPayloadValue<string>("catalog_projection");
+        files.RequireRevision(revision, policy, projection);
         var version = await files.ResolveAsync((v, _) => Task.FromResult(
-            v.Policy == jwt.GetPayloadValue<string>("catalog_policy") &&
-            v.Projection == jwt.GetPayloadValue<string>("catalog_projection") &&
-            v.Revision == jwt.GetPayloadValue<int>("catalog_revision")), http.RequestAborted);
+            v.Policy == policy && v.Projection == projection && v.Revision == revision), http.RequestAborted);
         var allowed = new Dictionary<string,BackendTool>(StringComparer.Ordinal);
         if (http.Request.Method == "POST")
         {
-            if (jwt.GetPayloadValue<long>("catalog_epoch") <= 0) throw new UnauthorizedAccessException();
             foreach (var name in jwt.GetPayloadValue<string[]>("generic_tools").Select(n => "generic__" + n)
                 .Concat(jwt.GetPayloadValue<string[]>("business_tools")))
             {
@@ -109,6 +113,11 @@ internal sealed class Aggregation
     {
         app.Use(async (ctx, next) =>
         {
+            if (ctx.Connection.LocalPort == 8097)
+            {
+                ctx.Response.StatusCode = ctx.Request.Path == "/live" && HttpMethods.IsGet(ctx.Request.Method) ? 204 : 404;
+                return;
+            }
             if (ctx.Request.Path == "/ready")
             {
                 try
@@ -121,6 +130,9 @@ internal sealed class Aggregation
                 return;
             }
             if (ctx.Request.Path.Value != "/mcp") { ctx.Response.StatusCode = 404; return; }
+            if (!HttpMethods.IsPost(ctx.Request.Method)) { ctx.Response.StatusCode = 405; return; }
+            if (ctx.Request.Headers.ContainsKey("mcp-session-id") || ctx.Request.Headers.ContainsKey("last-event-id"))
+            { ctx.Response.StatusCode = 400; return; }
             try { await Authorize(ctx); }
             catch (InvalidOperationException) { ctx.Response.StatusCode = 503; return; }
             catch (Exception) when (!ctx.RequestAborted.IsCancellationRequested)
@@ -135,7 +147,7 @@ internal sealed class Aggregation
         services.AddHttpContextAccessor();
         static Dispatch Current(IServiceProvider? sp) =>
             (Dispatch)sp!.GetRequiredService<IHttpContextAccessor>().HttpContext!.Items[typeof(Dispatch)]!;
-        services.AddMcpServer().WithHttpTransport(o => o.Stateless = false)
+        services.AddMcpServer().WithHttpTransport(o => o.SessionMode = HttpServerSessionMode.Stateless)
             .WithListToolsHandler((request, ct) => Current(request.Services).List(request.Params, ct))
             .WithCallToolHandler((request, ct) => Current(request.Services).Call(request.Params!, ct));
     }
@@ -145,12 +157,14 @@ internal sealed class Aggregation
         var gateway = new Aggregation("/catalog", File.ReadAllBytes("/config/route.yaml"));
         using var cert = X509Certificate2.CreateFromPemFile("/tls/tls.crt", "/tls/tls.key");
         var builder = WebApplication.CreateBuilder(args);
+        builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(30));
         builder.Services.AddMcpTelemetry(builder.Configuration, "gateway", Dispatch.Source);
         builder.WebHost.ConfigureKestrel(server =>
         {
             server.Limits.MaxRequestHeadersTotalSize = 64 * 1024;
             server.Limits.MaxRequestBodySize = 65536;
             server.ListenLocalhost(1975);
+            server.ListenAnyIP(8097); // Pod-only liveness. Never map MCP on this listener.
         });
         builder.Services.AddHttpClient("mcp-backend").ConfigurePrimaryHttpMessageHandler(() =>
             new HttpClientHandler { ClientCertificates = { cert }, AllowAutoRedirect = false, UseCookies = false,

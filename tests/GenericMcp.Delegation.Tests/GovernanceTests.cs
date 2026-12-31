@@ -22,7 +22,7 @@ public sealed partial class HttpContractTests
         {
             jsonrpc = "2.0", id = 9, result = new { tools = registered.Select(name => new { name }) }
         }), Encoding.UTF8, "application/json");
-        using var list = await f.Client.PostAsJsonAsync("/mcp", ListRequest, Ct);
+        using var list = await f.SendMcp(ListRequest, ExistingHandle);
         list.EnsureSuccessStatusCode();
         var directory = await list.Content.ReadFromJsonAsync<JsonElement>(Ct);
         var names = directory.Field("result").Field("tools").EnumerateArray().Select(t => t.Need("name")).ToArray();
@@ -91,7 +91,7 @@ public sealed partial class HttpContractTests
             f.Status = new(2, ["resource:public.stock_items"]);
             return Task.CompletedTask;
         };
-        using var response = await f.Client.PostAsJsonAsync("/mcp", ListRequest, Ct);
+        using var response = await f.SendMcp(ListRequest, ExistingHandle);
         Assert.Equal(System.Net.HttpStatusCode.Forbidden, response.StatusCode);
         Assert.DoesNotContain("stock_items", await response.Content.ReadAsStringAsync(Ct));
     }

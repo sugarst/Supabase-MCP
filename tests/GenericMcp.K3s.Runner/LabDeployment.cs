@@ -48,8 +48,11 @@ internal static class LabDeployment
                 case "Deployment":
                     Require(pods.Add(name),"duplicate deployment");
                     var spec=item.Obj("spec");
-                    spec["strategy"]=ObjOf(new {type="Recreate"});
-                    spec["replicas"]=name=="delegation"?2:1;
+                    if (name!="gateway")
+                    {
+                        spec["strategy"]=ObjOf(new {type="Recreate"});
+                        spec["replicas"]=name=="delegation"?2:1;
+                    }
                     var pod=spec.Obj("template").Obj("spec");
                     Require(!pod["automountServiceAccountToken"]!.GetValue<bool>() && !pod.ContainsKey("initContainers"),"unexpected pod privileges");
                     pod["terminationGracePeriodSeconds"]=5;

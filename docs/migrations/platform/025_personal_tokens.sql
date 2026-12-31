@@ -29,10 +29,17 @@ create table mcp_identity.personal_sessions (
 );
 create table mcp_identity.transport_links (
     handle text primary key check (handle ~ '^[0-9a-f]{64}$'),
-    token_id uuid not null references mcp_identity.personal_tokens on delete cascade,
-    upstream text not null, expires timestamptz not null
+    session_id uuid not null references mcp_identity.sessions on delete cascade,
+    token_id uuid references mcp_identity.personal_tokens on delete cascade,
+    context_hash text not null check (context_hash ~ '^[0-9a-f]{64}$'),
+    protocol text not null check (protocol in ('2025-06-18','2025-11-25')),
+    initialized boolean not null default false,
+    created timestamptz not null default clock_timestamp(),
+    idle_until timestamptz not null, expires timestamptz not null
 );
 create index on mcp_identity.transport_links(token_id);
+create index on mcp_identity.transport_links(session_id);
+create index on mcp_identity.transport_links((least(idle_until,expires)));
 create table mcp_identity.personal_challenges (
     digest text primary key, session_id uuid not null references mcp_identity.sessions on delete cascade,
     sealed text not null, expires timestamptz not null
@@ -80,17 +87,58 @@ declare
     audience text := p->>'resource';
     binding_session uuid;
     locked boolean;
+    link transport_links%rowtype;
 begin
     if op='keys' then
         if exists(select from personal_challenges where expires>clock_timestamp()
-              and not (p->'ids' ? split_part(sealed,'.',1))) or
-           exists(select from transport_links where expires>clock_timestamp()
-              and not (p->'ids' ? split_part(upstream,'.',1))) then return 'false'; end if;
+              and not (p->'ids' ? split_part(sealed,'.',1))) then return 'false'; end if;
         return dispatch_identity(op,p);
     end if;
     if op='pat_keys' then
         return to_jsonb(exists(select from guard_policy where required) and not exists(
             select from personal_tokens where expires>clock_timestamp() and not (p->'ids' ? key_id)));
+    end if;
+    if op in ('transport_open','transport_get','transport_check','transport_initialize','transport_drop') then
+        if subject is null or who is null or p->>'id' is null then return null; end if;
+        -- Serialize admission across the subject's logins, including concurrent PAT opens.
+        if op='transport_open' then perform pg_advisory_xact_lock(hashtextextended(subject,24)); end if;
+        value := dispatch_personal('authorized_session',p);
+        sid := (p->>'id')::uuid;
+        tk := (p->>'pat')::uuid;
+        if (value->>'id')::uuid is distinct from sid then return null; end if;
+        moment := clock_timestamp();
+        if tk is not null and not exists(
+            select from personal_sessions ps join personal_tokens pt on pt.id=ps.token_id
+            join personal_authorizations pa on pa.id=pt.authorization_id
+            where ps.session_id=sid and ps.token_id=tk and pt.verifier=p->>'verifier'
+              and pa.environment=app and pa.resource=audience and pa.policy=p->>'policy'
+              and least(pt.expires,pa.expires)>moment and not pa.interrupted
+        ) then return null; end if;
+        if op='transport_open' then
+            select x.binding,least(x.expires,moment+interval '8 hours') into binding_session,deadline
+                from sessions x where x.id=sid and least(x.expires,x.idle_until)>moment for update;
+            if not found then return null; end if;
+            delete from transport_links where session_id=sid and least(expires,idle_until)<=moment;
+            if (select count(*) from transport_links l join sessions x on x.id=l.session_id
+                where x.binding=binding_session and least(l.expires,l.idle_until,x.expires,x.idle_until)>moment)>=64
+                or (select count(*) from transport_links where session_id=sid)>=16 then
+                return to_jsonb('limit'::text);
+            end if;
+            insert into transport_links(handle,session_id,token_id,context_hash,protocol,idle_until,expires)
+                values(p->>'handle',sid,tk,p->>'binding',p->>'version',moment+interval '30 minutes',deadline);
+            return p->'version';
+        end if;
+        select * into link from transport_links where handle=p->>'handle' and session_id=sid
+            and token_id is not distinct from tk and context_hash=p->>'binding' for update;
+        if not found or least(link.expires,link.idle_until)<=clock_timestamp() then return null; end if;
+        if link.protocol<>p->>'version' or (op in ('transport_get','transport_check') and not link.initialized)
+            then return to_jsonb('invalid'::text); end if;
+        if op='transport_drop' then
+            delete from transport_links where handle=link.handle;
+        elsif op<>'transport_check' then
+            update transport_links set initialized=true,idle_until=moment+interval '30 minutes' where handle=link.handle;
+        end if;
+        return to_jsonb(link.protocol);
     end if;
     if not starts_with(op,'pat_') and not coalesce(starts_with(who,'pat:'),false) then
         return dispatch_identity(op,p);
@@ -106,7 +154,7 @@ begin
     -- One short transaction at a time per subject. No external I/O inside a lease transaction.
     perform pg_advisory_xact_lock(hashtextextended(subject,24));
     select pat_enabled into locked from guard_policy where required for share;
-    if not found or (not locked and op not in ('pat_revoke','pat_revoke_all','pat_list','pat_abort','pat_drop'))
+    if not found or (not locked and op not in ('pat_revoke','pat_revoke_all','pat_list','pat_abort'))
         or exists(select from principal_access where principal=subject and blocked)
         or exists(select from read_revocations where principal=subject) then return null; end if;
     moment := clock_timestamp();
@@ -221,6 +269,7 @@ begin
             'until',floor(extract(epoch from a.expires))::bigint,
             'expires',floor(extract(epoch from t.expires))::bigint,
             'keycloak',a.keycloak_sealed,'supabase',a.supabase_sealed,
+            'sessionId',(select session_id from personal_sessions where token_id=tk),
             'kcGeneration',coalesce(kc.generation,0),'sbGeneration',sb.generation,
             'busy',kc.lease is not null or sb.lease is not null)
             from personal_refresh sb left join personal_refresh kc
@@ -250,10 +299,18 @@ begin
             update personal_authorizations set interrupted=true where id=a.id;
             op := 'pat_abort';
         end if;
-        -- In-flight grants must not survive a change of either credential. Transport
-        -- handles remain bound to the PAT and use a fresh short session on the next call.
-        delete from sessions where id in (select session_id from personal_sessions s
-            join personal_tokens x on x.id=s.token_id where x.authorization_id=a.id);
+        -- A successful refresh invalidates all outstanding grants and the old sealed
+        -- credentials. Keep the original session (and its absolute deadline). It cannot
+        -- authorize anything until pat_open supplies the newly verified generation.
+        if op='pat_commit' then
+            delete from grants where session_id in (select s.session_id from personal_sessions s
+                join personal_tokens x on x.id=s.token_id where x.authorization_id=a.id);
+            delete from credentials where session_id in (select s.session_id from personal_sessions s
+                join personal_tokens x on x.id=s.token_id where x.authorization_id=a.id);
+        else
+            delete from sessions where id in (select session_id from personal_sessions s
+                join personal_tokens x on x.id=s.token_id where x.authorization_id=a.id);
+        end if;
         insert into personal_events(principal,authorization_id,token_id,action)
             values(subject,a.id,tk,op||'_'||r.provider);
         return to_jsonb(op='pat_commit');
@@ -266,28 +323,20 @@ begin
         delete from sessions where binding=b.id and least(expires,idle_until)<=moment;
         select session_id into sid from personal_sessions where token_id=tk;
         if not found then
-            if (select count(*) from sessions where binding=b.id)>=16 then return null; end if;
+            if p->>'existingSession' is not null or (select count(*) from sessions where binding=b.id)>=16
+                then return null; end if;
             sid := (p->>'id')::uuid;
             insert into sessions(id,binding,login,expires,idle_until,idle_seconds)
                 values(sid,b.id,who,least(t.expires,a.expires,moment+interval '8 hours'),moment+interval '30 minutes',1800);
-            insert into credentials(session_id,sealed) values(sid,p->>'sealed');
             insert into personal_sessions values(tk,sid);
+        elsif sid is distinct from (p->>'id')::uuid then
+            return null;
         end if;
+        insert into credentials(session_id,sealed,generation)
+            values(sid,p->>'sealed',(p->>'kcGeneration')::bigint+(p->>'sbGeneration')::bigint)
+            on conflict (session_id) do nothing;
         update personal_tokens set last_used=moment where id=tk;
         return dispatch_identity('authorized_session',p);
-    end if;
-    if op='pat_link' then
-        delete from transport_links where token_id=tk and expires<=moment;
-        if (select count(*) from transport_links where token_id=tk)>=16 or
-            not exists(select from personal_sessions where token_id=tk and session_id=(p->>'id')::uuid)
-            then return null; end if;
-        insert into transport_links values(p->>'handle',tk,p->>'sealed',least(t.expires,moment+interval '8 hours'));
-        return 'true';
-    elsif op='pat_transport' then
-        return (select to_jsonb(upstream) from transport_links where token_id=tk and handle=p->>'handle' and expires>moment);
-    elsif op='pat_drop' then
-        delete from transport_links where token_id=tk and handle=p->>'handle';
-        return to_jsonb(found);
     end if;
     return null;
 end $$;
@@ -299,7 +348,7 @@ begin
     delete from personal_challenges where digest in
         (select digest from personal_challenges where expires<=now() limit 500 for update skip locked);
     delete from transport_links where handle in
-        (select handle from transport_links where expires<=now() limit 500 for update skip locked);
+        (select handle from transport_links where least(idle_until,expires)<=now() limit 500 for update skip locked);
     delete from personal_tokens where id in
         (select id from personal_tokens where expires<=now() limit 500 for update skip locked);
 end $$;
